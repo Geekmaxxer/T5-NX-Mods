@@ -266,16 +266,28 @@ if(NX_DXVK)
     else()
         include("${CMAKE_CURRENT_LIST_DIR}/dxvk-sarek.cmake")
     endif()
-    # Mesa NVK from each console's Horizon Mesa 26.2.7 SDK in build-nx/deps. The
+    # Mesa NVK from each console's Horizon Mesa SDK in build-nx/deps. The
     # Switch 2 one also needs zstd, expat and zlib from the Switch 1 portlibs.
     if(NINTENDO_SWITCH2)
-        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.2.7-switch2/opt/devkitpro/portlibs/switch2"
-            CACHE PATH "Switch 2 Horizon Mesa 26.2.7 SDK")
+        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.3.1-switch2/opt/devkitpro/portlibs/switch2"
+            CACHE PATH "Switch 2 Horizon Mesa 26.3.1 SDK")
     else()
-        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.2.7/opt/devkitpro/portlibs/switch"
-            CACHE PATH "Unified Horizon Mesa 26.2.7 SDK")
+        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.3.1/opt/devkitpro/portlibs/switch"
+            CACHE PATH "Unified Horizon Mesa 26.3.1 SDK")
+        # The unified SDK can include the optional CUDA binary importer.
+        # The D3D9 renderer does not enable it and devkitPro omits libelf.
+        find_library(NX_MESA_LIBELF NAMES elf HINTS "${NX_MESA_SDK}/lib")
+        if(NX_MESA_LIBELF)
+            set(_VULKAN_SWITCH_ELF_LIBRARY "${NX_MESA_LIBELF}")
+        else()
+            add_library(nx_mesa_cubin_disabled STATIC "${CMAKE_SOURCE_DIR}/src/nx/dxvk/mesa_cubin_disabled.c")
+            set(_VULKAN_SWITCH_ELF_LIBRARY nx_mesa_cubin_disabled)
+        endif()
     endif()
     find_package(Vulkan REQUIRED CONFIG PATHS "${NX_MESA_SDK}/lib/cmake/Vulkan" NO_DEFAULT_PATH)
+    if(NOT Vulkan_VERSION VERSION_EQUAL "26.3.1")
+        message(FATAL_ERROR "Use a Mesa 26.3.1 Horizon SDK for this console, or configure a fresh build directory")
+    endif()
     target_link_libraries(${BIN_NAME} PRIVATE nx_d3d9_bridge Vulkan::Vulkan)
     if(NINTENDO_SWITCH2)
         target_link_directories(${BIN_NAME} PRIVATE "${NX_MESA_SDK}/lib" "${NX_PORTLIBS}/lib")

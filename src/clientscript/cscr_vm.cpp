@@ -22,6 +22,9 @@
 #include <gfx_d3d/r_draw_cmdbuf.h>
 #ifdef KISAK_NX
 #include <nx/nx_script_timeout.h>
+#ifdef KISAK_SP
+#include <game_mp/g_main_mp.h>
+#endif
 #endif
 
 #undef GetObject
@@ -1079,6 +1082,12 @@ void __cdecl VM_Notify(
     unsigned int selfId; // [esp+94h] [ebp-8h]
     unsigned int notifyListEntry; // [esp+98h] [ebp-4h]
 
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (inst == SCRIPTINSTANCE_SERVER && notifyListOwnerId == gScrVarPub[inst].levelId
+        && zombiemode && zombiemode->current.enabled
+        && !std::strcmp(SL_ConvertToString(stringValue, inst), "end_game"))
+        G_MarkZombiesIntermission_SP();
+#endif
     if (inst == SCRIPTINSTANCE_SERVER && (stringValue == scr_const.death || stringValue == scr_const.disconnect))
         VM_Notify(SCRIPTINSTANCE_SERVER, notifyListOwnerId, scr_const.death_or_disconnect, top);
     notifyListId = FindVariable(inst, notifyListOwnerId, 0x17FFEu);

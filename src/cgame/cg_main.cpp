@@ -282,7 +282,11 @@ double __cdecl CG_GetDefaultFovForView()
     if ( cg_thirdPerson->current.integer )
         return cg_fov_default_thirdperson->current.value;
     else
+#ifdef KISAK_NX
+        return CG_NX_STOCK_FOV;
+#else
         return cg_fov_default->current.value;
+#endif
 }
 
 void __cdecl CG_UpdateFov(float value)

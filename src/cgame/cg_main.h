@@ -2,6 +2,10 @@
 
 struct trajectory_t;
 
+#ifdef KISAK_NX
+constexpr float CG_NX_STOCK_FOV = 65.0f;
+#endif
+
 int __cdecl CG_irand(int min, int max);
 double __cdecl CG_flrand(float min, float max);
 int __cdecl CG_rand();

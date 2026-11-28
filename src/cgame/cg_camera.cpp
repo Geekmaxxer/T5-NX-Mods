@@ -1,4 +1,5 @@
 #include <universal/local_client_limits.h>
+#include <algorithm>
 #ifdef KISAK_SP
 #include <cgame_mp/cg_animscripted_mp.h>
 #endif
@@ -861,6 +862,18 @@ void __cdecl CG_ApplyViewAnimation(int localClientNum)
 
 unsigned int _S1_1;
 int lastTime;
+#ifdef KISAK_NX
+static float CG_NX_FirstPersonFov(const cg_s *cg, float scriptFov)
+{
+    if (cg->renderingThirdPerson == TP_FOR_MODEL || cg_thirdPerson->current.integer)
+        return scriptFov;
+
+    // Gameplay scripts use 65 as the neutral angle. Scale their temporary
+    // camera effects relative to the user's saved first-person angle.
+    return std::clamp(scriptFov * (cg_fov_default->current.value / CG_NX_STOCK_FOV), 1.0f, 160.0f);
+}
+#endif
+
 double __cdecl CG_GetViewFov(int localClientNum)
 {
     int v2; // eax
@@ -904,6 +917,10 @@ double __cdecl CG_GetViewFov(int localClientNum)
     }
     if ( CG_ShouldDefaultViewFov(localClientNum) )
         return viewFov;
+#ifdef KISAK_NX
+    viewFov = CG_NX_FirstPersonFov(cgameGlob, viewFov);
+#endif
+    const float baseFov = viewFov;
     if ( BG_IsAimDownSightWeapon(weapIndex) )
     {
         if ( weapVariantDef->fAdsZoomFov1 <= 0.0099999998
@@ -1009,7 +1026,7 @@ double __cdecl CG_GetViewFov(int localClientNum)
         && cgameGlob->predictedPlayerState.weaponstate == 35
         && weapDef != BG_GetWeaponDef(0) )
     {
-        viewFova = cg_fov->current.value;
+        viewFova = baseFov;
         if ( !weapDef->deployTime
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\cgame\\cg_camera.cpp",
@@ -1020,7 +1037,7 @@ double __cdecl CG_GetViewFov(int localClientNum)
         {
             __debugbreak();
         }
-        viewFov = (float)((float)(55.0 - cg_fov->current.value)
+        viewFov = (float)((float)(55.0 - baseFov)
                                         * (float)(1.0
                                                         - (float)((float)cgameGlob->predictedPlayerState.weaponTime / (float)weapDef->deployTime)))
                         + viewFova;
@@ -1044,6 +1061,9 @@ double __cdecl CG_GetViewFov(int localClientNum)
         }
     }
     viewFovb = viewFov * cg_fovScale->current.value;
+#ifdef KISAK_NX
+    viewFovb = std::min(viewFovb, 160.0f);
+#endif
     if ( (float)(cg_fovMin->current.value - viewFovb) < 0.0 )
         return viewFovb;
     else
@@ -1082,7 +1102,12 @@ void __cdecl CG_CalcFov(int localClientNum, float fov_x)
     cgameGlob->refdef.tanHalfFovX = (dxDzAtDefaultAspectRatio * 0.75) * cgs->viewAspect;
     cgameGlob->refdef.tanHalfFovY = dxDzAtDefaultAspectRatio * 0.75;
     cgameGlob->refdef.fov_x = fov_x;
-    cgameGlob->zoomSensitivity = dxDzAtDefaultAspectRatio / tan(DEG2RAD(cg_fov->current.value) * 0.5f);
+    float sensitivityFov = cg_fov->current.value;
+#ifdef KISAK_NX
+    if (!CG_ShouldDefaultViewFov(localClientNum))
+        sensitivityFov = CG_NX_FirstPersonFov(cgameGlob, sensitivityFov);
+#endif
+    cgameGlob->zoomSensitivity = dxDzAtDefaultAspectRatio / tan(DEG2RAD(sensitivityFov) * 0.5f);
 }
 
 void __cdecl CG_CalculateGunnerOffset_Sway(

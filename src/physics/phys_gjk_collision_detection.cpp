@@ -663,7 +663,7 @@ gjk_entity_info_t *gjk_query_output::create_entity_info()
     ++this->m_ent_count;
     info = (gjk_entity_info_t *)this->m_allocator.allocate(sizeof(gjk_entity_info_t), 16, 0, "phys_transient_allocator out of memory.");
 
-    info->m_ent_type = gjk_entity_info_t::ENTITY_TYPE::ET_NONE;
+    info->m_ent_type = gjk_entity_info_t::ENTITY_TYPE::ET_NO_ENTITY;
     info->m_ent = 0;
     info->m_query_visitor_count = -1;
 

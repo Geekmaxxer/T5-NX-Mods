@@ -1,4 +1,7 @@
 #include "com_files.h"
+#ifdef KISAK_NX
+#include <nx/nx_animated_camos.h>
+#endif
 #include "assertive.h"
 #include "q_shared.h"
 
@@ -138,6 +141,11 @@ int __cdecl FS_LoadStack()
 
 bool __cdecl FS_UseSearchPath(const searchpath_s *pSearch)
 {
+#ifdef KISAK_NX
+    if (pSearch->iwd && !NX_CamoEnabled(NX_CAMO_MASTER)
+        && !I_stricmp(pSearch->iwd->iwdBasename, "iw_animatedcamos"))
+        return false;
+#endif
     if ( pSearch->bLocalized && fs_ignoreLocalized->current.enabled )
         return 0;
     return !pSearch->bLocalized || pSearch->language == SEH_GetCurrentLanguage();

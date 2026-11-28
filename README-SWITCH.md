@@ -1,68 +1,52 @@
-# OpenBLOPS-NX on Nintendo Switch
+# OpenBLOPS-NX on Nintendo Switch and Switch 2
 
-OpenBLOPS-NX runs the whole game on the Switch: the Campaign, Zombies (the base
-game and the DLC maps), and Multiplayer. It is built with devkitPro and libnx
-and renders through **DXVK**: the engine's Direct3D 9 runs on a native ARM64
-DXVK over Vulkan (Mesa NVK), not through OpenGL. Every mode renders at
-**1280x720**, handheld and docked.
-
-You need your own copy of the retail PC game. No game data is in this
-repository and none ever should be. See the [project README](README.md) for an
-overview and the PC build.
-
-## The two executables
-
-| File | Modes |
-|---|---|
-| `OpenBLOPS-NX.nro` | Campaign and Zombies (the single-player executable) |
-| `OpenBLOPS-NX-MP.nro` | Multiplayer |
-
-Both are version 0.1.0 and live in `sdmc:/switch/OpenBLOPS-NX/` next to the game
-data. Each can start the other (the SP <-> MP button in the menus).
+The port runs Direct3D 9 through native ARM64 DXVK and Vulkan (Mesa NVK). The original Switch renders at 1280×720 in handheld and docked modes.
 
 ## Installing
 
-The [web installer](installer/README.md) does all of this in the browser: choose
-your PC Black Ops folder and it produces `switch/OpenBLOPS-NX/` (a ZIP or a
-folder) with both executables from the latest release, your game data and the
-converted zones. By hand, the folder holds:
+Set up the base game first. Choose your console and your PC Black Ops folder
+with any DLC you want to play in the [OpenBLOPS-NX web installer](installer/README.md).
+It copies `main/`, `zone/`, and `localization.txt`, converts the zones into
+`kbz/`, and adds the base game executables. Install the resulting `switch/`
+folder at the SD card root. [Upstream releases](https://github.com/HDErick/OpenBLOPS-NX/releases/latest)
 
-```
-sdmc:/switch/OpenBLOPS-NX/
-  OpenBLOPS-NX.nro
-  OpenBLOPS-NX-MP.nro
-  main/              from the PC game
-  zone/              from the PC game
-  localization.txt   from the PC game
-  kbz/               the converted zones (see below)
-```
+| Console | Install folder | Campaign and Zombies | Multiplayer |
+| --- | --- | --- | --- |
+| Switch | `sdmc:/switch/OpenBLOPS-NX/` | `OpenBLOPS-NX.nro` | `OpenBLOPS-NX-MP.nro` |
+| Switch 2 | `sdmc:/switch/OpenBLOPS-NX2/` | `OpenBLOPS-NX2.nro` | `OpenBLOPS-NX2-MP.nro` |
 
-**Launch in application mode**, not from the album applet: hold **R** while
-opening any installed game to enter the Homebrew Menu, then start
-`OpenBLOPS-NX` (Campaign, Zombies) or `OpenBLOPS-NX-MP` (Multiplayer). The
-applet has too little memory for the game.
+### Animated Camos
 
-### Zones: KBZ
+| Layout | Switch | Switch 2 |
+| --- | --- | --- |
+| With Misty (Normal) | `T5-AC-NX-With-Misty-Normal.zip` | `T5-AC-NX2-With-Misty-Normal.zip` |
+| With Misty (Goth) | `T5-AC-NX-With-Misty-Goth.zip` | `T5-AC-NX2-With-Misty-Goth.zip` |
+| Without Misty | `T5-AC-NX-Without-Misty.zip` | `T5-AC-NX2-Without-Misty.zip` |
 
-The PC fastfiles (`zone/*.ff`) are written for a 32-bit engine: pointers and
-structures inside them have x86 sizes. The Switch build is 64-bit, so each zone
-is converted once into a `.kbz` with the 64-bit layout (`tools/ffconv`, which
-the web installer runs as WebAssembly). The game loads `kbz/` and never the
-`.ff` files. To convert from a shell instead (UCRT64, after
-`tools/ffconv/build.sh`):
-
-```sh
-GAME=/path/to/black-ops sh tools/nx/convert-zones.sh
-```
+1. Extract the two NROs for your console from the shared executable ZIP
+   into its existing install folder, replacing both base NROs.
+2. Extract one patch ZIP for your console over the SD card root. For the
+   alternate Moon spawn fix, follow `optional/Moon-spawn-fix/README.txt` in
+   the chosen ZIP.
+3. Hold **R** while opening an installed game to enter Homebrew Menu in
+   application mode; or use an NSP forwarder to have it as an app on your switch.
+   Launch the Campaign and Zombies NRO for Zombies.
+   You can switch between the SP and MP builds from the game menus.
 
 ## Settings
 
-`sdmc:/switch/OpenBLOPS-NX/cmdline.txt` is appended to the command line at
-start, so any `+set dvar value` there overrides the defaults (a map command in
-it is moved to the end, so `+set` lines always apply first). Graphics settings
-saved in `config.cfg` (in the same folder) also override the built-in defaults;
-delete it to return to them.
+The game appends `cmdline.txt` from the console's install folder to the
+command line at startup. Put `+set dvar value` there to override the default
+settings. Any map command runs after the `+set` lines. Graphics settings are
+saved in `config.cfg` in the same folder.
 
+- **Options > Game** has the **Animated Textures**, **Main Menu TVs**,
+  **Mystery Box**, **George Romero**, and **Trap Switches** toggles. Restart the
+  game to apply changes. The master toggle restores stock visuals and stock
+  player models. Each of the other toggles restores stock visuals for its own
+  feature.
+- **Options > Graphics** has **Field of View** (55–130) and **FOV Scale**
+  (0.8–2.0).
 - `playername.txt` (first line) is the player name; first start writes a
   random `playerNNNN` there.
 - `dxvk-sarek.conf` next to the executables configures DXVK (a copy is in
@@ -110,27 +94,43 @@ the wrong way on your controller, flip it with `+set nx_gyroInvertYaw 1` or
 
 ## Building
 
-Use devkitPro (devkitA64, libnx) under its MSYS2 shell. Run
-`tools/nx/prepare-dxvk.py` with the pinned Mesa 26.2.7 archive and DXVK COM header
-checkout, then run `python3 tools/nx/prepare-sarek.py` to prepare DXVK Sarek
-1.14.1 in `build-nx/deps/`. Build both executables with:
+Use devkitPro under its MSYS2 shell with devkitA64 and libnx for Switch or
+the Ounce toolchain for Switch 2. Run
+`python3 tools/nx/prepare-dxvk.py --console <switch|switch2> --mesa-zip <sdk.zip> --dxvk-source <dxvk-checkout>`
+with the target's Mesa 26.3.1 SDK ZIP and a clean DXVK checkout at `b1a1c99`
+with its submodules initialized. Then run `python3 tools/nx/prepare-sarek.py`.
+
+| Console | Builds SP and MP | Output |
+| --- | --- | --- |
+| Switch | `bash tools/nx/build-sarek.sh` | `build-nx/NX-build/` |
+| Switch 2 | `bash tools/nx/build-switch2.sh` | `build-nx/NX2-build/` |
+
+Keep each build's `sp/KisakBlack.elf` and `mp/KisakBlack.elf` with its NROs
+for crash symbolication. See [cmake/switch.cmake](cmake/switch.cmake) for the
+NRO names and metadata. Use `python3 tools/nx/nx_mods.py inspect <file.nro>`
+to read an executable's mod ID. The `compose --help` subcommand explains how
+to combine compatible source checkouts before building.
+
+### Fastfile conversion
+
+The web installer runs [ffconv](tools/ffconv) as WebAssembly to convert x86
+PC fastfiles to the port's 64-bit KBZ format. The camo layout ZIPs already
+contain converted patches. For shell conversion, build the converter with
+`tools/ffconv/build.sh` before running this command from a UCRT64 shell.
 
 ```sh
-sh tools/nx/build-sarek.sh
+ALL=1 GAME=/path/to/black-ops sh tools/nx/convert-zones.sh
 ```
 
-It builds the native DXVK once (`build-nx/NX-build/renderer`), then the two
-executables into `build-nx/NX-build/`. The matching ELFs, which crash reports
-are resolved against, stay in `build-nx/NX-build/sp/KisakBlack.elf` and
-`build-nx/NX-build/mp/KisakBlack.elf`; keep them with the NROs they belong to.
-
-The NRO names and NACP (title, author, version) are in `cmake/switch.cmake`.
-Both NROs use libnx's default icon.
+For local testing, [package-camo-layouts.py](tools/nx/package-camo-layouts.py)
+rebuilds bundled ZIPs from existing Switch layout archives and built NROs.
+Pass `--source-dir` to point to the input ZIPs and `--console switch2` for
+Switch 2 output.
 
 ## Debugging
 
-**Log.** Everything the game prints goes to
-`sdmc:/switch/OpenBLOPS-NX/kisakblack.log` through an asynchronous ring, so
+**Log.** Everything the game prints goes to `kisakblack.log` in the console's
+install folder through an asynchronous ring, so
 printing never waits on the SD card. Assertions print an `ASSERTBEGIN` /
 `ASSERTEND` block before they stop the game.
 

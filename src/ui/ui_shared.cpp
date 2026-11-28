@@ -47,6 +47,7 @@
 #include <cgame/cg_sound.h>
 #ifdef KISAK_NX
 #include <algorithm>
+#include <nx/nx_animated_camos.h>
 #include "ui_keyboard.h"
 #endif
 #if defined(KISAK_SP) || defined(KISAK_NX)
@@ -13261,10 +13262,16 @@ bool UI_NX_IsHiddenAimAssistHighlight(int contextIndex, const itemDef_s *item)
         choice = "options_gamepad_nx_gyroaim";
     else if ( !I_stricmp(item->window.name, "options_gamepad_nx_joyconmouse_hl") )
         choice = "options_gamepad_nx_joyconmouse";
+    else if (const auto *setting = std::find_if(std::begin(nxCamoSettings), std::end(nxCamoSettings), [&](const auto &row) {
+                 return !I_stricmp(item->window.name, row.highlight);
+             }); setting != std::end(nxCamoSettings))
+        choice = setting->dvar;
     else if ( !I_stricmp(item->window.name, "options_graphics_performance_hl") )
         choice = "options_graphics_performance";
     else if ( !I_stricmp(item->window.name, "options_graphics_frame_limit_hl") )
         choice = "options_graphics_frame_limit";
+    else if ( !I_stricmp(item->window.name, "options_graphics_fov_scale_hl") )
+        choice = "options_graphics_fov_scale";
     else if ( !I_stricmp(item->window.name, "openblops_host_maxplayers_hl") )
         choice = "openblops_host_maxplayers";
     else
@@ -13704,6 +13711,159 @@ static void UI_NX_PlaceSpeakerConfigText(menuDef_t *menu)
     }
 }
 
+static void UI_NX_AddFovScaleOption(menuDef_t *menu)
+{
+    if (I_stricmp(menu->window.name, "options_graphics") || UI_NX_FindItemByDvar(menu, "cg_fovScale"))
+        return;
+    itemDef_s *source = UI_NX_FindItemByDvar(menu, "cg_fov_default");
+    auto *originalEdit = source && source->type == 8 ? Item_GetEditFieldDef(source) : nullptr;
+    if (!originalEdit)
+        return;
+    originalEdit->minVal = 55.0f;
+    originalEdit->maxVal = 130.0f;
+    originalEdit->range = originalEdit->maxVal - originalEdit->minVal;
+
+    // The stock FOV row is four label/background layers followed by its slider.
+    const int slider = static_cast<int>(std::find(menu->items, menu->items + menu->itemCount, source) - menu->items);
+    if (slider < 4)
+        return;
+    const rectDef_s &row = source->window.rectClient;
+    for (int i = slider - 4; i < slider; ++i)
+    {
+        const itemDef_s *layer = menu->items[i];
+        const rectDef_s &bounds = layer->window.rectClient;
+        if (layer->type > 1 || bounds.x != row.x || bounds.y != row.y
+            || bounds.horzAlign != row.horzAlign || bounds.vertAlign != row.vertAlign)
+            return;
+    }
+
+    itemDef_s *added[5] = {};
+    for (int i = 0; i < 5; ++i)
+    {
+        const itemDef_s *entry = menu->items[slider - 4 + i];
+        const bool control = entry == source;
+        const bool highlight = !control && entry->visibleExp.numRpn != source->visibleExp.numRpn;
+        const char *name = control ? "options_graphics_fov_scale"
+            : highlight ? "options_graphics_fov_scale_hl" : "options_graphics_fov_scale_row";
+        itemDef_s *copy = UI_NX_CloneItem(menu, entry, name, row.h + 2.0f, control);
+        if (!copy)
+            return;
+        copy->visibleExp = {};
+        copy->showBits = 0;
+        copy->hideBits = ~0ULL;
+        copy->dvarFlags = 0;
+        copy->dvarTest = nullptr;
+        copy->enableDvar = nullptr;
+        if (Item_IsTextDefType(copy) && copy->typeData.textDef)
+        {
+            copy->typeData.textDef->textExpData = nullptr;
+            copy->typeData.textDef->text = control ? nullptr : "FOV Scale";
+        }
+        added[i] = copy;
+    }
+    auto *focus = static_cast<focusItemDef_s *>(UI_NX_MenuAlloc(menu, sizeof(focusItemDef_s)));
+    auto *edit = static_cast<editFieldDef_s *>(UI_NX_MenuAlloc(menu, sizeof(editFieldDef_s)));
+    const int count = menu->itemCount + static_cast<int>(ARRAY_COUNT(added));
+    itemDef_s **items = static_cast<itemDef_s **>(UI_NX_MenuAlloc(menu, count * sizeof(*items)));
+    if (!focus || !edit || !items)
+        return;
+    *edit = *originalEdit;
+    edit->minVal = 0.8f;
+    edit->maxVal = 2.0f;
+    edit->defVal = 1.0f;
+    edit->range = edit->maxVal - edit->minVal;
+    focus->focusTypeData.editField = edit;
+    itemDef_s *control = added[ARRAY_COUNT(added) - 1];
+    control->typeData.textDef->textTypeData.focusItemDef = focus;
+    control->dvar = "cg_fovScale";
+    std::copy_n(menu->items, slider + 1, items);
+    std::copy_n(added, ARRAY_COUNT(added), items + slider + 1);
+    std::copy(menu->items + slider + 1, menu->items + menu->itemCount, items + slider + 1 + ARRAY_COUNT(added));
+    menu->items = items;
+    menu->itemCount = count;
+}
+
+static void UI_NX_AddCamoOptions(menuDef_t *menu)
+{
+    if (I_stricmp(menu->window.name, "options_game") || !NX_HasCamoSettings()
+        || UI_NX_FindItemByDvar(menu, nxCamoSettings[0].dvar))
+        return;
+
+    itemDef_s *hud = UI_NX_FindItemByDvar(menu, "hud_enable");
+    if (!hud || hud->type != 10)
+        return;
+    constexpr int rowItems = 5;
+    const int last = static_cast<int>(std::find(menu->items, menu->items + menu->itemCount, hud) - menu->items);
+    if (last < rowItems - 1)
+        return;
+
+    const rectDef_s &row = hud->window.rectClient;
+    for (int i = last - rowItems + 1; i < last; ++i)
+    {
+        const itemDef_s *layer = menu->items[i];
+        const rectDef_s &rect = layer->window.rectClient;
+        if (layer->type > 1 || rect.x != row.x || rect.y != row.y
+            || rect.horzAlign != row.horzAlign || rect.vertAlign != row.vertAlign)
+            return;
+    }
+
+    static multiDef_s values = [] {
+        multiDef_s choices{};
+        choices.dvarList[0] = "Off";
+        choices.dvarList[1] = "On";
+        choices.dvarValue[1] = 1.0f;
+        choices.count = 2;
+        return choices;
+    }();
+    itemDef_s *added[ARRAY_COUNT(nxCamoSettings) * rowItems];
+    int count = 0;
+    for (const auto &setting : nxCamoSettings)
+    {
+        const float dy = (count / rowItems + 1) * (row.h + 2.0f);
+        for (int i = last - rowItems + 1; i <= last; ++i)
+        {
+            const itemDef_s *src = menu->items[i];
+            const bool control = src == hud;
+            const bool highlight = !control && src->visibleExp.numRpn != hud->visibleExp.numRpn;
+            itemDef_s *item = UI_NX_CloneItem(menu, src,
+                control ? setting.dvar : highlight ? setting.highlight : "ac_visual_row", dy, control);
+            if (!item)
+                return;
+
+            item->visibleExp = {};
+            item->showBits = 0;
+            item->hideBits = ~0ULL;
+            item->dvarFlags = 0;
+            item->dvarTest = nullptr;
+            item->enableDvar = nullptr;
+            if (textDef_s *text = Item_GetTextDef(item))
+            {
+                text->textExpData = nullptr;
+                text->text = control ? nullptr : setting.label;
+                if (control)
+                {
+                    auto *focus = static_cast<focusItemDef_s *>(UI_NX_MenuAlloc(menu, sizeof(focusItemDef_s)));
+                    if (!focus)
+                        return;
+                    focus->focusTypeData.multi = &values;
+                    text->textTypeData.focusItemDef = focus;
+                    item->dvar = setting.dvar;
+                }
+            }
+            added[count++] = item;
+        }
+    }
+    const int newCount = menu->itemCount + count;
+    auto **items = static_cast<itemDef_s **>(UI_NX_MenuAlloc(menu, newCount * sizeof(*menu->items)));
+    if (!items)
+        return;
+    std::copy_n(menu->items, last + 1, items);
+    std::copy_n(added, count, items + last + 1);
+    std::copy(menu->items + last + 1, menu->items + menu->itemCount, items + last + 1 + count);
+    menu->items = items;
+    menu->itemCount = newCount;
+}
+
 static void UI_NX_PrepareSettingsMenu(UiContext *dc, menuDef_t *menu)
 {
     if (!UI_NX_IsSettingsMenu(menu) || UI_NX_FindItem(menu, settingsControlsItem, nullptr))
@@ -13723,6 +13883,8 @@ static void UI_NX_PrepareSettingsMenu(UiContext *dc, menuDef_t *menu)
     }
     UI_NX_AddFrameRateOption(menu);
     UI_NX_RemoveDisplayOptions(menu);
+    UI_NX_AddFovScaleOption(menu);
+    UI_NX_AddCamoOptions(menu);
     UI_NX_AddControlsCategory(menu);
     UI_NX_PlaceSpeakerConfigText(menu);
 }

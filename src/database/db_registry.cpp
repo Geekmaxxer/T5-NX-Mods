@@ -80,8 +80,12 @@ extern bool g_minimumFastFileLoaded;                                        // d
 #define POOLSIZE_WEAPONDEF         0
 #define POOLSIZE_WEAPONVARIANT     0
 #define POOLSIZE_SNDDRIVERGLOBALS  1
-//#define POOLSIZE_FX                450
+#if defined(KISAK_NX) && defined(KISAK_SP)
+// Call of the Dead and its patch can load over 500 FX definitions and aliases.
+#define POOLSIZE_FX                1024
+#else
 #define POOLSIZE_FX                500
+#endif
 #define POOLSIZE_IMPACTFX          4
 #define POOLSIZE_AITYPE            0
 #define POOLSIZE_MPTYPE            0

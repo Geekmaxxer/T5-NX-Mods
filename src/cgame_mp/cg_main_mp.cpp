@@ -489,7 +489,9 @@ void __cdecl CG_SetupSplitscreenDvars()
     Dvar_SetFloat((dvar_s *)cg_hudGrenadePointerHeight, 12.0);
     Dvar_SetFloat((dvar_s *)cg_hudGrenadePointerWidth, 25.0);
     Dvar_SetVec2((dvar_s *)cg_hudGrenadePointerPivot, (12.0), (27.0));
+#ifndef KISAK_NX
     Dvar_SetFloat((dvar_s *)cg_fovScale, 1.0);
+#endif
 }
 
 #include <cgame/cg_draw_names.h>
@@ -565,6 +567,10 @@ void __cdecl CG_RegisterDvars()
                                                     1u,
                                                     "Time in milliseconds for the seat hint to fade");
     cg_fov = _Dvar_RegisterFloat("cg_fov", 65.0, 1.0, 160.0, 0x80u, "The field of view angle in degrees");
+#ifdef KISAK_NX
+    cg_fov_default = _Dvar_RegisterFloat("cg_fov_default", 65.0f, 55.0f, 130.0f, 1u,
+                                        "User default field of view angle in degrees");
+#else
     cg_fov_default = _Dvar_RegisterFloat(
                                          "cg_fov_default",
                                          65.0,
@@ -572,6 +578,7 @@ void __cdecl CG_RegisterDvars()
                                          80.0,
                                          1u,
                                          "User default field of view angle in degrees");
+#endif
     cg_fov_default_thirdperson = _Dvar_RegisterFloat(
                                                                  "cg_fov_default_thirdperson",
                                                                  40.0,
@@ -579,7 +586,11 @@ void __cdecl CG_RegisterDvars()
                                                                  160.0,
                                                                  1u,
                                                                  "User default 3rd person field of view angle in degrees");
+#ifdef KISAK_NX
+    cg_fovScale = _Dvar_RegisterFloat("cg_fovScale", 1.0f, 0.8f, 2.0f, 1u, "Scale applied to the field of view");
+#else
     cg_fovScale = _Dvar_RegisterFloat("cg_fovScale", 1.0, 0.2, 2.0, 0x80u, "Scale applied to the field of view");
+#endif
     cg_fovMin = _Dvar_RegisterFloat("cg_fovMin", 10.0, 1.0, 160.0, 0x80u, "The minimum possible field of view");
     cg_fovExtraCam = _Dvar_RegisterFloat(
                                          "cg_fovExtraCam",

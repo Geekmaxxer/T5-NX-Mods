@@ -13,6 +13,9 @@
 #include "r_staticmodelcache.h"
 #include "r_reflection_probe.h"
 #include "r_model.h"
+#ifdef KISAK_NX
+#include <nx/nx_animated_camos.h>
+#endif
 
 GfxWorld s_world;
 int g_pmemLocation;
@@ -265,9 +268,68 @@ void __cdecl R_SetWorldPtr_LoadObj(const char *name)
     }
 }
 
+#ifdef KISAK_NX
+static Material *R_NX_FindTrapMaterial(const char *name)
+{
+    Sys_EnterCriticalSection(CRITSECT_DBHASH);
+    const auto *entry = DB_FindXAssetEntry(ASSET_TYPE_MATERIAL, name);
+    Material *material = entry && entry->entry.zoneIndex ? entry->entry.asset.header.material : nullptr;
+    Sys_LeaveCriticalSection(CRITSECT_DBHASH);
+    return material;
+}
+
+static void R_NX_AnimateTrapHousing(GfxWorldDpvsStatic &world)
+{
+    if (!NX_CamoEnabled(NX_CAMO_TRAPS) || !world.smodelDrawInsts)
+        return;
+
+    const char *stockZapper = "mc/mtl_zombie_zapper";
+    const char *stockSwitch = "mc/mat_zombie_trap_switch";
+    Material *zapper = R_NX_FindTrapMaterial("mc/ac_prop_traps_mtl_zombie_zapper");
+    Material *trapSwitch = R_NX_FindTrapMaterial("mc/ac_prop_traps_mat_zombie_trap_switch");
+    for (unsigned i = 0; i < world.smodelCount; ++i)
+    {
+        XModel *model = world.smodelDrawInsts[i].model;
+        if (!model || !model->name || !model->materialHandles)
+            continue;
+
+        Material *animated = nullptr;
+        const char *stock = nullptr;
+        if (!I_stricmp(model->name, "zombie_trap_switch"))
+        {
+            animated = trapSwitch;
+            stock = stockSwitch;
+        }
+        else if (!I_stricmp(model->name, "zombie_sumpf_power_switch")
+            || !I_stricmp(model->name, "zombie_zapper_wall_control")
+            || !I_stricmp(model->name, "zombie_zapper_power_box")
+            || !I_stricmp(model->name, "zombie_zapper_power_box_on"))
+        {
+            animated = zapper;
+            stock = stockZapper;
+        }
+        if (!animated)
+            continue;
+
+        // The baked world has its own housing models. Keep the glass,
+        // bulbs, and other materials on those models as shipped.
+        for (unsigned surface = 0; surface < model->numsurfs; ++surface)
+        {
+            Material *&material = model->materialHandles[surface];
+            if (material && !I_stricmp(material->info.name, stock))
+                material = animated;
+        }
+    }
+}
+#endif
+
 void __cdecl R_SetWorldPtr_FastFile(const char *name)
 {
     rgp.world = DB_FindXAssetHeader(ASSET_TYPE_GFXWORLD, (char*)name, 1, -1).gfxWorld;
+#ifdef KISAK_NX
+    if (rgp.world && I_stristr(name, "/zombie_"))
+        R_NX_AnimateTrapHousing(rgp.world->dpvs);
+#endif
     rgp.needSortMaterials = 1;
 }
 

@@ -4015,11 +4015,15 @@ void __cdecl CG_CalculateWeaponMovement_Debug(const cg_s *cgameGlob, float *orig
     float fovcomp_z; // [esp+28h] [ebp-Ch]
     float fovCoeff; // [esp+2Ch] [ebp-8h]
 
-    v6 = (float)(cg_fov->current.value - cg_fov_default->current.value)
-         * (float)(1.0 / (float)(cg_fovCompMax->current.value - cg_fov_default->current.value));
+#ifdef KISAK_NX
+    const float defaultFov = CG_NX_STOCK_FOV;
+#else
+    const float defaultFov = cg_fov_default->current.value;
+#endif
+    v6 = (cg_fov->current.value - defaultFov)
+        * (1.0f / (cg_fovCompMax->current.value - defaultFov));
     if ( (float)(v6 - 1.0) < 0.0 )
-        v7 = (float)(cg_fov->current.value - cg_fov_default->current.value)
-             * (float)(1.0 / (float)(cg_fovCompMax->current.value - cg_fov_default->current.value));
+        v7 = v6;
     else
         v7 = 1.0f;
     if ( (float)(0.0 - v6) < 0.0 )

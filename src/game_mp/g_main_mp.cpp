@@ -91,8 +91,25 @@
 // CL_Disconnect_f) and sent here, between script frames on the server thread.
 static std::atomic<bool> g_zombiesEndGameRequested;
 static std::atomic<bool> g_zombiesEndGameSent;
+#ifdef KISAK_NX
+static std::atomic<bool> g_zombiesIntermission;
+void G_MarkZombiesIntermission_SP()
+{
+    g_zombiesIntermission.store(true);
+}
+
+bool G_ZombiesIntermission_SP()
+{
+    return g_zombiesIntermission.load();
+}
+#endif
+
 bool G_RequestZombiesEndGame_SP()
 {
+#ifdef KISAK_NX
+    if (G_ZombiesIntermission_SP())
+        return false;
+#endif
     if (g_zombiesEndGameSent.load() || g_zombiesEndGameRequested.exchange(true))
         return false;   // a second Quit while it ends: disconnect as usual
     return true;
@@ -106,6 +123,10 @@ static void G_ZombiesEndGameFrame_SP()
 {
     if (!g_zombiesEndGameRequested.exchange(false))
         return;
+#ifdef KISAK_NX
+    if (G_ZombiesIntermission_SP())
+        return;
+#endif
     g_zombiesEndGameSent.store(true);
     const unsigned int name = SL_GetString((char *)"end_game", 0, SCRIPTINSTANCE_SERVER);
     Com_Printf(15, "Zombies: host quit, ending the game for every player\n");
@@ -901,6 +922,9 @@ void __cdecl    G_InitGame(int levelTime, int randomSeed, int restart, int regis
     G_CheckpointInit_SP();
     g_zombiesEndGameRequested.store(false);
     g_zombiesEndGameSent.store(false);
+#ifdef KISAK_NX
+    g_zombiesIntermission.store(false);
+#endif
 #endif
     if ( !Dvar_GetBool("sv_cheats") && !restart )
         Dvar_SetCheatState();

@@ -1,5 +1,8 @@
 // Load prelinked 64-bit zones and construct their runtime assets.
 #include "db_kbz.h"
+#ifdef KISAK_NX
+#include <nx/nx_animated_camos.h>
+#endif
 #include "db_kbz_storage.h"
 #include "db_kbz_weapons.h"
 #include <cstdio>
@@ -745,8 +748,18 @@ int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone)
 {
     char cand[2][512];
     int nCand = 0;
-    snprintf(cand[nCand++], 512, "%s/kbz/%s.kbz", Sys_KbzInstallDir(), zoneName);
+#ifdef KISAK_NX
+    if (NX_SkipCamoZone(zoneName))
+        return 1;
+    if (const char *profile = NX_CamoZoneProfile(zoneName))
     {
+        snprintf(cand[nCand++], 512, "%s/kbz/animatedcamos/%s/%s.kbz",
+                 Sys_KbzInstallDir(), profile, zoneName);
+    }
+    else
+#endif
+    {
+        snprintf(cand[nCand++], 512, "%s/kbz/%s.kbz", Sys_KbzInstallDir(), zoneName);
         char *dst = cand[nCand];
         Sys_KbzNativePath(ffFilename, dst, 512);
         size_t len = strlen(dst);
