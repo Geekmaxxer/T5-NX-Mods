@@ -30,6 +30,6 @@ Online server discovery and public listings require a community directory endpoi
 
 ## Other relevant projects
 
--- **Black Ops 2 Requiem Project** https://github.com/HDErick/BO2-Requiem-NX, not yet open source but will become pretty soon
+-- **Black Ops 2 Requiem Project** https://github.com/HDErick/BO2-Requiem-NX
 
 Licensed under [GPL-3.0](LICENSE).
