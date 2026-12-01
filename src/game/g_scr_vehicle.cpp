@@ -8906,6 +8906,18 @@ void __cdecl Scr_Vehicle_Pain(
     }
 }
 
+#ifdef KISAK_SP
+// Executive Order (flashpoint): base_jeep_02's path crosses the route that
+// base_guard_redirector_leftside_1 runs after his redirect animation, and any
+// damage to a base guard blows the player's cover (PLAYER_MUST_DIE), which
+// fails the mission. On this map a vehicle nobody drives deals no collision
+// damage to AI; player-driven vehicles are unchanged.
+static bool VEH_SparesActorOnFlashpoint(scr_vehicle_s *veh, const gentity_s *other)
+{
+    return other->actor && !VEH_GetSeatOccupantEntity(veh, 0) && !I_stricmp(Dvar_GetString("mapname"), "flashpoint");
+}
+#endif
+
 void __cdecl Scr_Vehicle_Touch(gentity_s *pSelf, gentity_s *pOther, int __formal)
 {
     gentity_s *v2; // [esp+0h] [ebp-68h]
@@ -8939,6 +8951,10 @@ void __cdecl Scr_Vehicle_Touch(gentity_s *pSelf, gentity_s *pOther, int __formal
     }
     veh = pSelf->scr_vehicle;
     info = BG_GetVehicleInfo(veh->infoIdx);
+#ifdef KISAK_SP
+    if (VEH_SparesActorOnFlashpoint(veh, pOther))
+        return;
+#endif
     if ( (pOther->s.eType == 1 || pOther->s.eType == 17 || pOther->s.eType == 6 || pOther->s.eType == 14)
         && pOther->takedamage
         && !pOther->tagInfo

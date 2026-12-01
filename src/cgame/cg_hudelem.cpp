@@ -245,6 +245,31 @@ void __cdecl CG_HudElemRegisterDvars()
 #endif
 }
 
+#ifdef KISAK_SP
+// A language pack without a scripted button prompt's string shows the raw
+// reference. Keep that text, but still show the key or controller button the
+// player has to press. (Only one language's zones load, so there is no English
+// string to fall back to.)
+static const char *CG_MissingPromptFallback(const char *message)
+{
+    static const struct
+    {
+        const char *reference;
+        const char *fallback;
+    } prompts[] = {
+        // SOG: the NVA soldier at the turret; mash +activate (UseButtonPressed).
+        { "KHE_SANH_PROMPT_CHOKE", "KHE_SANH_PROMPT_CHOKE ^3[{+activate}]^7" },
+        { "KHE_SANH_PROMPT_CHOKE_FLASH", "KHE_SANH_PROMPT_CHOKE_FLASH ^3[{+activate}]^7" },
+    };
+    for (const auto &prompt : prompts)
+    {
+        if (!strcmp(message, prompt.reference))
+            return SEH_StringEd_GetString(const_cast<char *>(prompt.reference)) ? nullptr : prompt.fallback;
+    }
+    return nullptr;
+}
+#endif
+
 void __cdecl CG_TranslateHudElemMessage(
                 int localClientNum,
                 const char *message,
@@ -266,6 +291,11 @@ void __cdecl CG_TranslateHudElemMessage(
     {
         __debugbreak();
     }
+#ifdef KISAK_SP
+    if (const char *fallback = CG_MissingPromptFallback(message))
+        translatedString = const_cast<char *>(fallback);
+    else
+#endif
     translatedString = (char *)SEH_LocalizeTextMessage(message, messageType, LOCMSG_SAFE);
     stringLen = strlen(translatedString);
     if ( stringLen + 1 <= 0x100 )
