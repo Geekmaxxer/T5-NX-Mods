@@ -1196,20 +1196,23 @@ static char *Scr_AdjustCustomMatchBots(scriptInstance_t inst, const char *filena
 #ifdef KISAK_SP
 static char *Scr_AdjustCampaignScenes(scriptInstance_t inst, const char *filename, char *source, int *length)
 {
-    if (inst != SCRIPTINSTANCE_SERVER || (zombiemode && zombiemode->current.enabled) ||
-        I_stricmp(filename, "maps/kowloon_interrogate.gsc"))
+    const bool kowloon = !I_stricmp(filename, "maps/kowloon_interrogate.gsc");
+    const bool redemption = !I_stricmp(filename, "maps/underwaterbase_rendezvous.gsc");
+    if (inst != SCRIPTINSTANCE_SERVER || (zombiemode && zombiemode->current.enabled) || (!kowloon && !redemption))
         return source;
     std::string adjusted(source, *length);
-    if (!Scr_PatchCampaignSceneSource(filename, adjusted))
+    if (!Scr_PatchCampaignSceneSource(kowloon ? "maps/kowloon_interrogate.gsc" : "maps/underwaterbase_rendezvous.gsc", adjusted))
     {
-        Com_PrintWarning(16, "Campaign scenes: unrecognized %s; interrogation handoff unchanged.\n", filename);
+        Com_PrintWarning(16, kowloon ? "Campaign scenes: unrecognized %s; interrogation handoff unchanged.\n"
+                                     : "Campaign scenes: unrecognized %s; Valkyrie Rockets drop unchanged.\n", filename);
         return source;
     }
     *length = static_cast<int>(adjusted.size());
     char *result = (char *)Hunk_AllocateTempMemoryHigh(*length + 1, "CampaignSceneScript");
     memcpy(result, adjusted.data(), *length);
     result[*length] = 0;
-    Com_Printf(16, "Campaign scenes: Numbers combat waits for interrogation camera release.\n");
+    Com_Printf(16, kowloon ? "Campaign scenes: Numbers combat waits for interrogation camera release.\n"
+                           : "Campaign scenes: Redemption drops the Valkyrie Rockets even if their carrier dies first.\n");
     return result;
 }
 #endif
