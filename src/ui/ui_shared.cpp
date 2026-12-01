@@ -10966,7 +10966,31 @@ void __cdecl Item_Text_Paint(int localClientNum, UiContext *dc, itemDef_s *item)
         if (UI_NX_IsControlsCategory(item) && Window_HasFocus(dc->contextIndex, &item->window))
             color[0] = color[1] = color[2] = 0.0f;
 #endif
+#ifdef KISAK_SP
+        // Loading into a zombie map: draw the load movie's skip prompt five
+        // times as large, kept inside its item's width.
+        const float skipPromptScale = textDefPtr->textscale;
+        const bool bigSkipPrompt = zombiemode && zombiemode->current.enabled && item->window.name
+            && !I_stricmp(item->window.name, "press_to_skip") && item->parent && item->parent->window.name
+            && !I_stricmp(item->parent->window.name, "pregame");
+        if (bigSkipPrompt)
+        {
+            textDefPtr->textscale *= 5.0f;
+            textDefPtr->textRect[0].w = 0.0f;
+        }
+#endif
         Item_SetTextExtents(dc->contextIndex, item, textPtr);
+#ifdef KISAK_SP
+        if (bigSkipPrompt)
+        {
+            const rectDef_s *itemRect = Window_GetRect(&item->window);
+            rectDef_s &box = textDefPtr->textRect[0];
+            if (box.x + box.w > itemRect->x + itemRect->w)
+                box.x = itemRect->x + itemRect->w - box.w;
+            if (box.x < itemRect->x)
+                box.x = itemRect->x;
+        }
+#endif
         if ( (0x800000 & item->window.staticFlags) != 0 )
         {
             Item_Text_AutoWrapped_Paint(dc->contextIndex, item, textPtr, color, subtitle, MY_SUBTITLE_GLOWCOLOR, cinematic);
@@ -11130,6 +11154,13 @@ void __cdecl Item_Text_Paint(int localClientNum, UiContext *dc, itemDef_s *item)
         }
 #ifdef KISAK_NX
         textDefPtr->textscale = originalScale;
+#endif
+#ifdef KISAK_SP
+        if (bigSkipPrompt)
+        {
+            textDefPtr->textscale = skipPromptScale;
+            textDefPtr->textRect[0].w = 0.0f;
+        }
 #endif
     }
 }
