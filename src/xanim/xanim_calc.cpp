@@ -6,6 +6,9 @@
 #include <clientscript/scr_const.h>
 #include <game_mp/g_spawnsystem_mp.h>
 #include "dobj.h"
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
 
 // DObjCalcAnim checks bones that were filled in before it runs (ragdoll, bone
 // controllers, IK) for NaN or infinity. Retail compiled these checks out and
@@ -13,10 +16,22 @@
 // the bone, reset it to identity and carry on.
 static bool DObjCalcAnim_RepairBone(const DObj *obj, int bone, DObjAnimMat *mat)
 {
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const uint32x4_t expMask = vdupq_n_u32(0x7F800000u);
+    const uint32x4_t qBits = vandq_u32(vld1q_u32((const uint32_t *)mat->quat), expMask);
+    const uint32x4_t tBits = vandq_u32(vld1q_u32((const uint32_t *)mat->trans), expMask);
+    // Clear lane 3 of tBits (transWeight is checked separately if needed; only trans[0..2] tested)
+    const uint32x4_t tBits3 = vsetq_lane_u32(0u, tBits, 3);
+    const uint32x4_t badAny = vorrq_u32(vceqq_u32(qBits, expMask), vceqq_u32(tBits3, expMask));
+    if ( vmaxvq_u32(badAny) == 0 )
+        return false;
+    const bool badQuat = vmaxvq_u32(vceqq_u32(qBits, expMask)) != 0;
+#else
     const bool badQuat = !isfinite(mat->quat[0]) || !isfinite(mat->quat[1]) || !isfinite(mat->quat[2]) || !isfinite(mat->quat[3]);
     const bool badTrans = !isfinite(mat->trans[0]) || !isfinite(mat->trans[1]) || !isfinite(mat->trans[2]);
     if ( !badQuat && !badTrans )
         return false;
+#endif
     static int warnings;
     if ( warnings < 16 )
     {
@@ -189,10 +204,10 @@ LABEL_22:
                 }
                 else
                 {
-                    v6 = 0.000030518509 * (float)localQuats[1];
-                    v7 = 0.000030518509 * (float)localQuats[2];
-                    v8 = 0.000030518509 * (float)localQuats[3];
-                    v21->quat[0] = 0.000030518509 * (float)*localQuats;
+                    v6 = 0.000030518509f * (float)localQuats[1];
+                    v7 = 0.000030518509f * (float)localQuats[2];
+                    v8 = 0.000030518509f * (float)localQuats[3];
+                    v21->quat[0] = 0.000030518509f * (float)*localQuats;
                     v21->quat[1] = v6;
                     v21->quat[2] = v7;
                     v21->quat[3] = v8;
@@ -756,12 +771,12 @@ void __cdecl XAnimCalcParts_unsigned_short_(
             frame = &randomDataShort[2 * keyFrameIndex];
             fromVec.v[0] = 0.0f;
             fromVec.v[1] = 0.0f;
-            fromVec.v[2] = (float)*frame * 0.000030518509;
-            fromVec.v[3] = (float)frame[1] * 0.000030518509;
+            fromVec.v[2] = (float)*frame * 0.000030518509f;
+            fromVec.v[3] = (float)frame[1] * 0.000030518509f;
             toVec.v[0] = 0.0f;
             toVec.v[1] = 0.0f;
-            toVec.v[2] = (float)frame[2] * 0.000030518509;
-            toVec.v[3] = (float)frame[3] * 0.000030518509;
+            toVec.v[2] = (float)frame[2] * 0.000030518509f;
+            toVec.v[3] = (float)frame[3] * 0.000030518509f;
             v41 = keyFrameLerpFrac;
             scale = weightScale;
             start = rotTransArray[modelPartIndex].quat;
@@ -829,14 +844,14 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         if (v35)
         {
             v67 = &randomDataShort[4 * v66];
-            from[0] = (float)*v67 * 0.000030518509;
-            from[1] = (float)v67[1] * 0.000030518509;
-            from[2] = (float)v67[2] * 0.000030518509;
-            from[3] = (float)v67[3] * 0.000030518509;
-            to[0] = (float)v67[4] * 0.000030518509;
-            to[1] = (float)v67[5] * 0.000030518509;
-            to[2] = (float)v67[6] * 0.000030518509;
-            to[3] = (float)v67[7] * 0.000030518509;
+            from[0] = (float)*v67 * 0.000030518509f;
+            from[1] = (float)v67[1] * 0.000030518509f;
+            from[2] = (float)v67[2] * 0.000030518509f;
+            from[3] = (float)v67[3] * 0.000030518509f;
+            to[0] = (float)v67[4] * 0.000030518509f;
+            to[1] = (float)v67[5] * 0.000030518509f;
+            to[2] = (float)v67[6] * 0.000030518509f;
+            to[3] = (float)v67[7] * 0.000030518509f;
             v31 = frac;
             v32 = weightScale;
             quat = rotTransArray[modelPartIndex].quat;
@@ -868,8 +883,8 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         {
             frameVec.u[0] = 0.0f;
             frameVec.u[1] = 0.0f;
-            frameVec.v[2] = (float)*dataShort * 0.000030518509;
-            frameVec.v[3] = (float)dataShort[1] * 0.000030518509;
+            frameVec.v[2] = (float)*dataShort * 0.000030518509f;
+            frameVec.v[3] = (float)dataShort[1] * 0.000030518509f;
             v29 = &rotTransArray[modelPartIndex];
             v30 = weightScale;
             if ((float)((float)((float)((float)(0.0 * v29->quat[0]) + (float)(0.0 * v29->quat[1])) + (float)(frameVec.v[2] * v29->quat[2])) + (float)(frameVec.v[3] * v29->quat[3])) < 0.0)
@@ -899,10 +914,10 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         }
         if (!ignorePartBits->testBit(modelPartIndex))
         {
-            v61 = (float)*dataShort * 0.000030518509;
-            v62 = (float)dataShort[1] * 0.000030518509;
-            v63 = (float)dataShort[2] * 0.000030518509;
-            v64 = (float)dataShort[3] * 0.000030518509;
+            v61 = (float)*dataShort * 0.000030518509f;
+            v62 = (float)dataShort[1] * 0.000030518509f;
+            v63 = (float)dataShort[2] * 0.000030518509f;
+            v64 = (float)dataShort[3] * 0.000030518509f;
             v27 = &rotTransArray[modelPartIndex];
             v28 = weightScale;
             if ((float)((float)((float)((float)(v61 * v27->quat[0]) + (float)(v62 * v27->quat[1])) + (float)(v63 * v27->quat[2])) + (float)(v64 * v27->quat[3])) < 0.0)
@@ -1373,12 +1388,12 @@ void __cdecl XAnimCalcParts_unsigned_char_(
             frame = &randomDataShort[2 * keyFrameIndex];
             fromVec.v[0] = 0.0f;
             fromVec.v[1] = 0.0f;
-            fromVec.v[2] = (float)*frame * 0.000030518509;
-            fromVec.v[3] = (float)frame[1] * 0.000030518509;
+            fromVec.v[2] = (float)*frame * 0.000030518509f;
+            fromVec.v[3] = (float)frame[1] * 0.000030518509f;
             toVec.v[0] = 0.0f;
             toVec.v[1] = 0.0f;
-            toVec.v[2] = (float)frame[2] * 0.000030518509;
-            toVec.v[3] = (float)frame[3] * 0.000030518509;
+            toVec.v[2] = (float)frame[2] * 0.000030518509f;
+            toVec.v[3] = (float)frame[3] * 0.000030518509f;
             v23 = keyFrameLerpFrac;
             scale = weightScale;
             start = rotTransArray[modelPartIndex].quat;
@@ -1422,14 +1437,14 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         if (v21)
         {
             v45 = &randomDataShort[4 * v44];
-            from[0] = (float)*v45 * 0.000030518509;
-            from[1] = (float)v45[1] * 0.000030518509;
-            from[2] = (float)v45[2] * 0.000030518509;
-            from[3] = (float)v45[3] * 0.000030518509;
-            to[0] = (float)v45[4] * 0.000030518509;
-            to[1] = (float)v45[5] * 0.000030518509;
-            to[2] = (float)v45[6] * 0.000030518509;
-            to[3] = (float)v45[7] * 0.000030518509;
+            from[0] = (float)*v45 * 0.000030518509f;
+            from[1] = (float)v45[1] * 0.000030518509f;
+            from[2] = (float)v45[2] * 0.000030518509f;
+            from[3] = (float)v45[3] * 0.000030518509f;
+            to[0] = (float)v45[4] * 0.000030518509f;
+            to[1] = (float)v45[5] * 0.000030518509f;
+            to[2] = (float)v45[6] * 0.000030518509f;
+            to[3] = (float)v45[7] * 0.000030518509f;
             v18 = weightScale;
             v19 = &rotTransArray[modelPartIndex];
             Vec4Lerp(from, to, frac, dir);
@@ -1459,8 +1474,8 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         {
             frameVec.u[0] = 0.0f;
             frameVec.u[1] = 0.0f;
-            frameVec.v[2] = (float)*dataShort * 0.000030518509;
-            frameVec.v[3] = (float)dataShort[1] * 0.000030518509;
+            frameVec.v[2] = (float)*dataShort * 0.000030518509f;
+            frameVec.v[3] = (float)dataShort[1] * 0.000030518509f;
             v16 = &rotTransArray[modelPartIndex];
             v17 = weightScale;
             if ((float)((float)((float)((float)(0.0 * v16->quat[0]) + (float)(0.0 * v16->quat[1])) + (float)(frameVec.v[2] * v16->quat[2])) + (float)(frameVec.v[3] * v16->quat[3])) < 0.0)
@@ -1490,10 +1505,10 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         }
         if (!ignorePartBits->testBit(modelPartIndex))
         {
-            v39 = (float)*dataShort * 0.000030518509;
-            v40 = (float)dataShort[1] * 0.000030518509;
-            v41 = (float)dataShort[2] * 0.000030518509;
-            v42 = (float)dataShort[3] * 0.000030518509;
+            v39 = (float)*dataShort * 0.000030518509f;
+            v40 = (float)dataShort[1] * 0.000030518509f;
+            v41 = (float)dataShort[2] * 0.000030518509f;
+            v42 = (float)dataShort[3] * 0.000030518509f;
             v14 = &rotTransArray[modelPartIndex];
             v15 = weightScale;
             if ((float)((float)((float)((float)(v39 * v14->quat[0]) + (float)(v40 * v14->quat[1])) + (float)(v41 * v14->quat[2])) + (float)(v42 * v14->quat[3])) < 0.0)
@@ -1826,8 +1841,8 @@ void __cdecl XAnimCalcNonLoopEnd(
             rotLastFrame = &randomDataShort[2 * tableSize];
             frameVec.u[0] = 0;
             frameVec.u[1] = 0;
-            frameVec.v[2] = (float)*rotLastFrame * 0.000030518509;
-            frameVec.v[3] = (float)rotLastFrame[1] * 0.000030518509;
+            frameVec.v[2] = (float)*rotLastFrame * 0.000030518509f;
+            frameVec.v[3] = (float)rotLastFrame[1] * 0.000030518509f;
             scale = weightScale;
             if ( (float)((float)((float)((float)(0.0 * rotTransArray[modelPartIndex].quat[0])
                                                                  + (float)(0.0 * rotTransArray[modelPartIndex].quat[1]))
@@ -1870,10 +1885,10 @@ void __cdecl XAnimCalcNonLoopEnd(
         if ( !ignorePartBits->testBit(modelPartIndex) )
         {
             v35 = &randomDataShort[4 * tableSize];
-            dir[0] = (float)*v35 * 0.000030518509;
-            dir[1] = (float)v35[1] * 0.000030518509;
-            dir[2] = (float)v35[2] * 0.000030518509;
-            dir[3] = (float)v35[3] * 0.000030518509;
+            dir[0] = (float)*v35 * 0.000030518509f;
+            dir[1] = (float)v35[1] * 0.000030518509f;
+            dir[2] = (float)v35[2] * 0.000030518509f;
+            dir[3] = (float)v35[3] * 0.000030518509f;
             v13 = weightScale;
             if ( (float)((float)((float)((float)(dir[0] * rotTransArray[modelPartIndex].quat[0])
                                                                  + (float)(dir[1] * rotTransArray[modelPartIndex].quat[1]))
@@ -1904,8 +1919,8 @@ void __cdecl XAnimCalcNonLoopEnd(
         {
             dir_2[0] = 0.0f;
             dir_2[1] = 0.0f;
-            dir_2[2] = (float)*dataShort * 0.000030518509; // v29
-            dir_2[3] = (float)dataShort[1] * 0.000030518509; // v30
+            dir_2[2] = (float)*dataShort * 0.000030518509f; // v29
+            dir_2[3] = (float)dataShort[1] * 0.000030518509f; // v30
             v12 = weightScale;
             if ( (float)((float)((float)((float)(0.0 * rotTransArray[modelPartIndex].quat[0])
                                                                  + (float)(0.0 * rotTransArray[modelPartIndex].quat[1]))
@@ -1934,10 +1949,10 @@ void __cdecl XAnimCalcNonLoopEnd(
         }
         if ( !ignorePartBits->testBit(modelPartIndex) )
         {
-            dir4[0] = (float)*dataShort * 0.000030518509;
-            dir4[1] = (float)dataShort[1] * 0.000030518509;
-            dir4[2] = (float)dataShort[2] * 0.000030518509;
-            dir4[3] = (float)dataShort[3] * 0.000030518509;
+            dir4[0] = (float)*dataShort * 0.000030518509f;
+            dir4[1] = (float)dataShort[1] * 0.000030518509f;
+            dir4[2] = (float)dataShort[2] * 0.000030518509f;
+            dir4[3] = (float)dataShort[3] * 0.000030518509f;
             v11 = weightScale;
             if ( (float)((float)((float)((float)(dir4[0] * rotTransArray[modelPartIndex].quat[0])
                                                                  + (float)(dir4[1] * rotTransArray[modelPartIndex].quat[1]))

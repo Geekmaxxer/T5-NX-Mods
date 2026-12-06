@@ -195,5 +195,76 @@ void __cdecl R_SetWaterFog_SP(const WaterFogDef *waterFog)
     }
     fog->maxDensity = fog->density;
 }
+
+bool __cdecl R_GetClientVolFogTransition_SP(unsigned int localClientNum, int currentTime,
+    GfxFog *outFrom, GfxFog *outTo, int *outRemainingMs)
+{
+    if (localClientNum >= 4 || !outFrom || !outTo || !outRemainingMs)
+        return false;
+    const GfxClientFog &f = rg.clientFogs[localClientNum];
+    if (!f.index || f.settings[4].density <= 0.0f)
+        return false;
+    *outTo = f.settings[4];
+    if (currentTime < f.settings[4].finishTime)
+    {
+        int fadeTime = f.settings[4].finishTime - f.settings[4].startTime;
+        if (fadeTime <= 0)
+            fadeTime = 1;
+        float t = static_cast<float>(currentTime - f.settings[4].startTime) / static_cast<float>(fadeTime);
+        if (t < 0.0f)
+            t = 0.0f;
+        else if (t > 1.0f)
+            t = 1.0f;
+        const auto &a = f.settings[3];
+        const auto &b = f.settings[4];
+        outFrom->startTime = 0;
+        outFrom->finishTime = 0;
+        outFrom->fogStart = a.fogStart + (b.fogStart - a.fogStart) * t;
+        outFrom->heightDensity = a.heightDensity + (b.heightDensity - a.heightDensity) * t;
+        outFrom->density = a.density + (b.density - a.density) * t;
+        outFrom->baseHeight = a.baseHeight + (b.baseHeight - a.baseHeight) * t;
+        for (int i = 0; i < 4; ++i)
+        {
+            outFrom->color[i] = a.color[i] + (b.color[i] - a.color[i]) * t;
+            outFrom->sunFogColor[i] = a.sunFogColor[i] + (b.sunFogColor[i] - a.sunFogColor[i]) * t;
+        }
+        for (int i = 0; i < 3; ++i)
+            outFrom->sunFogDir[i] = a.sunFogDir[i] + (b.sunFogDir[i] - a.sunFogDir[i]) * t;
+        Vec3Normalize(outFrom->sunFogDir);
+        outFrom->sunFogStartAng = a.sunFogStartAng + (b.sunFogStartAng - a.sunFogStartAng) * t;
+        outFrom->sunFogEndAng = a.sunFogEndAng + (b.sunFogEndAng - a.sunFogEndAng) * t;
+        outFrom->maxDensity = 100.0f * outFrom->density;
+        *outRemainingMs = f.settings[4].finishTime - currentTime;
+    }
+    else
+    {
+        *outFrom = f.settings[4];
+        *outRemainingMs = 0;
+    }
+    return true;
+}
+
+void __cdecl R_RestoreClientVolFogTransition_SP(unsigned int localClientNum, int currentTime,
+    const GfxFog *from, const GfxFog *to, int remainingMs)
+{
+    if (localClientNum >= 4 || !from || !to)
+        return;
+    GfxClientFog &f = rg.clientFogs[localClientNum];
+    f.index = 1;
+    f.settings[1] = *to;
+    f.settings[2] = *from;
+    f.settings[3] = *from;
+    f.settings[4] = *to;
+    if (remainingMs > 0)
+    {
+        f.settings[4].startTime = currentTime;
+        f.settings[4].finishTime = currentTime + remainingMs;
+    }
+    else
+    {
+        f.settings[4].startTime = 0;
+        f.settings[4].finishTime = 0;
+    }
+}
 #endif
 

@@ -181,6 +181,10 @@ void __cdecl R_AddAllBspDrawSurfacesRangeCamera(
     debugFastSunShadow = sm_debugFastSunShadow->current.color[0];
     surfaceCastsSunShadow = rgp.world->dpvs.surfaceCastsSunShadow;
     hasSkyBoxModel = R_MapGetSkyboxModel() != 0;
+    unsigned int allVisibleLightTypesMask = 0;
+    for ( int li = 0; li < visibleLightCount; ++li )
+        allVisibleLightTypesMask |= (visibleLights[li].type == 3) ? 1u : 2u;
+    const unsigned char *lodVals = &s_lodVals[rgp.world->surfaceCount * R_WorldLod_RenderView(localClientNum)];
     for ( sortedSurfIndex = beginSurface; sortedSurfIndex < endSurface; ++sortedSurfIndex )
     {
         if ( surfaceVisData[sortedSurfIndex]
@@ -195,25 +199,37 @@ void __cdecl R_AddAllBspDrawSurfacesRangeCamera(
                 if ( !hasSkyBoxModel || (surfaceFlags & 4) == 0 )
                 {
                     fade = 0;
-                    if ( R_WorldLod_GetFadeForDrawSurf(sortedSurfIndex, &fade, localClientNum) )
+                    const int lodVal = lodVals[sortedSurfIndex];
+                    if ( lodVal )
                     {
-                        visLightsMask = 0;
-                        surface = &rgp.world->dpvs.surfaces[sortedSurfIndex];
-                        for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
+                        if ( lodVal != 255 )
                         {
-                            light = &visibleLights[visLightIndex];
-                            if ( light->radius * light->radius >= PointToBoxDistSq(
-                                                                                                            light->origin,
-                                                                                                            surface->bounds[0],
-                                                                                                            surface->bounds[1]) )
+                            fade = lodVal >> 4;
+                            if ( !fade )
+                                fade = 1;
+                        }
+                        visLightsMask = 0;
+                        if ( allVisibleLightTypesMask )
+                        {
+                            surface = &rgp.world->dpvs.surfaces[sortedSurfIndex];
+                            for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
                             {
-                                if ( light->type == 3 )
+                                light = &visibleLights[visLightIndex];
+                                if ( light->radius * light->radius >= PointToBoxDistSq(
+                                                                                                                light->origin,
+                                                                                                                surface->bounds[0],
+                                                                                                                surface->bounds[1]) )
                                 {
-                                    visLightsMask |= 1u;
-                                }
-                                else if ( BoxInPlanes(dynamicSpotLightPlanes, 6u, surface->bounds[0], surface->bounds[1]) )
-                                {
-                                    visLightsMask |= 2u;
+                                    if ( light->type == 3 )
+                                    {
+                                        visLightsMask |= 1u;
+                                    }
+                                    else if ( BoxInPlanes(dynamicSpotLightPlanes, 6u, surface->bounds[0], surface->bounds[1]) )
+                                    {
+                                        visLightsMask |= 2u;
+                                    }
+                                    if ( visLightsMask == allVisibleLightTypesMask )
+                                        break;
                                 }
                             }
                         }

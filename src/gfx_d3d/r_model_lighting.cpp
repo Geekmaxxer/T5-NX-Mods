@@ -703,6 +703,10 @@ void __cdecl R_SetModelGroundLighting(unsigned int entryIndex, const unsigned __
 
 void __cdecl R_SetStaticModelLightingCoordsForSource(unsigned int smodelIndex, GfxCmdBufSourceState *source)
 {
+    const unsigned int key = 0x20000000u | smodelIndex;
+    if (source->lastLightingKey == key)
+        return;
+    source->lastLightingKey = key;
     R_SetStaticModelLightingCoords(smodelIndex, source->input.consts[78]);
     ++source->constVersions[78];
 }
@@ -762,21 +766,41 @@ void __cdecl RB_PatchModelLighting(const GfxModelLightingPatch *patchList, unsig
     if ( patchCount )
     {
         iassert(modelLightGlob.lockedBox.pBits == NULL);
-        //((void (__stdcall *)(unsigned int, unsigned int, unsigned int, unsigned int, unsigned int))modelLightGlob.image->texture.basemap->__vftable[1].Release)(
-        //    (GfxTexture)modelLightGlob.image->texture.basemap,
-        //    0,
-        //    &modelLightGlob.lockedBox,
-        //    0,
-        //    0);
-        modelLightGlob.image->texture.volmap->LockBox(0, &modelLightGlob.lockedBox, 0, 0);
+        // Tight dirty-box lock: only mark modified Y rows dirty instead of the full 1 MB volume texture.
+        unsigned int minY = 256;
+        unsigned int maxY = 0;
+        for ( patchIter = 0; patchIter < patchCount; ++patchIter )
+        {
+            const unsigned int rowY = (patchList[patchIter].modelLightingIndex >> 4) & 0xFFFFFFFCu;
+            if ( rowY < minY ) minY = rowY;
+            if ( rowY + 4 > maxY ) maxY = rowY + 4;
+        }
+        D3DBOX dirtyBox;
+        const D3DBOX *lockBoxPtr = nullptr;
+        if ( minY < maxY && maxY <= 256 )
+        {
+            dirtyBox.Left = 0;
+            dirtyBox.Top = minY;
+            dirtyBox.Right = 256;
+            dirtyBox.Bottom = maxY;
+            dirtyBox.Front = 0;
+            dirtyBox.Back = 4;
+            lockBoxPtr = &dirtyBox;
+        }
+        else
+        {
+            minY = 0;
+        }
+        modelLightGlob.image->texture.volmap->LockBox(0, &modelLightGlob.lockedBox, lockBoxPtr, 0);
         R_SetModelLightingSampleDeltas();
         R_SetLightGridSampleDeltas(modelLightGlob.lockedBox.RowPitch, modelLightGlob.lockedBox.SlicePitch);
         for ( patchIter = 0; patchIter < patchCount; ++patchIter )
         {
             patch = &patchList[patchIter];
+            const unsigned int rowY = (patch->modelLightingIndex >> 4) & 0xFFFFFFFCu;
             pixels = (unsigned __int8 *)modelLightGlob.lockedBox.pBits
                          + 16 * (patch->modelLightingIndex & 0x3F)
-                         + modelLightGlob.lockedBox.RowPitch * ((patch->modelLightingIndex >> 4) & 0xFFFFFFFC);
+                         + modelLightGlob.lockedBox.RowPitch * (rowY - minY);
             if ( patch->colorsCount )
             {
                 R_ApplyLightGridColorsPatch(patch, pixels);
@@ -1027,6 +1051,10 @@ void __cdecl R_InitStaticModelLighting()
 
 void __cdecl R_SetModelLightingCoordsForSource(unsigned __int16 handle, GfxCmdBufSourceState *source)
 {
+    const unsigned int key = 0x10000000u | (unsigned int)handle;
+    if (source->lastLightingKey == key)
+        return;
+    source->lastLightingKey = key;
     R_SetModelLightingCoords(handle, source->input.consts[78]);
     ++source->constVersions[78];
 }

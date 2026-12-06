@@ -193,6 +193,7 @@ void __cdecl R_SetQuadMeshData(
     {
         __debugbreak();
     }
+    mesh->vb.used = 0;
     R_BeginMeshVerts(mesh);
     indices = (int *)mesh->indices;
     *indices = 3;
@@ -232,6 +233,41 @@ void __cdecl R_SetQuadMesh(
     R_SetQuadMeshData(&quadMesh->meshData, x, y, w, h, s0, t0, s1, t1, color);
 }
 
+static IDirect3DIndexBuffer9 *s_quadStaticIb = nullptr;
+
+void R_ShutdownQuadMeshStaticIb()
+{
+    if (s_quadStaticIb)
+    {
+        s_quadStaticIb->Release();
+        s_quadStaticIb = nullptr;
+    }
+}
+
+static IDirect3DIndexBuffer9 *R_GetQuadMeshStaticIb(IDirect3DDevice9 *device)
+{
+    if (!s_quadStaticIb && device)
+    {
+        IDirect3DIndexBuffer9 *ib = nullptr;
+        if (device->CreateIndexBuffer(12u, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib, nullptr) >= 0 && ib)
+        {
+            void *p = nullptr;
+            if (ib->Lock(0, 12u, &p, 0) >= 0 && p)
+            {
+                static const unsigned short kQuadIdx[6] = { 3, 0, 2, 2, 0, 1 };
+                memcpy(p, kQuadIdx, sizeof(kQuadIdx));
+                ib->Unlock();
+                s_quadStaticIb = ib;
+            }
+            else
+            {
+                ib->Release();
+            }
+        }
+    }
+    return s_quadStaticIb;
+}
+
 void __cdecl R_DrawQuadMesh(GfxCmdBufContext context, const Material *material, GfxMeshData *quadMesh)
 {
     GfxViewport viewport; // [esp+0h] [ebp-1Ch] BYREF
@@ -253,7 +289,19 @@ void __cdecl R_DrawQuadMesh(GfxCmdBufContext context, const Material *material, 
         R_SetMeshStream(context.state, quadMesh);
         args.vertexCount = 4;
         args.triCount = 2;
-        args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)quadMesh->indices, 2);
+        const unsigned int *qIdx = (const unsigned int *)quadMesh->indices;
+        IDirect3DIndexBuffer9 *staticIb = (qIdx && qIdx[0] == 3u && qIdx[1] == 131074u && qIdx[2] == 0x10000u)
+            ? R_GetQuadMeshStaticIb(context.state->prim.device) : nullptr;
+        if (staticIb)
+        {
+            if (context.state->prim.indexBuffer != staticIb)
+                R_ChangeIndices(&context.state->prim, staticIb);
+            args.baseIndex = 0;
+        }
+        else
+        {
+            args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)quadMesh->indices, 2);
+        }
         R_SetupPassPerObjectArgs(context);
         R_SetupPassPerPrimArgs(context);
         R_TrackPrims(&context.state->prim, GFX_PRIM_STATS_CODE);

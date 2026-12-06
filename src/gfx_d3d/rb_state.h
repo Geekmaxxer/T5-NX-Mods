@@ -289,6 +289,7 @@ struct GfxCmdBufSourceState // sizeof=0x1A90
     // padding byte
     // padding byte
     unsigned int shadowableLightIndex;
+    unsigned int lastLightingKey;
 };
 
 struct GfxCmdBuf // sizeof=0x4

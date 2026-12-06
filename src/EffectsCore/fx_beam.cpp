@@ -195,6 +195,8 @@ void __cdecl FX_Beam_GenerateVerts(FxGenerateVertsCmd *cmd)
     iassert(cmd->beamInfo);
 
     beamInfo = cmd->beamInfo;
+    if ( !beamInfo->beamCount )
+        return;
 
     CreateClipMatrix(&clipMtx, cmd->vieworg, cmd->viewaxis);
     MatrixInverse44(clipMtx.mat, invClipMtx.mat);

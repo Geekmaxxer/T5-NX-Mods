@@ -30,6 +30,10 @@
 #include <universal/mem_largelocal.h>
 #include <universal/com_convexhull.h>
 #include "r_primarylights.h"
+#include <algorithm>
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
 
 
 
@@ -358,6 +362,38 @@ static bool R_IsModelBoundsOccluded(const float *mins, const float *maxs,
     const float (*planes)[4], int occluderCount)
 {
     constexpr int planesPerOccluder = 5;
+#ifdef __aarch64__
+    const float32x4_t vminx = vdupq_n_f32(mins[0]);
+    const float32x4_t vminy = vdupq_n_f32(mins[1]);
+    const float32x4_t vminz = vdupq_n_f32(mins[2]);
+    const float32x4_t vmaxx = vdupq_n_f32(maxs[0]);
+    const float32x4_t vmaxy = vdupq_n_f32(maxs[1]);
+    const float32x4_t vmaxz = vdupq_n_f32(maxs[2]);
+    const float32x4_t vzero = vdupq_n_f32(0.0f);
+    const float32x4_t vpad  = vdupq_n_f32(4.0f);
+    const float32x4_t veps  = vdupq_n_f32(1.0e-6f);
+    for (int occluder = 0; occluder < occluderCount; ++occluder, planes += planesPerOccluder)
+    {
+        // Test plane 0..3 simultaneously (4-wide AoS -> SoA via vld4q_f32).
+        const float32x4x4_t p03 = vld4q_f32(&planes[0][0]);
+        const float32x4_t px = p03.val[0];
+        const float32x4_t py = p03.val[1];
+        const float32x4_t pz = p03.val[2];
+        const float32x4_t pd = p03.val[3];
+        const float32x4_t vx = vmulq_f32(px, vbslq_f32(vcgtq_f32(px, vzero), vmaxx, vminx));
+        const float32x4_t vy = vmulq_f32(py, vbslq_f32(vcgtq_f32(py, vzero), vmaxy, vminy));
+        const float32x4_t vz = vmulq_f32(pz, vbslq_f32(vcgtq_f32(pz, vzero), vmaxz, vminz));
+        const float32x4_t absSum = vaddq_f32(vaddq_f32(vabsq_f32(vx), vabsq_f32(vy)),
+                                             vaddq_f32(vabsq_f32(vz), vabsq_f32(pd)));
+        const float32x4_t tol = vfmaq_f32(vpad, veps, absSum);
+        const float32x4_t lhs = vsubq_f32(vaddq_f32(vaddq_f32(vx, vy), vz), pd);
+        const uint32x4_t behind = vcltq_f32(lhs, vnegq_f32(tol));
+        if (vminvq_u32(behind) != 0
+            && R_IsModelBoundsBehindPlane(mins, maxs, planes[4], planes[4][3]))
+            return true;
+    }
+    return false;
+#else
     for (int occluder = 0; occluder < occluderCount; ++occluder, planes += planesPerOccluder)
     {
         int side = 0;
@@ -370,6 +406,7 @@ static bool R_IsModelBoundsOccluded(const float *mins, const float *maxs,
             return true;
     }
     return false;
+#endif
 }
 
 static bool R_CullAnimatedModelForCamera(const GfxSceneEntityCull &bounds,
@@ -610,6 +647,9 @@ void __cdecl R_AddAllSceneEntSurfacesCamera(const GfxViewInfo *viewInfo)
 
         sceneEntCount = scene.sceneBrushCount;
         sceneEntVisData = scene.sceneBrushVisData[0];
+        unsigned int brushLightTypesMask = 0;
+        for (visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex)
+            brushLightTypesMask |= (visibleLights[visLightIndex].type == 3) ? 1u : 2u;
         for (sceneEntIndex = 0; sceneEntIndex < sceneEntCount; ++sceneEntIndex)
         {
             if (sceneEntVisData[sceneEntIndex] == 1)
@@ -617,21 +657,26 @@ void __cdecl R_AddAllSceneEntSurfacesCamera(const GfxViewInfo *viewInfo)
                 sceneBrush = &scene.sceneBrush[sceneEntIndex];
                 bmodel = sceneBrush->bmodel;
                 visLightsMask = 0;
-                for (visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex)
+                if (brushLightTypesMask)
                 {
-                    light = &visibleLights[visLightIndex];
-                    if (light->radius * light->radius >= PointToBoxDistSq(
-                        light->origin,
-                        bmodel->writable.mins,
-                        bmodel->writable.maxs))
+                    for (visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex)
                     {
-                        if (light->type == 3)
+                        light = &visibleLights[visLightIndex];
+                        if (light->radius * light->radius >= PointToBoxDistSq(
+                            light->origin,
+                            bmodel->writable.mins,
+                            bmodel->writable.maxs))
                         {
-                            visLightsMask |= 1u;
-                        }
-                        else if (BoxInPlanes(scene.dynamicSpotLightPlanes, 6u, bmodel->writable.mins, bmodel->writable.maxs))
-                        {
-                            visLightsMask |= 2u;
+                            if (light->type == 3)
+                            {
+                                visLightsMask |= 1u;
+                            }
+                            else if (BoxInPlanes(scene.dynamicSpotLightPlanes, 6u, bmodel->writable.mins, bmodel->writable.maxs))
+                            {
+                                visLightsMask |= 2u;
+                            }
+                            if (visLightsMask == brushLightTypesMask)
+                                break;
                         }
                     }
                 }
@@ -840,36 +885,96 @@ void __cdecl FinishDobjLighting(
     unsigned int sceneEntIndex; // [esp+38h] [ebp-8h]
 
     PROF_SCOPED("FinishDobjLighting");
-    for ( sceneEntIndex = 0; sceneEntIndex < sceneEntCount; ++sceneEntIndex )
+    unsigned int allVisibleLightTypesMask = 0;
+    for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
+        allVisibleLightTypesMask |= (visibleLights[visLightIndex].type == 3) ? 1u : 2u;
+    const float *viewOrigin = frontEndDataOut->viewInfo[frontEndDataOut->viewInfoIndex].cullViewInfo.viewParms.origin;
+    const bool debugLightLines = r_debugShowPrimaryLightLines && r_debugShowPrimaryLightLines->current.integer == 3;
+    const bool debugShaderConsts = r_shader_constant_set_debug_range && r_shader_constant_set_debug_range->current.value > 0.0f;
+
+    struct DObjOrderEntry { unsigned int idx; float distSq; };
+    DObjOrderEntry order[1024];
+    unsigned int visCount = 0;
+    const bool canSort = (sceneEntCount <= 1024u);
+    if ( canSort )
     {
-        if ( sceneEntVisData[sceneEntIndex] == 1 )
+        for ( sceneEntIndex = 0; sceneEntIndex < sceneEntCount; ++sceneEntIndex )
+        {
+            if ( sceneEntVisData[sceneEntIndex] == 1 )
+            {
+                const float *org = scene.sceneDObj[sceneEntIndex].placement.base.origin;
+                const float dx = org[0] - viewOrigin[0];
+                const float dy = org[1] - viewOrigin[1];
+                const float dz = org[2] - viewOrigin[2];
+                order[visCount++] = { sceneEntIndex, dx * dx + dy * dy + dz * dz };
+            }
+        }
+        if ( visCount > 1 )
+        {
+            if ( visCount <= 32 )
+            {
+                for ( unsigned int a = 1; a < visCount; ++a )
+                {
+                    DObjOrderEntry key = order[a];
+                    unsigned int b = a;
+                    while ( b > 0 && order[b - 1].distSq > key.distSq )
+                    {
+                        order[b] = order[b - 1];
+                        --b;
+                    }
+                    order[b] = key;
+                }
+            }
+            else
+            {
+                std::sort(order, order + visCount, [](const DObjOrderEntry &a, const DObjOrderEntry &b) {
+                    return a.distSq < b.distSq;
+                });
+            }
+        }
+    }
+
+    const unsigned int iterCount = canSort ? visCount : sceneEntCount;
+    for ( unsigned int iter = 0; iter < iterCount; ++iter )
+    {
+        sceneEntIndex = canSort ? order[iter].idx : iter;
+        if ( canSort || sceneEntVisData[sceneEntIndex] == 1 )
         {
             sceneEnt = &scene.sceneDObj[sceneEntIndex];
             visLightsMask = 0;
-            for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
+            if ( allVisibleLightTypesMask )
             {
-                light = &visibleLights[visLightIndex];
-                if ( light->radius * light->radius >= PointToBoxDistSq(light->origin, sceneEnt->cull.mins, sceneEnt->cull.maxs) )
+                for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
                 {
-                    if ( light->type == 3 )
+                    light = &visibleLights[visLightIndex];
+                    if ( light->radius * light->radius >= PointToBoxDistSq(light->origin, sceneEnt->cull.mins, sceneEnt->cull.maxs) )
                     {
-                        visLightsMask |= 1u;
-                    }
-                    else if ( BoxInPlanes(scene.dynamicSpotLightPlanes, 6u, sceneEnt->cull.mins, sceneEnt->cull.maxs) )
-                    {
-                        visLightsMask |= 2u;
+                        if ( light->type == 3 )
+                        {
+                            visLightsMask |= 1u;
+                        }
+                        else if ( BoxInPlanes(scene.dynamicSpotLightPlanes, 6u, sceneEnt->cull.mins, sceneEnt->cull.maxs) )
+                        {
+                            visLightsMask |= 2u;
+                        }
+                        if ( visLightsMask == allVisibleLightTypesMask )
+                            break;
                     }
                 }
             }
-            R_ShowPrimaryLightDebugLine(sceneEnt->lightingOrigin, lightingInfo[sceneEntIndex].primaryLightIndex, 3);
+            if ( debugLightLines )
+                R_ShowPrimaryLightDebugLine(sceneEnt->lightingOrigin, lightingInfo[sceneEntIndex].primaryLightIndex, 3);
             sceneEnt->reflectionProbeIndex = lightingInfo[sceneEntIndex].reflectionProbeIndex;
-            v9 = R_ShaderConstantSet_FromFrontEndDataOut(sceneEnt->entShaderConstantSetIndex);
-            objRad = DObjGetRadius(sceneEnt->obj);
-            R_ShaderConstantShowDebug(
-                frontEndDataOut->viewInfo[frontEndDataOut->viewInfoIndex].cullViewInfo.viewParms.origin,
-                sceneEnt->placement.base.origin,
-                objRad,
-                v9);
+            if ( debugShaderConsts )
+            {
+                v9 = R_ShaderConstantSet_FromFrontEndDataOut(sceneEnt->entShaderConstantSetIndex);
+                objRad = DObjGetRadius(sceneEnt->obj);
+                R_ShaderConstantShowDebug(
+                    viewOrigin,
+                    sceneEnt->placement.base.origin,
+                    objRad,
+                    v9);
+            }
             R_AddDObjSurfacesCamera(
                 sceneEnt,
                 lightingInfo[sceneEntIndex].lightingHandle,
@@ -937,6 +1042,12 @@ void __cdecl FinishModelLighting(
     PROF_SCOPED("FinishModelLighting");
 
     skyModel = R_MapGetSkyboxModel();
+    unsigned int allVisibleLightTypesMask = 0;
+    for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
+        allVisibleLightTypesMask |= (visibleLights[visLightIndex].type == 3) ? 1u : 2u;
+    const bool debugLightLines = r_debugShowPrimaryLightLines && r_debugShowPrimaryLightLines->current.integer == 2;
+    const bool debugShaderConsts = r_shader_constant_set_debug_range && r_shader_constant_set_debug_range->current.value > 0.0f;
+    const bool showLodInfo = r_showLodInfo && r_showLodInfo->current.integer != 0;
     for ( sceneEntIndex = 0; sceneEntIndex < sceneEntCount; ++sceneEntIndex )
     {
         if ( sceneEntVisData[sceneEntIndex] == 1 )
@@ -946,7 +1057,7 @@ void __cdecl FinishModelLighting(
             if ( sceneModel->gfxEntIndex )
                 depthHack = (frontEndDataOut->gfxEnts[scene.sceneModel[sceneEntIndex].gfxEntIndex].renderFxFlags & 2) != 0;
             visLightsMask = 0;
-            if ( sceneModel->model != skyModel )
+            if ( allVisibleLightTypesMask && sceneModel->model != skyModel )
             {
                 for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
                 {
@@ -960,6 +1071,7 @@ void __cdecl FinishModelLighting(
                         }
                         else
                         {
+#ifndef NDEBUG
                             if ( light->type != 2
                                 && !Assert_MyHandler(
                                             "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_dpvs.cpp",
@@ -970,6 +1082,7 @@ void __cdecl FinishModelLighting(
                             {
                                 __debugbreak();
                             }
+#endif
                             if ( SphereInPlanes(
                                          scene.dynamicSpotLightPlanes,
                                          6u,
@@ -979,18 +1092,24 @@ void __cdecl FinishModelLighting(
                                 visLightsMask |= 2u;
                             }
                         }
+                        if ( visLightsMask == allVisibleLightTypesMask )
+                            break;
                     }
                 }
             }
-            R_ShowPrimaryLightDebugLine(sceneModel->lightingOrigin, lightingInfo[sceneEntIndex].primaryLightIndex, 2);
+            if ( debugLightLines )
+                R_ShowPrimaryLightDebugLine(sceneModel->lightingOrigin, lightingInfo[sceneEntIndex].primaryLightIndex, 2);
             sceneModel->reflectionProbeIndex = lightingInfo[sceneEntIndex].reflectionProbeIndex;
             scsIndex = sceneModel->modelShaderConstantSetIndex;
-            v7 = R_ShaderConstantSet_FromFrontEndDataOut(scsIndex);
-            R_ShaderConstantShowDebug(
-                frontEndDataOut->viewInfo[frontEndDataOut->viewInfoIndex].cullViewInfo.viewParms.origin,
-                sceneModel->placement.base.origin,
-                sceneModel->radius,
-                v7);
+            if ( debugShaderConsts )
+            {
+                v7 = R_ShaderConstantSet_FromFrontEndDataOut(scsIndex);
+                R_ShaderConstantShowDebug(
+                    frontEndDataOut->viewInfo[frontEndDataOut->viewInfoIndex].cullViewInfo.viewParms.origin,
+                    sceneModel->placement.base.origin,
+                    sceneModel->radius,
+                    v7);
+            }
             R_AddXModelSurfacesCamera(
                 &sceneModel->info,
                 sceneModel->model,
@@ -1005,13 +1124,16 @@ void __cdecl FinishModelLighting(
                 lightingInfo[sceneEntIndex].reflectionProbeIndex,
                 scsIndex,
                 visLightsMask);
-            dist = R_GetBaseLodDist(sceneModel->placement.base.origin);
-            LodRampType = XModelGetLodRampType(sceneModel->model);
-            dista = R_GetAdjustedLodDist(dist, LodRampType);
-            v11 = (sceneModel->model->flags & 0x80000) != 0;
-            objRad = sceneModel->model->lodInfo[sceneModel->info.lod].dist;
-            val = I_fres(sceneModel->placement.scale) * dista;
-            ShodLodInfo(sceneModel->placement.base.origin, sceneModel->info.lod, sceneModel->model->numLods, val, objRad, v11);
+            if ( showLodInfo )
+            {
+                dist = R_GetBaseLodDist(sceneModel->placement.base.origin);
+                LodRampType = XModelGetLodRampType(sceneModel->model);
+                dista = R_GetAdjustedLodDist(dist, LodRampType);
+                v11 = (sceneModel->model->flags & 0x80000) != 0;
+                objRad = sceneModel->model->lodInfo[sceneModel->info.lod].dist;
+                val = I_fres(sceneModel->placement.scale) * dista;
+                ShodLodInfo(sceneModel->placement.base.origin, sceneModel->info.lod, sceneModel->model->numLods, val, objRad, v11);
+            }
         }
     }
 }
@@ -1076,6 +1198,11 @@ void __cdecl FinishDynEntLighting(
 
     PROF_SCOPED("FinishDynEntLighting");
 
+    unsigned int allVisibleLightTypesMask = 0;
+    for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
+        allVisibleLightTypesMask |= (visibleLights[visLightIndex].type == 3) ? 1u : 2u;
+    const bool debugLightLines = r_debugShowPrimaryLightLines && r_debugShowPrimaryLightLines->current.integer == 4;
+    const bool showLodInfo = r_showLodInfo && r_showLodInfo->current.integer != 0;
     for ( sceneEntIndex = 0; sceneEntIndex < sceneEntCount; ++sceneEntIndex )
     {
         sceneDynModel = &rgp.world->sceneDynModel[sceneEntIndex];
@@ -1112,34 +1239,42 @@ void __cdecl FinishDynEntLighting(
                 }
             }
             visLightsMask = 0;
-            for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
+            if ( allVisibleLightTypesMask )
             {
-                light = &visibleLights[visLightIndex];
-                radius = light->radius + dynEntPose->radius;
-                if ( radius * radius >= Vec3DistanceSq(light->origin, dynEntPose->pose.origin) )
+                for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
                 {
-                    if ( light->type == 3 )
+                    light = &visibleLights[visLightIndex];
+                    radius = light->radius + dynEntPose->radius;
+                    if ( radius * radius >= Vec3DistanceSq(light->origin, dynEntPose->pose.origin) )
                     {
-                        visLightsMask |= 1u;
-                    }
-                    else
-                    {
-                        if ( light->type != 2
-                            && !Assert_MyHandler(
-                                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_dpvs.cpp",
-                                        1486,
-                                        0,
-                                        "%s",
-                                        "light->type == GFX_LIGHT_TYPE_SPOT") )
+                        if ( light->type == 3 )
                         {
-                            __debugbreak();
+                            visLightsMask |= 1u;
                         }
-                        if ( SphereInPlanes(scene.dynamicSpotLightPlanes, 6u, dynEntPose->pose.origin, dynEntPose->radius) )
-                            visLightsMask |= 2u;
+                        else
+                        {
+#ifndef NDEBUG
+                            if ( light->type != 2
+                                && !Assert_MyHandler(
+                                            "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_dpvs.cpp",
+                                            1486,
+                                            0,
+                                            "%s",
+                                            "light->type == GFX_LIGHT_TYPE_SPOT") )
+                            {
+                                __debugbreak();
+                            }
+#endif
+                            if ( SphereInPlanes(scene.dynamicSpotLightPlanes, 6u, dynEntPose->pose.origin, dynEntPose->radius) )
+                                visLightsMask |= 2u;
+                        }
+                        if ( visLightsMask == allVisibleLightTypesMask )
+                            break;
                     }
                 }
             }
-            R_ShowPrimaryLightDebugLine(dynEntPose->pose.origin, lightingInfo[sceneEntIndex].primaryLightIndex, 4);
+            if ( debugLightLines )
+                R_ShowPrimaryLightDebugLine(dynEntPose->pose.origin, lightingInfo[sceneEntIndex].primaryLightIndex, 4);
             dynEntClient = DynEnt_GetClientEntity(dynEntId, DYNENT_DRAW_MODEL);
             model = DynEntCl_GetCurrentXModel(dynEntDef, dynEntClient);
             R_AddXModelSurfacesCamera(
@@ -1156,16 +1291,19 @@ void __cdecl FinishDynEntLighting(
                 lightingInfo[sceneEntIndex].reflectionProbeIndex,
                 0,
                 visLightsMask);
-            dist = R_GetBaseLodDist(dynEntPose->pose.origin);
-            LodRampType = XModelGetLodRampType(model);
-            dista = R_GetAdjustedLodDist(dist, LodRampType);
-            ShodLodInfo(
-                dynEntPose->pose.origin,
-                sceneDynModel->info.lod,
-                model->numLods,
-                dista,
-                model->lodInfo[sceneDynModel->info.lod].dist,
-                (model->flags & 0x80000) != 0);
+            if ( showLodInfo )
+            {
+                dist = R_GetBaseLodDist(dynEntPose->pose.origin);
+                LodRampType = XModelGetLodRampType(model);
+                dista = R_GetAdjustedLodDist(dist, LodRampType);
+                ShodLodInfo(
+                    dynEntPose->pose.origin,
+                    sceneDynModel->info.lod,
+                    model->numLods,
+                    dista,
+                    model->lodInfo[sceneDynModel->info.lod].dist,
+                    (model->flags & 0x80000) != 0);
+            }
         }
     }
 }
@@ -5977,12 +6115,8 @@ int __cdecl R_CullPoint(int localClient, const float *p0, float cutoff)
     while ( pi < dpvsGlob.views[localClient][0].frustumPlaneCount )
     {
 #ifdef KISAK_SP
-        const volatile float y = plane->coeffs[1] * p0[1];
-        const volatile float z = plane->coeffs[2] * p0[2];
-        const volatile float yz = y + z;
-        const volatile float x = plane->coeffs[0] * p0[0];
-        const volatile float xyz = yz + x;
-        const float distance = xyz + plane->coeffs[3];
+        const float distance = (plane->coeffs[1] * p0[1] + plane->coeffs[2] * p0[2])
+                             + plane->coeffs[0] * p0[0] + plane->coeffs[3];
         if (cutoff > distance)
 #else
         if ( cutoff > (float)((float)((float)((float)(plane->coeffs[0] * *p0) + (float)(plane->coeffs[1] * p0[1]))

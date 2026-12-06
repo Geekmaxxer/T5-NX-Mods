@@ -2429,6 +2429,7 @@ void __cdecl FX_GenerateMarkVertsForMark_FinishAnimated(
         radius = light->radius + mark->radius;
         if ( radius * radius >= Vec3DistanceSq(light->origin, transformedOrigin) )
         {
+#ifndef NDEBUG
             if ( light->type != 3
                 && light->type != 2
                 && !Assert_MyHandler(
@@ -2440,7 +2441,10 @@ void __cdecl FX_GenerateMarkVertsForMark_FinishAnimated(
             {
                 __debugbreak();
             }
+#endif
             visLightsMask |= (light->type != 3) + 1;
+            if ( visLightsMask == 3u )
+                break;
         }
     }
     drawSurf->visLightsMask = visLightsMask;
@@ -2487,6 +2491,7 @@ void __cdecl ConvertQuatToSkelMat(const DObjAnimMat *mat, DObjSkelMat *skelMat)
     float xx; // [esp+48h] [ebp-8h]
     float xw; // [esp+4Ch] [ebp-4h]
 
+#ifndef NDEBUG
     if ( ((LODWORD(mat->quat[0]) & 0x7F800000) == 0x7F800000
          || (LODWORD(mat->quat[1]) & 0x7F800000) == 0x7F800000
          || (LODWORD(mat->quat[2]) & 0x7F800000) == 0x7F800000
@@ -2510,6 +2515,7 @@ void __cdecl ConvertQuatToSkelMat(const DObjAnimMat *mat, DObjSkelMat *skelMat)
     {
         __debugbreak();
     }
+#endif
     transWeight = mat->transWeight;
     scaledQuat = transWeight * mat->quat[0];
     scaledQuat_4 = transWeight * mat->quat[1];
@@ -2523,17 +2529,17 @@ void __cdecl ConvertQuatToSkelMat(const DObjAnimMat *mat, DObjSkelMat *skelMat)
     yw = scaledQuat_4 * mat->quat[3];
     zz = scaledQuat_8 * mat->quat[2];
     zw = scaledQuat_8 * mat->quat[3];
-    skelMat->axis[0][0] = 1.0 - (float)(yy + zz);
+    skelMat->axis[0][0] = 1.0f - (yy + zz);
     skelMat->axis[0][1] = xy + zw;
     skelMat->axis[0][2] = xz - yw;
     skelMat->axis[0][3] = 0.0f;
     skelMat->axis[1][0] = xy - zw;
-    skelMat->axis[1][1] = 1.0 - (float)(xx + zz);
+    skelMat->axis[1][1] = 1.0f - (xx + zz);
     skelMat->axis[1][2] = yz + xw;
     skelMat->axis[1][3] = 0.0f;
     skelMat->axis[2][0] = xz + yw;
     skelMat->axis[2][1] = yz - xw;
-    skelMat->axis[2][2] = 1.0 - (float)(xx + yy);
+    skelMat->axis[2][2] = 1.0f - (xx + yy);
     skelMat->axis[2][3] = 0.0f;
     skelMat->origin[0] = mat->trans[0];
     skelMat->origin[1] = mat->trans[1];
@@ -3321,6 +3327,7 @@ void __cdecl FX_GenerateMarkVertsForMark_FinishNonAnimated(
         radius = light->radius + mark->radius;
         if ( radius * radius >= Vec3DistanceSq(light->origin, mark->origin) )
         {
+#ifndef NDEBUG
             if ( light->type != 3
                 && light->type != 2
                 && !Assert_MyHandler(
@@ -3332,7 +3339,10 @@ void __cdecl FX_GenerateMarkVertsForMark_FinishNonAnimated(
             {
                 __debugbreak();
             }
+#endif
             visLightsMask |= (light->type != 3) + 1;
+            if ( visLightsMask == 3u )
+                break;
         }
     }
     drawSurf->visLightsMask = visLightsMask;

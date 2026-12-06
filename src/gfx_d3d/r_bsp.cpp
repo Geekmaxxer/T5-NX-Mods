@@ -303,6 +303,7 @@ void __cdecl R_ShutdownWorld()
 
 void __cdecl R_ReleaseWorld()
 {
+    R_ReleaseWorldStaticIndexBuffer();
     if ( rgp.world )
     {
         R_ResetModelLighting();

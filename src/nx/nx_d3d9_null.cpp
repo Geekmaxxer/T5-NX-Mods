@@ -6306,15 +6306,21 @@ HRESULT IDirect3DCubeTexture9::GetCubeMapSurface(D3DCUBEMAP_FACES face, UINT lev
     return D3D_OK;
 }
 
-HRESULT IDirect3DVolumeTexture9::LockBox(UINT level, D3DLOCKED_BOX *lockedBox, const D3DBOX *, DWORD)
+HRESULT IDirect3DVolumeTexture9::LockBox(UINT level, D3DLOCKED_BOX *lockedBox, const D3DBOX *box, DWORD)
 {
     NxTexture *t = (NxTexture *)this;
     if (level >= t->levels) level = t->levels - 1;
+    UINT mipW = nxMipDim(t->width, level);
     UINT pitch, size;
-    nxLevelLayout(t->format, nxMipDim(t->width, level), nxMipDim(t->height, level), &pitch, &size);
+    nxLevelLayout(t->format, mipW, nxMipDim(t->height, level), &pitch, &size);
     lockedBox->RowPitch = (INT)pitch;
     lockedBox->SlicePitch = (INT)size;
-    lockedBox->pBits = t->levelBits[level];
+    BYTE *bits = static_cast<BYTE *>(t->levelBits[level]);
+    if (box && bits && mipW) {
+        UINT bpp = pitch / mipW;
+        bits += (size_t)box->Front * size + (size_t)box->Top * pitch + (size_t)box->Left * bpp;
+    }
+    lockedBox->pBits = bits;
     return D3D_OK;
 }
 HRESULT IDirect3DVolumeTexture9::UnlockBox(UINT)

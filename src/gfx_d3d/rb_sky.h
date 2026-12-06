@@ -11,9 +11,8 @@ struct SunFlareDynamic // sizeof=0x2C
     float lastVisibility;
     float lastDot;
     bool error;
-    bool sunQueryIssued[2];             // XREF: RB_AllocSunSpriteQueries(void)+59/w
-    // padding byte
-    IDirect3DQuery9 *sunQuery[2];       // XREF: RB_CalcSunSpriteSamples(void):loc_B0161A/r
+    bool sunQueryIssued[5];             // XREF: RB_AllocSunSpriteQueries(void)+59/w
+    IDirect3DQuery9 *sunQuery[5];       // XREF: RB_CalcSunSpriteSamples(void):loc_B0161A/r
                                         // RB_AllocSunSpriteQueries(void)+49/w ...
     int hitNum;
 };

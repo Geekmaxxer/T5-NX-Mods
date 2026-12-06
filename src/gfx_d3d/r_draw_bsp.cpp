@@ -370,10 +370,21 @@ void __cdecl R_DrawTrianglesLit(
 void __cdecl R_DrawBspTris(GfxCmdBufPrimState *state, const srfTriangles_t *tris, unsigned int triCount)
 {
     GfxDrawPrimArgs args; // [esp+0h] [ebp-Ch] BYREF
+    IDirect3DIndexBuffer9 *worldIb;
 
     args.vertexCount = tris->vertexCount;
     args.triCount = triCount;
-    args.baseIndex = R_SetIndexData(state, (unsigned __int8 *)&g_worldDraw->indices[tris->baseIndex], triCount);
+    worldIb = R_GetWorldStaticIndexBuffer();
+    if ( worldIb )
+    {
+        if ( state->indexBuffer != worldIb )
+            R_ChangeIndices(state, worldIb);
+        args.baseIndex = tris->baseIndex;
+    }
+    else
+    {
+        args.baseIndex = R_SetIndexData(state, (unsigned __int8 *)&g_worldDraw->indices[tris->baseIndex], triCount);
+    }
     R_DrawIndexedPrimitive(state, &args);
     if ( state->primStats )
     {

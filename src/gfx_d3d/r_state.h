@@ -3,6 +3,10 @@
 #include "r_state_utils.h"
 #include "r_material_load_obj.h"
 
+extern bool g_sceneDepthDirtyForIntZ;
+void R_InvalidateConstShadowCache();
+void R_ShutdownQuadMeshStaticIb();
+
 enum CodeConstant : __int32 // LWSS: not a real enum name
 {
     CONST_SRC_CODE_MAYBE_DIRTY_PS_BEGIN = 0,
@@ -312,6 +316,7 @@ void __cdecl R_ChangeStreamSource(
                 unsigned int vertexStride);
 void __cdecl R_ClearAllStreamSources(GfxCmdBufPrimState *state);
 void __cdecl R_DrawIndexedPrimitive(GfxCmdBufPrimState *state, const GfxDrawPrimArgs *args);
+void __cdecl R_DrawIndexedPrimitiveBaseVertex(GfxCmdBufPrimState *state, const GfxDrawPrimArgs *args, int baseVertexIndex);
 void __cdecl R_SetAlphaAntiAliasingState(IDirect3DDevice9 *device, __int16 stateBits0);
 void __cdecl R_ChangeState_0(GfxCmdBufState *state, unsigned int stateBits0);
 void __cdecl R_HW_SetAlphaTestEnable(IDirect3DDevice9 *device, __int16 stateBits0);

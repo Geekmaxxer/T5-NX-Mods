@@ -141,6 +141,7 @@ bool __cdecl R_BoundsInCell_r(mnode_t *node, int findCellIndex, const float *min
                 localmaxs[1] = maxs2[1];
                 localmaxs[2] = maxs2[2];
                 localmaxs[type] = dist;
+#ifndef NDEBUG
                 if ( BoxOnPlaneSide(
                              localmins,
                              maxs2,
@@ -154,6 +155,7 @@ bool __cdecl R_BoundsInCell_r(mnode_t *node, int findCellIndex, const float *min
                 {
                     __debugbreak();
                 }
+#endif
                 if ( maxs2[type] > dist )
                 {
                     leftNode = node + 1;

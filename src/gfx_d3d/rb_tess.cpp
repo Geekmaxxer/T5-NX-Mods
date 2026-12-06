@@ -223,7 +223,19 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
         {
             if (args.triCount)
             {
-                args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+                const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
+                const unsigned __int16 *basePtr = data->codeMeshPtr->indices;
+                if (g_codeMeshIb && srcIdx >= basePtr
+                    && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_codeMeshIbCount)
+                {
+                    if (context.state->prim.indexBuffer != g_codeMeshIb)
+                        R_ChangeIndices(&context.state->prim, g_codeMeshIb);
+                    args.baseIndex = (int)(srcIdx - basePtr);
+                }
+                else
+                {
+                    args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+                }
                 R_DrawIndexedPrimitive(&context.state->prim, &args);
                 args.triCount = 0;
             }
@@ -241,7 +253,19 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
     } while ((drawSurf.packed & 0xFFFFFFFFF00F0000uLL) == drawSurfKey);
     if (args.triCount)
     {
-        args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+        const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
+        const unsigned __int16 *basePtr = data->codeMeshPtr->indices;
+        if (g_codeMeshIb && srcIdx >= basePtr
+            && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_codeMeshIbCount)
+        {
+            if (context.state->prim.indexBuffer != g_codeMeshIb)
+                R_ChangeIndices(&context.state->prim, g_codeMeshIb);
+            args.baseIndex = (int)(srcIdx - basePtr);
+        }
+        else
+        {
+            args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+        }
         R_DrawIndexedPrimitive(&context.state->prim, &args);
     }
     context.state->prim.primStats = 0;
@@ -287,6 +311,8 @@ void __cdecl R_TessCodeMeshList_AddCodeMeshArgs(
             data->codeMeshArgs[argGlobalIndex][2],
             data->codeMeshArgs[argGlobalIndex][3]);
     }
+    if (argCount > 2)
+        source->lastLightingKey = 0;
 }
 
 unsigned int __cdecl R_TessRopeMeshList(const GfxDrawSurfListArgs *listArgs, GfxCmdBufContext prepassContext)
@@ -380,7 +406,19 @@ unsigned int __cdecl R_TessRopeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
         {
             if (args.triCount)
             {
-                args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+                const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
+                const unsigned __int16 *basePtr = data->codeMeshPtr->indices;
+                if (g_codeMeshIb && srcIdx >= basePtr
+                    && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_codeMeshIbCount)
+                {
+                    if (context.state->prim.indexBuffer != g_codeMeshIb)
+                        R_ChangeIndices(&context.state->prim, g_codeMeshIb);
+                    args.baseIndex = (int)(srcIdx - basePtr);
+                }
+                else
+                {
+                    args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+                }
                 R_DrawIndexedPrimitive(&context.state->prim, &args);
                 args.triCount = 0;
             }
@@ -400,7 +438,19 @@ unsigned int __cdecl R_TessRopeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
     } while ((drawSurf.packed & 0xFFFFFFFFF00F0000uLL) == drawSurfKey);
     if (args.triCount)
     {
-        args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+        const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
+        const unsigned __int16 *basePtr = data->codeMeshPtr->indices;
+        if (g_codeMeshIb && srcIdx >= basePtr
+            && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_codeMeshIbCount)
+        {
+            if (context.state->prim.indexBuffer != g_codeMeshIb)
+                R_ChangeIndices(&context.state->prim, g_codeMeshIb);
+            args.baseIndex = (int)(srcIdx - basePtr);
+        }
+        else
+        {
+            args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+        }
         R_DrawIndexedPrimitive(&context.state->prim, &args);
     }
     context.state->prim.primStats = 0;
@@ -733,12 +783,32 @@ unsigned int __cdecl R_TessMarkMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
                 if (args.triCount)
                 {
                     R_SetupPassPerPrimArgs(context);
-                    args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
-                    R_DrawIndexedPrimitive(&context.state->prim, &args);
-                    if (prepassContext.state)
+                    const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
+                    const unsigned __int16 *basePtr = data->markMesh.indices;
+                    if (g_markMeshIb && srcIdx >= basePtr
+                        && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_markMeshIbCount)
                     {
-                        R_SetupPassPerPrimArgs(prepassContext);
-                        R_DrawIndexedPrimitive(&prepassContext.state->prim, &args);
+                        if (context.state->prim.indexBuffer != g_markMeshIb)
+                            R_ChangeIndices(&context.state->prim, g_markMeshIb);
+                        args.baseIndex = (int)(srcIdx - basePtr);
+                        R_DrawIndexedPrimitive(&context.state->prim, &args);
+                        if (prepassContext.state)
+                        {
+                            R_SetupPassPerPrimArgs(prepassContext);
+                            if (prepassContext.state->prim.indexBuffer != g_markMeshIb)
+                                R_ChangeIndices(&prepassContext.state->prim, g_markMeshIb);
+                            R_DrawIndexedPrimitive(&prepassContext.state->prim, &args);
+                        }
+                    }
+                    else
+                    {
+                        args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+                        R_DrawIndexedPrimitive(&context.state->prim, &args);
+                        if (prepassContext.state)
+                        {
+                            R_SetupPassPerPrimArgs(prepassContext);
+                            R_DrawIndexedPrimitive(&prepassContext.state->prim, &args);
+                        }
                     }
                     args.triCount = 0;
                 }
@@ -766,13 +836,33 @@ unsigned int __cdecl R_TessMarkMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
     if (args.triCount)
     {
         R_SetupPassPerPrimArgs(context);
-        args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
-        R_DrawIndexedPrimitive(&context.state->prim, &args);
-        if (prepassContext.state)
+        const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
+        const unsigned __int16 *basePtr = data->markMesh.indices;
+        if (g_markMeshIb && srcIdx >= basePtr
+            && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_markMeshIbCount)
         {
-            R_SetupPassPerPrimArgs(prepassContext);
-            args.baseIndex = R_SetIndexData(&prepassContext.state->prim, indices, args.triCount);
-            R_DrawIndexedPrimitive(&prepassContext.state->prim, &args);
+            if (context.state->prim.indexBuffer != g_markMeshIb)
+                R_ChangeIndices(&context.state->prim, g_markMeshIb);
+            args.baseIndex = (int)(srcIdx - basePtr);
+            R_DrawIndexedPrimitive(&context.state->prim, &args);
+            if (prepassContext.state)
+            {
+                R_SetupPassPerPrimArgs(prepassContext);
+                if (prepassContext.state->prim.indexBuffer != g_markMeshIb)
+                    R_ChangeIndices(&prepassContext.state->prim, g_markMeshIb);
+                R_DrawIndexedPrimitive(&prepassContext.state->prim, &args);
+            }
+        }
+        else
+        {
+            args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+            R_DrawIndexedPrimitive(&context.state->prim, &args);
+            if (prepassContext.state)
+            {
+                R_SetupPassPerPrimArgs(prepassContext);
+                args.baseIndex = R_SetIndexData(&prepassContext.state->prim, indices, args.triCount);
+                R_DrawIndexedPrimitive(&prepassContext.state->prim, &args);
+            }
         }
     }
     context.state->prim.primStats = 0;
@@ -1087,8 +1177,16 @@ void __cdecl R_DrawXModelSkinnedCached(GfxCmdBufContext context, const GfxModelS
     data = context.source->input.data;
     if ( context.state->prim.indexBuffer != ib )
         R_ChangeIndices(&context.state->prim, ib);
-    R_SetStreamSource(&context.state->prim, data->skinnedCacheVb->buffer, modelSurf->skinnedCachedOffset, 0x20u);
-    R_DrawIndexedPrimitive(&context.state->prim, &args);
+    if ( (modelSurf->skinnedCachedOffset & 0x1F) == 0 )
+    {
+        R_SetStreamSource(&context.state->prim, data->skinnedCacheVb->buffer, 0, 0x20u);
+        R_DrawIndexedPrimitiveBaseVertex(&context.state->prim, &args, modelSurf->skinnedCachedOffset >> 5);
+    }
+    else
+    {
+        R_SetStreamSource(&context.state->prim, data->skinnedCacheVb->buffer, modelSurf->skinnedCachedOffset, 0x20u);
+        R_DrawIndexedPrimitive(&context.state->prim, &args);
+    }
     if ( context.state->prim.primStats )
     {
         context.state->prim.primStats->staticIndexCount += 3 * args.triCount;
@@ -2398,14 +2496,26 @@ unsigned int __cdecl R_TessBModel(const GfxDrawSurfListArgs *listArgs, GfxCmdBuf
                 | (LODWORD(bmodelSurf->bmodelFadeAmt) - LODWORD(fade))
                 | (LODWORD(bmodelSurf->bmodelBurnAmt) - LODWORD(burn))
                 | ((char *)bmodelSurf->shaderConstSet - (char *)constantSet);
-            if (3 * tris->triCount + gfxBuf.dynamicIndexBuffer->used > gfxBuf.dynamicIndexBuffer->total)
+            IDirect3DIndexBuffer9 *worldIb = R_GetWorldStaticIndexBuffer();
+            if (worldIb)
             {
-                if (args.triCount > 0)
-                    R_DrawBModelPrim(&prepassContext, &context, &args);
-                args.triCount = 0;
-                changed = 1;
+                if (context.state->prim.indexBuffer != worldIb)
+                    R_ChangeIndices(&context.state->prim, worldIb);
+                if (prepassContext.state && prepassContext.state->prim.indexBuffer != worldIb)
+                    R_ChangeIndices(&prepassContext.state->prim, worldIb);
+                baseIndex = tris->baseIndex;
             }
-            baseIndex = R_SetIndexData(&context.state->prim, (unsigned char*)&g_worldDraw->indices[tris->baseIndex], tris->triCount);
+            else
+            {
+                if (3 * tris->triCount + gfxBuf.dynamicIndexBuffer->used > gfxBuf.dynamicIndexBuffer->total)
+                {
+                    if (args.triCount > 0)
+                        R_DrawBModelPrim(&prepassContext, &context, &args);
+                    args.triCount = 0;
+                    changed = 1;
+                }
+                baseIndex = R_SetIndexData(&context.state->prim, (unsigned char*)&g_worldDraw->indices[tris->baseIndex], tris->triCount);
+            }
             if (changed | (baseVertex - tris->firstVertex) | (args.baseIndex + 3 * args.triCount - baseIndex))
             {
                 if (args.triCount > 0)

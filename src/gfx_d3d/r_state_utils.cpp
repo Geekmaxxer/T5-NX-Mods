@@ -89,6 +89,7 @@ void __cdecl R_InitCmdBufState(GfxCmdBufState *state)
     state->pixelShader = (const MaterialPixelShader *)-1;
     state->stateOverride = 0;
     state->prim.viewStats = state->prim.frameStats.viewStats;
+    R_InvalidateConstShadowCache();
 }
 
 void __cdecl R_HW_ForceSamplerState(IDirect3DDevice9 *device, unsigned int samplerIndex, unsigned int samplerState)
@@ -341,8 +342,6 @@ void __cdecl R_Set2D(GfxCmdBufSourceState *source)
         source->eyeOffset[1] = 0.0f;
         source->eyeOffset[2] = 0.0f;
         source->eyeOffset[3] = 1.0f;
-        R_GetViewport(source, &viewport);
-        R_CmdBufSet2D(source, &viewport);
         R_GetViewport(source, &viewport);
         R_CmdBufSet2D(source, &viewport);
     }

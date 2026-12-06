@@ -227,6 +227,13 @@ extern "C" Result NX_DxvkSetSyncInterval(uint32_t syncInterval)
     }
     return rc;
 #else
-    return nwindowSetSwapInterval(window, syncInterval != 0);
+    static int s_lastSwapInterval = -1;
+    const int wanted = syncInterval != 0 ? 1 : 0;
+    if (wanted == s_lastSwapInterval)
+        return 0;
+    const Result rc = nwindowSetSwapInterval(window, wanted);
+    if (R_SUCCEEDED(rc))
+        s_lastSwapInterval = wanted;
+    return rc;
 #endif
 }

@@ -1,15 +1,15 @@
 #include "d3d9/d3d9_device.h"
 #include <cstdio>
+#include <optional>
 
-static thread_local dxvk::D3D9DeviceLock* s_heldDeviceLock = nullptr;
+static thread_local std::optional<dxvk::D3D9DeviceLock> s_heldDeviceLock;
 
 extern "C" void NX_DxvkHoldDeviceLock(void* nativeDevice, bool hold) {
     if (hold && !s_heldDeviceLock && nativeDevice) {
         auto* d3d9=static_cast<dxvk::D3D9DeviceEx*>(static_cast<IDirect3DDevice9*>(nativeDevice));
-        s_heldDeviceLock=new dxvk::D3D9DeviceLock(d3d9->LockDevice());
+        s_heldDeviceLock.emplace(d3d9->LockDevice());
     } else if (!hold && s_heldDeviceLock) {
-        delete s_heldDeviceLock;
-        s_heldDeviceLock=nullptr;
+        s_heldDeviceLock.reset();
     }
 }
 

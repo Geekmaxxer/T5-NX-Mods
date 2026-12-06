@@ -475,7 +475,6 @@ void __cdecl RB_UI3D_RenderToTexture(const void *cmds, const GfxUI3DBackend *rbU
             RB_ExecuteRenderCommandsLoop(cmds, &ui3dTextureWindow);
           }
           R_HW_DisableScissor(gfxCmdBufContext.state->prim.device);
-          memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
           if (rbUI3D->blurRadius > 0.0
               && gfxRenderTargets[R_RENDERTARGET_UI3D_PING_PONG].image
               && gfxRenderTargets[R_RENDERTARGET_UI3D_PING_PONG].width == gfxRenderTargets[R_RENDERTARGET_UI3D].width

@@ -48,8 +48,8 @@ std::unordered_set<const void*> textures;
 ::IDirect3DDevice9* profileDevice = nullptr; // Owns an independent native ref.
 std::atomic<unsigned> errorCount {0};
 std::atomic<bool> stopping {false};
-thread_local bool collectDrawCalls = false;
-thread_local uint64_t drawCalls = 0;
+bool collectDrawCalls = false;
+uint64_t drawCalls = 0;
 
 template<typename T> T* unwrap(const IUnknown9Like* handle) {
     return handle ? static_cast<T*>(handle->nxNative) : nullptr;
@@ -66,7 +66,7 @@ HRESULT wrap(Native* native, Handle** output) {
     std::lock_guard<std::mutex> lock(registryMutex);
     auto found = registry.find(native);
     if (found != registry.end()) {
-        ++found->second->nxReferences;
+        __atomic_add_fetch(&found->second->nxReferences, 1, __ATOMIC_RELAXED);
         *output = static_cast<Handle*>(found->second);
         return S_OK;
     }
@@ -76,6 +76,7 @@ HRESULT wrap(Native* native, Handle** output) {
     handle->nxDestroy = [](IUnknown9Like* p) { delete static_cast<Handle*>(p); };
     if constexpr (std::is_same_v<Handle, IDirect3D9>) handle->nxKind = 2;
     else if constexpr (std::is_same_v<Handle, IDirect3DDevice9>) handle->nxKind = 1;
+    if constexpr (std::is_base_of_v<IDirect3DBaseTexture9, Handle>) handle->nxIsTexture = true;
     try {
         registry.emplace(native, handle);
         if constexpr (std::is_base_of_v<IDirect3DBaseTexture9, Handle>) textures.emplace(handle);
@@ -193,15 +194,25 @@ void onDeviceCreated(::IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* pp) {
 } // namespace
 
 ULONG IUnknown9Like::AddRef() {
-    std::lock_guard<std::mutex> lock(registryMutex);
     unwrap<::IUnknown>(this)->AddRef();
-    return ++nxReferences;
+    return __atomic_add_fetch(&nxReferences, 1, __ATOMIC_RELAXED);
 }
 ULONG IUnknown9Like::Release() {
+    auto* native = unwrap<::IUnknown>(this);
+    unsigned prev = __atomic_load_n(&nxReferences, __ATOMIC_RELAXED);
+    while (prev > 1) {
+        if (__atomic_compare_exchange_n(&nxReferences, &prev, prev - 1, true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            native->Release();
+            return prev - 1;
+        }
+    }
     std::lock_guard<std::mutex> lock(registryMutex);
-    auto* native=unwrap<::IUnknown>(this);
-    const unsigned refs=--nxReferences;
-    if (!refs) { registry.erase(nxNative); textures.erase(this); nxDestroy(this); }
+    const unsigned refs = __atomic_sub_fetch(&nxReferences, 1, __ATOMIC_ACQ_REL);
+    if (!refs) {
+        registry.erase(nxNative);
+        if (nxIsTexture) textures.erase(this);
+        nxDestroy(this);
+    }
     native->Release();
     return refs;
 }
@@ -249,13 +260,31 @@ extern "C" void NX_DxvkConfigure(const char* executable) {
     setenv("MESA_SHADER_CACHE_DIR", NX_GAME_DIR "/shadercache/nvk-" NX_MESA_VERSION, 1);
     setenv("MESA_SHADER_CACHE_MAX_SIZE", "256M", 0);
     setenv("DXVK_CONFIG_FILE", NX_GAME_DIR "/" NX_RENDERER_CONFIG, 1);
-    // Defaults for installations without a config file.
+    // Defaults for installations without a config file, plus automatic upgrade
+    // when an existing file still holds the unmodified legacy stock values.
     struct stat configStat {};
-    if (stat(NX_GAME_DIR "/" NX_RENDERER_CONFIG, &configStat) != 0)
-        setenv("DXVK_CONFIG", "dxvk.numCompilerThreads=2;d3d9.maxFrameLatency=1;d3d9.textureMemory=128"
-            ";dxvk.numShaderCompilerThreads=2;dxvk.shaderCompilationMethod=async;d3d9.deviceLocalConstantBuffers=False"
+    const char *configPath = NX_GAME_DIR "/" NX_RENDERER_CONFIG;
+    if (stat(configPath, &configStat) != 0) {
+        setenv("DXVK_CONFIG", "dxvk.numCompilerThreads=2;d3d9.maxFrameLatency=2"
+            ";dxvk.numShaderCompilerThreads=1;dxvk.shaderCompilationMethod=async;d3d9.deviceLocalConstantBuffers=False"
             ";d3d9.floatEmulation=False;d3d9.strictPow=False"
             , 0);
+    } else if (configStat.st_size > 0 && configStat.st_size <= 512) {
+        if (FILE *fp = std::fopen(configPath, "rb")) {
+            char buf[513] = {};
+            const size_t n = std::fread(buf, 1, 512, fp);
+            std::fclose(fp);
+            buf[n] = '\0';
+            if (std::strstr(buf, "dxvk.numShaderCompilerThreads = 2")
+                && std::strstr(buf, "d3d9.maxFrameLatency = 1")
+                && !std::strstr(buf, "# user")) {
+                setenv("DXVK_CONFIG", "dxvk.numCompilerThreads=2;d3d9.maxFrameLatency=2"
+                    ";dxvk.numShaderCompilerThreads=1;dxvk.shaderCompilationMethod=async;d3d9.deviceLocalConstantBuffers=False"
+                    ";d3d9.floatEmulation=False;d3d9.strictPow=False"
+                    , 0);
+            }
+        }
+    }
     std::printf("[nx-dxvk] SD logging active; config %s; persistent shader caches enabled\n",
         NX_GAME_DIR "/" NX_RENDERER_CONFIG);
 }

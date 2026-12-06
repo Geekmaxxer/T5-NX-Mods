@@ -3564,9 +3564,9 @@ void __cdecl Com_Frame()
         ++com_frameNumber;
     }
 #ifdef KISAK_NX
+    if (NxProf_Enabled())
     {
-        // Heap state every 30 s, to tell a steady leak from a single spike (mallinfo
-        // walks the whole heap, so not more often).
+        // Heap state every 30 s when telemetry is active (mallinfo walks the whole heap).
         static int s_lastMemReport;
         int now = Sys_Milliseconds();
         if (now - s_lastMemReport >= 30000)

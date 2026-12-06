@@ -22,6 +22,9 @@
 #include <cgame/cg_pose_utils.h>
 #include "r_dobj_skin.h"
 #include "r_xsurface_optimize.h"
+#ifdef KISAK_NX
+#include <switch.h>
+#endif
 
 const int boxVerts[24][3] =
 {
@@ -294,9 +297,25 @@ void __cdecl R_LockSkinnedCache()
     {
         {
             PROF_SCOPED("SkinCache Frame Loop"); // LWSS ADD
+#ifdef KISAK_NX
+            int nxSpin = 0;
+#endif
             while (*frontEndDataOut->dynamicBufferCurrentFrame
                 && *frontEndDataOut->dynamicBufferCurrentFrame < frontEndDataOut->frameCount)
             {
+#ifdef KISAK_NX
+                if (nxSpin < 32)
+                {
+                    ++nxSpin;
+                    svcSleepThread(YieldType_WithCoreMigration);
+                }
+                else if (nxSpin < 64)
+                {
+                    ++nxSpin;
+                    svcSleepThread(YieldType_ToAnyThread);
+                }
+                else
+#endif
                 NET_Sleep(1u);
             }
         }

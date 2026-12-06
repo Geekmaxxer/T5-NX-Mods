@@ -273,10 +273,10 @@ int __cdecl RB_GaussianFilterPoints1D(
         sample = (float)(2 * tapIndex) + v13;
         sample_4 = (float)(2 * tapIndex + 1) + v13;
         v12 = sample * (sample * gaussianExponent);
-        v11 = exp(v12);
+        v11 = expf(v12);
         weight = v11;
         v10 = sample_4 * (sample_4 * gaussianExponent);
-        v9 = exp(v10);
+        v9 = expf(v10);
         if (!tapIndex && v13 == 0.0f)
             weight = v11 * 0.5f;
         tapWeights[tapIndex] = weight + v9;

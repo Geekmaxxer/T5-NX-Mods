@@ -657,8 +657,8 @@ static void __cdecl CG_Actor_UpdateLookAt_SP(int localClientNum, centity_s *cent
 
     cent->pose.actor.proneType = 0;
     centity_s *target = CG_GetEntity(localClientNum, info->cachedLookAtEntNum);
-    volatile float elapsed = static_cast<float>(cg->frametime) * 0.0010000000474974513f;
-    volatile float step = elapsed * 0.5f;
+    const float elapsed = static_cast<float>(cg->frametime) * 0.0010000000474974513f;
+    const float step = elapsed * 0.5f;
     if (info->lookAtActive)
     {
         info->lookAtWeight += step;
@@ -672,23 +672,22 @@ static void __cdecl CG_Actor_UpdateLookAt_SP(int localClientNum, centity_s *cent
             info->lookAtWeight = 0.0f;
     }
 
-    float headAxis[3][3], headOrigin[3];
-    CG_DObjGetWorldBoneMatrix(&cent->pose, obj, headBone, headAxis, headOrigin);
-    const unsigned char parentBone = DObjGetParentBoneIndex(obj, headBone);
-    float parentAxis[3][3], parentOrigin[3];
-    CG_DObjGetWorldBoneMatrix(&cent->pose, obj, parentBone, parentAxis, parentOrigin);
-    DObjClearSkel(obj);
-
-    float direction[3];
+    float headOrigin[3];
+    bool computedSkel = false;
     const float *origin = cent->nextState.lerp.pos.trBase;
     const float *targetOrigin = target->nextState.lerp.pos.trBase;
     if (target->nextState.number == cg->clientNum)
     {
+        float headAxis[3][3];
+        CG_DObjGetWorldBoneMatrix(&cent->pose, obj, headBone, headAxis, headOrigin);
+        computedSkel = true;
         origin = headOrigin;
         targetOrigin = cg->refdef.vieworg;
     }
-    for (int i = 0; i != 3; ++i)
-        direction[i] = targetOrigin[i] - origin[i];
+    float direction[3];
+    direction[0] = targetOrigin[0] - origin[0];
+    direction[1] = targetOrigin[1] - origin[1];
+    direction[2] = targetOrigin[2] - origin[2];
     float angles[3];
     vectoangles(direction, angles);
     for (int i = 0; i != 3; ++i)
@@ -706,7 +705,7 @@ static void __cdecl CG_Actor_UpdateLookAt_SP(int localClientNum, centity_s *cent
         angles[i] = low;
     }
 
-    volatile float inverseDuration = 1.0f / 0.4000000059604645f;
+    const float scale = elapsed * (1.0f / 0.4000000059604645f) * 360.0f;
     for (int i = 0; i != 3; ++i)
     {
         const float previous = info->lookAtAngles[i];
@@ -714,17 +713,25 @@ static void __cdecl CG_Actor_UpdateLookAt_SP(int localClientNum, centity_s *cent
         if (std::fabs(difference) != std::fabs(limits[i])
             || ((previous >= 0.0f) == (difference >= 0.0f)))
             difference -= previous;
-        volatile float fraction = CG_ActorLookAtFraction_SP(difference);
-        volatile float elapsedSeconds = static_cast<float>(cg->frametime) * 0.0010000000474974513f;
-        volatile float scale = elapsedSeconds * inverseDuration;
-        volatile float change = fraction * scale;
-        change *= 360.0f;
-        info->lookAtAngles[i] = change + previous;
+        const float fraction = CG_ActorLookAtFraction_SP(difference);
+        info->lookAtAngles[i] = fraction * scale + previous;
     }
-    cent->pose.actor.yaw = CG_ActorLookAtBlend_SP(info->lookAtWeight);
-    cent->pose.actor.pitch = info->lookAtAngles[0];
-    cent->pose.actor.height = info->lookAtAngles[1];
-    cent->pose.actor.roll = info->lookAtAngles[2];
+    const float newYaw = CG_ActorLookAtBlend_SP(info->lookAtWeight);
+    const float newPitch = info->lookAtAngles[0];
+    const float newHeight = info->lookAtAngles[1];
+    const float newRoll = info->lookAtAngles[2];
+    if (computedSkel
+        && (cent->pose.actor.yaw != newYaw
+            || cent->pose.actor.pitch != newPitch
+            || cent->pose.actor.height != newHeight
+            || cent->pose.actor.roll != newRoll))
+    {
+        DObjClearSkel(obj);
+    }
+    cent->pose.actor.yaw = newYaw;
+    cent->pose.actor.pitch = newPitch;
+    cent->pose.actor.height = newHeight;
+    cent->pose.actor.roll = newRoll;
 }
 
 #endif

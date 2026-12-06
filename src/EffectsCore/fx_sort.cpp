@@ -9,11 +9,11 @@ void __cdecl FX_SortEffects(FxSystem *system)
     int v3; // [esp+1018h] [ebp-20h]
     unsigned __int16 v4; // [esp+101Ch] [ebp-1Ch]
     float *p2; // [esp+1020h] [ebp-18h]
-    volatile int j; // [esp+1024h] [ebp-14h]
+    int j; // [esp+1024h] [ebp-14h]
     int v7; // [esp+1028h] [ebp-10h]
     FxEffect *secondEffect; // [esp+102Ch] [ebp-Ch]
     float v9; // [esp+1030h] [ebp-8h]
-    volatile int i; // [esp+1034h] [ebp-4h]
+    int i; // [esp+1034h] [ebp-4h]
 
     if ( !system
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_sort.cpp", 100, 0, "%s", "system") )
@@ -30,9 +30,9 @@ void __cdecl FX_SortEffects(FxSystem *system)
         for ( j = i; j != system->shared->firstActiveEffect; --j )
         {
             v3 = ((_WORD)j - 1) & 0x3FF;
-            if ( v2[v3] >= (float)(v9 * 0.99989998) )
+            if ( v2[v3] >= (float)(v9 * 0.99989998f) )
             {
-                if ( v2[v3] >= (float)(v9 * 1.0001) )
+                if ( v2[v3] >= (float)(v9 * 1.0001f) )
                     break;
                 secondEffect = (FxEffect *)FX_EffectFromHandle(system, system->shared->allEffectHandles[v3]);
                 if ( secondEffect->owner != firstEffect->effect.owner

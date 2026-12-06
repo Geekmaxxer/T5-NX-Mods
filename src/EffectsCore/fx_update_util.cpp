@@ -198,6 +198,7 @@ void __cdecl FX_GetOrientation(
     float up[3]; // [esp+60h] [ebp-10h] BYREF
     int runFlags; // [esp+6Ch] [ebp-4h]
 
+#ifndef NDEBUG
     if ( !Vec4IsNormalized(frameAtSpawn->quat) )
     {
         v5 = va("%g %g %g %g", frameAtSpawn->quat[0], frameAtSpawn->quat[1], frameAtSpawn->quat[2], frameAtSpawn->quat[3]);
@@ -222,6 +223,7 @@ void __cdecl FX_GetOrientation(
                         v6) )
             __debugbreak();
     }
+#endif
     runFlags = elemDef->flags & 0xC0;
     if ( runFlags )
     {
@@ -652,6 +654,7 @@ char __cdecl FX_CullSphere(const FxCamera *camera, unsigned int frustumPlaneCoun
     }
     for ( planeIndex = 0; planeIndex < frustumPlaneCount; ++planeIndex )
     {
+#ifndef NDEBUG
         if ( !Vec3IsNormalized(camera->frustum[planeIndex]) )
         {
             v5 = Vec3Length(camera->frustum[planeIndex]);
@@ -670,6 +673,7 @@ char __cdecl FX_CullSphere(const FxCamera *camera, unsigned int frustumPlaneCoun
                             v6) )
                 __debugbreak();
         }
+#endif
         if ((-(radius)) >= 
             (float)((float)((float)((float)(camera->frustum[planeIndex][0] * *posWorld) 
             + (float)(camera->frustum[planeIndex][1] * posWorld[1])) 

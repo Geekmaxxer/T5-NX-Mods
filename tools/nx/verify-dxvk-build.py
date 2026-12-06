@@ -10,7 +10,9 @@ import subprocess
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('build',type=Path)
 parser.add_argument('--name',default='KisakBlack')
+parser.add_argument('--console', choices=('switch', 'switch2'), default='switch')
 parser.add_argument('--nro',type=Path,help='Path to the packaged NRO if it is outside the ELF build directory')
+parser.add_argument('--mesa-version', default='26.3.1')
 parser.add_argument('--nm',default='/opt/devkitpro/devkitA64/bin/aarch64-none-elf-nm.exe')
 args=parser.parse_args()
 elf=args.build/'KisakBlack.elf'
@@ -31,7 +33,17 @@ required=['nvk_loaderless_GetInstanceProcAddr','dxvk::D3D9DeviceEx::DrawIndexedP
           'kisak_d3d9::IDirect3DDevice9::DrawIndexedPrimitive','NX_DxvkConfigure',
           '__wrap_pthread_create','NX_DxvkReportCounters']
 required += ['NX_SarekCreateSurface', 'dxvk::DxsoModule::compile']
-required += ['dxvk::wsi::createSurface', '__nx_applet_PerformanceConfiguration', 'NX_SaltyNXFrame']
+required += ['dxvk::wsi::createSurface']
+switch_services = ('__nx_applet_PerformanceConfiguration', 'NX_SaltyNXFrame')
+if args.console == 'switch':
+    required += switch_services
+else:
+    assert 'NX_SaltyNXFrame' not in symbols, 'SaltyNX linked into Switch 2 build'
+    link_map = args.build / (nro.stem + '.map')
+    assert b'libounce.a(' in link_map.read_bytes(), 'Switch 2 runtime missing from the link map'
+install_name = 'OpenBLOPS-NX2' if args.console == 'switch2' else 'OpenBLOPS-NX'
+assert (f'sdmc:/switch/{install_name}/'.encode() in binary
+        or f'sdmc:/switch/{install_name}\0'.encode() in binary), 'Wrong console installation path'
 for symbol in required:
     assert symbol in symbols, f'Missing native renderer symbol: {symbol}'
 for forbidden in ('eglCreateContext','eglSwapBuffers','glDrawElements','zink_create_screen','NX_GlRelease'):
@@ -40,9 +52,9 @@ label = 'DXVK Sarek 1.14.1 0c0e8f6'
 assert label.encode() in binary, 'Renderer build label missing from NRO'
 assert b'dxvk-sarek.conf' in binary and b'dxvk-sarek-1.14.1' in binary
 assert not b'DXVK 3.1.1 b1a1c99' in binary, 'Wrong native backend linked'
-assert b'Mesa 26.2.7' in binary, 'Wrong Mesa driver linked'
-assert b'nvk-26.2.7' in binary, 'Missing Mesa 26.2.7 cache directory'
-report={'name':args.name,'architecture':'AArch64','renderer':f'Native {label} -> NVK 26.2.7',
+assert f'Mesa {args.mesa_version}'.encode() in binary, 'Wrong Mesa driver linked'
+assert f'nvk-{args.mesa_version}'.encode() in binary, 'Missing versioned Mesa cache directory'
+report={'name':args.name,'console':args.console,'architecture':'AArch64','renderer':f'Native {label} -> NVK {args.mesa_version}',
         'nro_bytes':len(binary),'nro_sha256':hashlib.sha256(binary).hexdigest(),
         'elf_sha256':hashlib.sha256(elf_data).hexdigest(),'nro_segments':segments,
         'native_linkage_checked':True,'hardware_tested':False}

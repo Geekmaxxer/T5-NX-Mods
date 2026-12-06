@@ -52,17 +52,25 @@ struct Row
 // The render scopes also timed on the GPU (the GL layer prints them with its
 // summary). Whole frame first; anything not listed -- the HUD, the 2D --
 // is the total less the parts.
+bool g_nxProfEnabled = false;
+
 static const char *const s_gpuScopes[] = {
     "RB_CallExecuteRenderCommands",
     "RB_StandardDrawCommands",
     "R_DepthPrepass",
     "Lit",
+    "Resolve IntZ",
+    "Resolve Distortion",
+    "Reflected",
     "LitPostResolve",
+    "RB_DrawCoronas",
     "Dynamic Lights",
     "Emissive",
     "postEmissiveBrightening",
     "RB_StandardPostEffects",
     "RB_ApplyLatePostEffects",
+    "LDR Bloom",
+    "genericFilter effect",
 };
 
 int NxProf_GpuScopeCount()
@@ -88,7 +96,7 @@ NxProfSite::NxProfSite(const char *siteName) : name(siteName), next(nullptr), ti
 
 bool NxProf_Enabled()
 {
-    return s_enabled.load(std::memory_order_relaxed);
+    return __atomic_load_n(&g_nxProfEnabled, __ATOMIC_RELAXED);
 }
 
 int NxProf_ThreadSlot()
@@ -227,6 +235,7 @@ void NxProf_FrameMark()
         "Enable periodic Switch CPU/GPU/audio diagnostic reports");
     const bool enabled = telemetry->current.enabled;
     s_enabled.store(enabled, std::memory_order_relaxed);
+    __atomic_store_n(&g_nxProfEnabled, enabled, __ATOMIC_RELAXED);
     if ( !enabled )
     {
         s_lastReportTick = s_frameLastTick = 0;

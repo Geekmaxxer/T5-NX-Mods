@@ -8,6 +8,7 @@
 
 IDirect3DQuery9 *SuperFlareQuery[5][2][4][4];
 bool SuperFlareQueryIssued[5][4][4];
+static float s_lastSuperFlareOcclusion[4][3][4];
 
 void __cdecl RB_AllocSuperFlareQueries()
 {
@@ -29,6 +30,9 @@ void __cdecl RB_AllocSuperFlareQueries()
                 }
             }
         }
+        for ( int f = 0; f < 3; ++f )
+            for ( iPass = 0; iPass < 4; ++iPass )
+                s_lastSuperFlareOcclusion[iClient][f][iPass] = 0.0f;
     }
 }
 
@@ -117,37 +121,43 @@ void __cdecl RB_DrawSuperFlareOccluders(const GfxViewInfo *viewInfo)
                         && FilterInfo->passMaterial[iFilter][iPass]
                         && FilterInfo->passQuads[iFilter][iPass] > 0 )
                     {
+                        bool slotStillPending = false;
                         if ( SuperFlareQueryIssued[iFrame][viewInfo->localClientNum][iPass] )
                         {
                             PossiblePixelCount = RB_HW_ReadOcclusionQuery(SuperFlareQuery[iFrame][0][viewInfo->localClientNum][iPass]);
                             VisiblePixelCount = RB_HW_ReadOcclusionQuery(SuperFlareQuery[iFrame][1][viewInfo->localClientNum][iPass]);
-                            if ( PossiblePixelCount )
-                                Error = VisiblePixelCount > PossiblePixelCount;
-                            else
-                                Error = 1;
-                            if ( Error )
+                            if ( PossiblePixelCount == (unsigned int)-1 || VisiblePixelCount == (unsigned int)-1 )
                             {
-                                v4 = 0.0f;
+                                slotStillPending = true;
+                                FilterInfo->passFlareOcclusion[iFilter][iPass] = s_lastSuperFlareOcclusion[viewInfo->localClientNum][iFilter][iPass];
                             }
                             else
                             {
-                                v5 = (double)VisiblePixelCount / (double)PossiblePixelCount;
-                                if ( (float)(v5 - 1.0) < 0.0 )
-                                    v6 = (double)VisiblePixelCount / (double)PossiblePixelCount;
+                                if ( PossiblePixelCount )
+                                    Error = VisiblePixelCount > PossiblePixelCount;
                                 else
-                                    v6 = 1.0f;
-                                if ( (float)(0.0 - v5) < 0.0 )
-                                    v3 = v6;
+                                    Error = 1;
+                                if ( Error )
+                                {
+                                    v4 = 0.0f;
+                                }
                                 else
-                                    v3 = 0.0f;
-                                v4 = v3;
+                                {
+                                    v5 = (float)VisiblePixelCount / (float)PossiblePixelCount;
+                                    v6 = (v5 - 1.0f) < 0.0f ? v5 : 1.0f;
+                                    v3 = (0.0f - v5) < 0.0f ? v6 : 0.0f;
+                                    v4 = v3;
+                                }
+                                s_lastSuperFlareOcclusion[viewInfo->localClientNum][iFilter][iPass] = v4;
+                                FilterInfo->passFlareOcclusion[iFilter][iPass] = v4;
                             }
-                            FilterInfo->passFlareOcclusion[iFilter][iPass] = v4;
                         }
                         else
                         {
-                            FilterInfo->passFlareOcclusion[iFilter][iPass] = 0.0f;
+                            FilterInfo->passFlareOcclusion[iFilter][iPass] = s_lastSuperFlareOcclusion[viewInfo->localClientNum][iFilter][iPass];
                         }
+                        if ( slotStillPending )
+                            continue;
                         if ( r_superFlare_debug->current.enabled )
                             superFlareOccluderNoZDebug = rgp.superFlareOccluderNoZDebug;
                         else

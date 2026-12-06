@@ -5442,6 +5442,7 @@ void __cdecl CG_UpdateEntInfo(int localClientNum)
     PROF_SCOPED("update ent info");
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    XAnimClientNotifyList veryLargeNameOfNotifyListToMinimizeContact;
     for ( num = 0; num < cgameGlob->nextSnap->numEntities; ++num )
     {
         entnum = cgameGlob->nextSnap->entities[num].number;
@@ -5450,6 +5451,7 @@ void __cdecl CG_UpdateEntInfo(int localClientNum)
             obj = Com_GetClientDObj(entnum, localClientNum);
             if ( obj )
             {
+#ifndef NDEBUG
                 if ( !Sys_IsMainThread()
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\cgame_mp\\cg_view_mp.cpp",
@@ -5460,7 +5462,8 @@ void __cdecl CG_UpdateEntInfo(int localClientNum)
                 {
                     __debugbreak();
                 }
-                XAnimClientNotifyList veryLargeNameOfNotifyListToMinimizeContact; // [esp+630h] [ebp-620h] BYREF
+#endif
+                veryLargeNameOfNotifyListToMinimizeContact.m_numNotifies = 0;
 
                 //XAnimClientNotifyList::XAnimClientNotifyList(&veryLargeNameOfNotifyListToMinimizeContact);
                 DObjSetClientNotifies(&veryLargeNameOfNotifyListToMinimizeContact);

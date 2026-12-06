@@ -36,6 +36,7 @@ int NxProf_ThreadSlot();
 void NxProf_SetThreadName(const char *threadName);
 void NxProf_FrameMark();
 bool NxProf_Enabled();
+extern bool g_nxProfEnabled;
 // GPU timestamps around the render scopes listed in nx_prof.cpp; implemented
 // by the GL layer (nx_d3d9_null.cpp), which ignores calls off its thread.
 void NxProf_GpuBegin(int scope);
@@ -64,9 +65,9 @@ struct NxProfZone
     uint64_t start;
     int slot;
     bool active;
-    explicit NxProfZone(NxProfSite *s) : site(s), start(0), slot(-1), active(NxProf_Enabled())
+    explicit NxProfZone(NxProfSite *s) : site(s), start(0), slot(-1), active(__atomic_load_n(&g_nxProfEnabled, __ATOMIC_RELAXED))
     {
-        if ( !active )
+        if ( __builtin_expect(!active, 1) )
             return;
         start = NxProf_Now();
         slot = NxProf_ThreadSlot();
@@ -82,7 +83,7 @@ struct NxProfZone
     }
     ~NxProfZone()
     {
-        if ( !active )
+        if ( __builtin_expect(!active, 1) )
             return;
         if ( site->gpuScope >= 0 )
             NxProf_GpuEnd(site->gpuScope);

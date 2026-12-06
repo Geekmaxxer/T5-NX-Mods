@@ -211,18 +211,21 @@ void __cdecl RB_DrawCorona(Corona *corona, int frameTime, const Material *corona
             corona->wasEverVisible = 1;
         RB_SetIdentity();
         RB_DrawCoronaQuerySprite(corona);
-        scale = (float)(corona->currentVisibility * corona->info->intensity) * 255.0;
-        RB_DrawCoronaSprite(
-            corona,
-            coronaMat,
-            (GfxColor)((unsigned __int8)(int)((float)(corona->info->color[2] * scale) + 9.313225746154785e-10)
-                             | ((unsigned __int8)(int)((float)(corona->info->color[1] * scale) + 9.313225746154785e-10) << 8)
-                             | ((unsigned __int8)(int)((float)(corona->info->color[0] * scale) + 9.313225746154785e-10) << 16)
-                             | 0xFF000000),
-            corona->info->radius,
-            0);
-        if ( tess.indexCount )
-            RB_EndTessSurface();
+        scale = (float)(corona->currentVisibility * corona->info->intensity) * 255.0f;
+        if ( scale > 0.0f )
+        {
+            RB_DrawCoronaSprite(
+                corona,
+                coronaMat,
+                (GfxColor)((unsigned __int8)(int)((float)(corona->info->color[2] * scale) + 9.313225746154785e-10f)
+                                 | ((unsigned __int8)(int)((float)(corona->info->color[1] * scale) + 9.313225746154785e-10f) << 8)
+                                 | ((unsigned __int8)(int)((float)(corona->info->color[0] * scale) + 9.313225746154785e-10f) << 16)
+                                 | 0xFF000000),
+                corona->info->radius,
+                0);
+            if ( tess.indexCount )
+                RB_EndTessSurface();
+        }
     }
 }
 
@@ -458,7 +461,7 @@ void __cdecl RB_DrawCoronaQuerySprite(Corona *corona)
         {
             __debugbreak();
         }
-        queryIndex = r_glob.backEndFrameCount % (dx.gpuCount + 1);
+        queryIndex = r_glob.backEndFrameCount % 5;
         if ( queryIndex >= 5
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_corona.cpp",
@@ -484,22 +487,26 @@ void __cdecl RB_DrawCoronaQuerySprite(Corona *corona)
         if ( corona->query[queryIndex] && corona->queryMax[queryIndex] )
         {
             error = 0;
+            bool slotStillPending = false;
             if ( corona->queryIssued[queryIndex] )
             {
                 numVisible = RB_HW_ReadOcclusionQuery(corona->query[queryIndex]);
                 totalPixels = RB_HW_ReadOcclusionQuery(corona->queryMax[queryIndex]);
-                if ( numVisible == -1 || totalPixels == -1 )
-                    error = 1;
-                if ( numVisible > totalPixels )
-                    error = 1;
-                if ( totalPixels )
+                if ( numVisible == (unsigned int)-1 || totalPixels == (unsigned int)-1 )
                 {
-                    v2 = (double)numVisible / (double)totalPixels;
-                    if ( (float)(v2 - 1.0) < 0.0 )
-                        v3 = (double)numVisible / (double)totalPixels;
+                    error = 1;
+                    slotStillPending = true;
+                }
+                else if ( numVisible > totalPixels )
+                    error = 1;
+                if ( !error && totalPixels )
+                {
+                    v2 = (float)numVisible / (float)totalPixels;
+                    if ( (v2 - 1.0f) < 0.0f )
+                        v3 = v2;
                     else
                         v3 = 1.0f;
-                    if ( (float)(0.0 - v2) < 0.0 )
+                    if ( (0.0f - v2) < 0.0f )
                         v1 = v3;
                     else
                         v1 = 0.0f;
@@ -517,17 +524,16 @@ void __cdecl RB_DrawCoronaQuerySprite(Corona *corona)
             }
             if ( !error )
                 corona->targetVisibility = targetVisibility;
-            RB_HW_BeginOcclusionQuery(corona->query[queryIndex]);
-            RB_DrawCoronaSprite(corona, rgp.additiveMaterial, (GfxColor)-16777216, 10.0, 1);
-            corona->query[queryIndex]->Issue(1u);
-            RB_HW_BeginOcclusionQuery(corona->queryMax[queryIndex]);
-            RB_DrawCoronaSprite(corona, rgp.additiveMaterialNoDepth, (GfxColor)-16777216, 10.0, 1);
-            //((void (__thiscall *)(IDirect3DQuery9 *, IDirect3DQuery9 *, int))corona->queryMax[queryIndex]->Issue)(
-            //    corona->queryMax[queryIndex],
-            //    corona->queryMax[queryIndex],
-            //    1);
-            corona->queryMax[queryIndex]->Issue(1);
-            corona->queryIssued[queryIndex] = 1;
+            if ( !slotStillPending )
+            {
+                RB_HW_BeginOcclusionQuery(corona->query[queryIndex]);
+                RB_DrawCoronaSprite(corona, rgp.additiveMaterial, (GfxColor)-16777216, 10.0, 1);
+                corona->query[queryIndex]->Issue(1u);
+                RB_HW_BeginOcclusionQuery(corona->queryMax[queryIndex]);
+                RB_DrawCoronaSprite(corona, rgp.additiveMaterialNoDepth, (GfxColor)-16777216, 10.0, 1);
+                corona->queryMax[queryIndex]->Issue(1);
+                corona->queryIssued[queryIndex] = 1;
+            }
         }
         else
         {
@@ -547,17 +553,11 @@ unsigned int __cdecl RB_HW_ReadOcclusionQuery(IDirect3DQuery9 *query)
     HRESULT hr; // [esp+4h] [ebp-8h]
     unsigned int pixelCount; // [esp+8h] [ebp-4h] BYREF
 
-    while ( 1 )
-    {
-        hr = query->GetData(&pixelCount, 4, D3DGETDATA_FLUSH);
-        if ( hr != 1 )
-            break;
-        Sleep(0);
-    }
-    if ( hr >= 0 )
+    // Non-blocking poll: never flush or spin mid-frame (callers handle -1 cleanly).
+    hr = query->GetData(&pixelCount, 4, 0);
+    if ( hr == S_OK )
         return pixelCount;
-    else
-        return -1;
+    return (unsigned int)-1;
 }
 
 void __cdecl RB_ResetCoronas()

@@ -46,6 +46,7 @@ struct MemoryInfo { u64 addr; };
 void svcQueryMemory(MemoryInfo *out, u32 *, u64) { out->addr = 0; }
 u64 armGetSystemTick() { static u64 time; return time += 11000000000ull; }
 u64 armTicksToNs(u64 ticks) { return ticks; }
+bool NxProf_Enabled() { return true; }
 unsigned s_nStartPcm, s_nStartAdpcm, s_nStartWma, s_nRefusedWma, s_nRefusedOther, s_nStarved;
 unsigned s_peakRunning, s_nEnded, s_nCut, s_nWmaErrors, s_nLoopStops;
 u64 s_mixTicks, s_reportTick;

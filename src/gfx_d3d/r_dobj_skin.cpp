@@ -12,6 +12,12 @@
 #include "r_model_pose.h"
 #include "r_buffers.h"
 #include "r_rendercmds.h"
+#ifdef KISAK_NX
+#include <switch.h>
+#endif
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
 
 r_SkinConditions g_skinErrorFlags;
 
@@ -62,9 +68,13 @@ void __cdecl R_SkinSceneDObj(
         }
         else if ( waitForCullState )
         {
+#ifdef KISAK_NX
+            int nxSpin = 0;
+#endif
             do
             {
                 state = sceneEnt->cull.state;
+#ifndef NDEBUG
                 if ( state < 3
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_dobj_skin.cpp",
@@ -76,6 +86,26 @@ void __cdecl R_SkinSceneDObj(
                 {
                     __debugbreak();
                 }
+#endif
+#ifdef KISAK_NX
+                if ( state == 3 )
+                {
+                    if ( nxSpin < 16 )
+                    {
+                        ++nxSpin;
+                        svcSleepThread(YieldType_WithCoreMigration);
+                    }
+                    else if ( nxSpin < 32 )
+                    {
+                        ++nxSpin;
+                        svcSleepThread(YieldType_ToAnyThread);
+                    }
+                    else
+                    {
+                        svcSleepThread(50000ll);
+                    }
+                }
+#endif
             }
             while ( state == 3 );
             if ( state < 4
@@ -548,9 +578,20 @@ int    R_PreSkinXSurface(
 
 void __cdecl R_TransformSkelMat(const float *in1, const float4 *in2, float *out)
 {
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t r0 = vld1q_f32(in2[0].v);
+    const float32x4_t r1 = vld1q_f32(in2[1].v);
+    const float32x4_t r2 = vld1q_f32(in2[2].v);
+    const float32x4_t r3 = vld1q_f32(in2[3].v);
+    const float32x4_t p = vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(r3, r0, in1[0]), r1, in1[1]), r2, in1[2]);
+    out[0] = vgetq_lane_f32(p, 0);
+    out[1] = vgetq_lane_f32(p, 1);
+    out[2] = vgetq_lane_f32(p, 2);
+#else
     out[0] = (float)((float)((float)(*in1 * in2->v[0]) + (float)(in1[1] * in2[1].v[0])) + (float)(in1[2] * in2[2].v[0])) + in2[3].v[0];
     out[1] = (float)((float)((float)(*in1 * in2->v[1]) + (float)(in1[1] * in2[1].v[1])) + (float)(in1[2] * in2[2].v[1])) + in2[3].v[1];
     out[2] = (float)((float)((float)(*in1 * in2->v[2]) + (float)(in1[1] * in2[1].v[2])) + (float)(in1[2] * in2[2].v[2])) + in2[3].v[2];
+#endif
 }
 
 void __cdecl R_SkinGfxEntityCmd(GfxSceneEntity **data)

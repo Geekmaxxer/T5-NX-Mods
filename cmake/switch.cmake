@@ -149,6 +149,8 @@ target_include_directories(${BIN_NAME} PUBLIC
 set(NX_COMMON_FLAGS
     -fsigned-char
     -fno-strict-aliasing
+    -fno-math-errno
+    -fno-trapping-math
     -fwrapv
     -fms-extensions
     -ffunction-sections
@@ -158,6 +160,45 @@ set(NX_COMMON_FLAGS
 target_compile_options(${BIN_NAME} PRIVATE
     ${NX_COMMON_FLAGS}
 )
+
+# Hot CPU/SIMD engine translation units benefit measurably from -O3 vectorization on Cortex-A57.
+set(NX_HOT_O3_SOURCES
+    "${SRC_DIR}/gfx_d3d/r_model_skin.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dobj_skin.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs_static.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs.cpp"
+    "${SRC_DIR}/gfx_d3d/r_model_pose.cpp"
+    "${SRC_DIR}/gfx_d3d/r_water.cpp"
+    "${SRC_DIR}/gfx_d3d/r_shade.cpp"
+    "${SRC_DIR}/gfx_d3d/r_state.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_staticmodel.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_bsp.cpp"
+    "${SRC_DIR}/gfx_d3d/r_add_bsp.cpp"
+    "${SRC_DIR}/gfx_d3d/r_drawsurf.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_tess.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_light.cpp"
+    "${SRC_DIR}/gfx_d3d/r_pointlights.cpp"
+    "${SRC_DIR}/gfx_d3d/r_model_lighting.cpp"
+    "${SRC_DIR}/xanim/xanim_calc.cpp"
+    "${SRC_DIR}/xanim/dobj_skel.cpp"
+    "${SRC_DIR}/EffectsCore/fx_sprite.cpp"
+    "${SRC_DIR}/EffectsCore/fx_draw.cpp"
+    "${SRC_DIR}/EffectsCore/fx_update.cpp"
+    "${SRC_DIR}/EffectsCore/fx_update_util.cpp"
+    "${SRC_DIR}/EffectsCore/fx_marks.cpp"
+    "${SRC_DIR}/EffectsCore/fx_postlight.cpp"
+    "${SRC_DIR}/EffectsCore/fx_sort.cpp"
+    "${SRC_DIR}/cgame_mp/cg_actors_mp.cpp"
+    "${SRC_DIR}/game/actor_physics.cpp"
+    "${SRC_DIR}/qcommon/cm_trace.cpp"
+    "${NX_DIR}/nx_snd.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tl/jobqueue/jobqueue_all.cpp"
+)
+foreach(_nx_hot_src IN LISTS NX_HOT_O3_SOURCES)
+    if(EXISTS "${_nx_hot_src}")
+        set_property(SOURCE "${_nx_hot_src}" APPEND PROPERTY COMPILE_OPTIONS "-O3")
+    endif()
+endforeach()
 
 # ----- Warning policy: sanitised sources build with warnings on -----
 #
@@ -235,10 +276,12 @@ target_link_options(${BIN_NAME} PRIVATE
     -Wl,--wrap=remove
     -Wl,--wrap=rename
 )
-# Switch 1 only (nx_wincompat.cpp): heap growth logging (__wrap__sbrk_r) and
-# guard pages after large blocks (__wrap_malloc). Switch 2's allocator
-# (mimalloc) never calls sbrk and keeps no block header.
-if(NOT NINTENDO_SWITCH2)
+# Switch 1 debug aid (opt-in): heap growth logging (__wrap__sbrk_r) and
+# guard pages after large blocks (__wrap_malloc). Disabled by default in
+# Release so 2 MiB Horizon page blocks stay intact (no 4 KiB TLB thrashing).
+option(NX_HEAP_GUARDS "Enable Switch 1 guard-page malloc/sbrk wrappers" OFF)
+if(NOT NINTENDO_SWITCH2 AND NX_HEAP_GUARDS)
+    target_compile_definitions(${BIN_NAME} PUBLIC NX_HEAP_GUARDS)
     target_link_options(${BIN_NAME} PRIVATE
         -Wl,--wrap=_sbrk_r
         -Wl,--wrap=malloc
@@ -266,16 +309,28 @@ if(NX_DXVK)
     else()
         include("${CMAKE_CURRENT_LIST_DIR}/dxvk-sarek.cmake")
     endif()
-    # Mesa NVK from each console's Horizon Mesa 26.2.7 SDK in build-nx/deps. The
+    # Mesa NVK from each console's Horizon Mesa SDK in build-nx/deps. The
     # Switch 2 one also needs zstd, expat and zlib from the Switch 1 portlibs.
     if(NINTENDO_SWITCH2)
-        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.2.7-switch2/opt/devkitpro/portlibs/switch2"
-            CACHE PATH "Switch 2 Horizon Mesa 26.2.7 SDK")
+        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.3.1-switch2/opt/devkitpro/portlibs/switch2"
+            CACHE PATH "Switch 2 Horizon Mesa 26.3.1 SDK")
     else()
-        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.2.7/opt/devkitpro/portlibs/switch"
-            CACHE PATH "Unified Horizon Mesa 26.2.7 SDK")
+        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.3.1/opt/devkitpro/portlibs/switch"
+            CACHE PATH "Unified Horizon Mesa 26.3.1 SDK")
+        # The unified SDK can include the optional CUDA binary importer.
+        # The D3D9 renderer does not enable it and devkitPro omits libelf.
+        find_library(NX_MESA_LIBELF NAMES elf HINTS "${NX_MESA_SDK}/lib")
+        if(NX_MESA_LIBELF)
+            set(_VULKAN_SWITCH_ELF_LIBRARY "${NX_MESA_LIBELF}")
+        else()
+            add_library(nx_mesa_cubin_disabled STATIC "${CMAKE_SOURCE_DIR}/src/nx/dxvk/mesa_cubin_disabled.c")
+            set(_VULKAN_SWITCH_ELF_LIBRARY nx_mesa_cubin_disabled)
+        endif()
     endif()
     find_package(Vulkan REQUIRED CONFIG PATHS "${NX_MESA_SDK}/lib/cmake/Vulkan" NO_DEFAULT_PATH)
+    if(NOT Vulkan_VERSION VERSION_EQUAL "26.3.1")
+        message(FATAL_ERROR "Use a Mesa 26.3.1 Horizon SDK for this console, or configure a fresh build directory")
+    endif()
     target_link_libraries(${BIN_NAME} PRIVATE nx_d3d9_bridge Vulkan::Vulkan)
     if(NINTENDO_SWITCH2)
         target_link_directories(${BIN_NAME} PRIVATE "${NX_MESA_SDK}/lib" "${NX_PORTLIBS}/lib")
