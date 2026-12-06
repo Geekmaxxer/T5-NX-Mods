@@ -254,174 +254,170 @@ void __cdecl R_ApplyLightGridColorsPatch(const GfxModelLightingPatch *patch, uns
     }
 }
 
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
+
+static inline unsigned int PackLightGridPixel_PC(const float *color, unsigned int alphaMask)
+{
+    constexpr float kInvMax = 1.0f / 31.875f;
+#ifdef __aarch64__
+    float32x4_t c = { color[0], color[1], color[2], 0.0f };
+    c = vminq_f32(vmaxq_f32(vmulq_f32(c, vdupq_n_f32(kInvMax)), vdupq_n_f32(0.0f)), vdupq_n_f32(1.0f));
+    c = vmulq_f32(vsqrtq_f32(c), vdupq_n_f32(255.0f));
+    const unsigned int r = (unsigned __int8)(int)vgetq_lane_f32(c, 0);
+    const unsigned int g = (unsigned __int8)(int)vgetq_lane_f32(c, 1);
+    const unsigned int b = (unsigned __int8)(int)vgetq_lane_f32(c, 2);
+    return alphaMask | b | (g << 8) | (r << 16);
+#else
+    float v5 = color[0] * kInvMax;
+    if ( v5 < 0.0f ) v5 = 0.0f; else if ( v5 > 1.0f ) v5 = 1.0f;
+    float v4 = color[1] * kInvMax;
+    if ( v4 < 0.0f ) v4 = 0.0f; else if ( v4 > 1.0f ) v4 = 1.0f;
+    float v3 = color[2] * kInvMax;
+    if ( v3 < 0.0f ) v3 = 0.0f; else if ( v3 > 1.0f ) v3 = 1.0f;
+    return alphaMask
+         | (unsigned __int8)(int)(sqrtf(v3) * 255.0f)
+         | ((unsigned __int8)(int)(sqrtf(v4) * 255.0f) << 8)
+         | ((unsigned __int8)(int)(sqrtf(v5) * 255.0f) << 16);
+#endif
+}
+
 void __cdecl R_SetLightGridColorsVec4(
                 const GfxDecodedLightGridColors *colors,
                 float primaryWeight,
                 unsigned __int8 *pixels)
 {
-    int i; // [esp+16Ch] [ebp-14h]
-    float ambient[4]; // [esp+170h] [ebp-10h] BYREF
-    unsigned __int8 *pixelsa; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsb; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsc; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsd; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelse; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsf; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsg; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsh; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsi; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsj; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsk; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsl; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsm; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelsn; // [esp+190h] [ebp+10h]
-    unsigned __int8 *pixelso; // [esp+190h] [ebp+10h]
-
-    memset(ambient, 0, sizeof(ambient));
+    int i;
+    float ambient[3] = { 0.0f, 0.0f, 0.0f };
     for ( i = 0; i < 56; ++i )
     {
-        ambient[0] = ambient[0] + colors->rgb[i][0];
-        ambient[1] = ambient[1] + colors->rgb[i][1];
-        ambient[2] = ambient[2] + colors->rgb[i][2];
+        ambient[0] += colors->rgb[i][0];
+        ambient[1] += colors->rgb[i][1];
+        ambient[2] += colors->rgb[i][2];
     }
-    ambient[0] = ambient[0] / 56.0;
-    ambient[1] = ambient[1] / 56.0;
-    ambient[2] = ambient[2] / 56.0;
-    SetPixelColorLightGridVec4_PC(pixels, (const float *)colors, primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixels + 4, colors->rgb[1], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixels + 8, colors->rgb[2], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixels + 12, colors->rgb[3], primaryWeight);
-    pixelsa = &pixels[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelsa, colors->rgb[4], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsa + 4, colors->rgb[5], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsa + 8, colors->rgb[6], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsa + 12, colors->rgb[7], primaryWeight);
-    pixelsb = &pixelsa[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelsb, colors->rgb[8], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsb + 4, colors->rgb[9], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsb + 8, colors->rgb[10], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsb + 12, colors->rgb[11], primaryWeight);
-    pixelsc = &pixelsb[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelsc, colors->rgb[12], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsc + 4, colors->rgb[13], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsc + 8, colors->rgb[14], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsc + 12, colors->rgb[15], primaryWeight);
-    pixelsd = &pixelsc[s_lightGridSliceDelta];
-    SetPixelColorLightGridVec4_PC(pixelsd, colors->rgb[16], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsd + 4, colors->rgb[17], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsd + 8, colors->rgb[18], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsd + 12, colors->rgb[19], primaryWeight);
-    pixelse = &pixelsd[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelse, colors->rgb[20], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelse + 4, ambient, primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelse + 8, ambient, primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelse + 12, colors->rgb[21], primaryWeight);
-    pixelsf = &pixelse[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelsf, colors->rgb[22], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsf + 4, ambient, primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsf + 8, ambient, primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsf + 12, colors->rgb[23], primaryWeight);
-    pixelsg = &pixelsf[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelsg, colors->rgb[24], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsg + 4, colors->rgb[25], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsg + 8, colors->rgb[26], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsg + 12, colors->rgb[27], primaryWeight);
-    pixelsh = &pixelsg[s_lightGridSliceDelta];
-    SetPixelColorLightGridVec4_PC(pixelsh, colors->rgb[28], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsh + 4, colors->rgb[29], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsh + 8, colors->rgb[30], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsh + 12, colors->rgb[31], primaryWeight);
-    pixelsi = &pixelsh[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelsi, colors->rgb[32], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsi + 4, ambient, primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsi + 8, ambient, primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsi + 12, colors->rgb[33], primaryWeight);
-    pixelsj = &pixelsi[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelsj, colors->rgb[34], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsj + 4, ambient, primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsj + 8, ambient, primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsj + 12, colors->rgb[35], primaryWeight);
-    pixelsk = &pixelsj[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelsk, colors->rgb[36], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsk + 4, colors->rgb[37], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsk + 8, colors->rgb[38], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsk + 12, colors->rgb[39], primaryWeight);
-    pixelsl = &pixelsk[s_lightGridSliceDelta];
-    SetPixelColorLightGridVec4_PC(pixelsl, colors->rgb[40], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsl + 4, colors->rgb[41], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsl + 8, colors->rgb[42], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsl + 12, colors->rgb[43], primaryWeight);
-    pixelsm = &pixelsl[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelsm, colors->rgb[44], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsm + 4, colors->rgb[45], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsm + 8, colors->rgb[46], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsm + 12, colors->rgb[47], primaryWeight);
-    pixelsn = &pixelsm[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelsn, colors->rgb[48], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsn + 4, colors->rgb[49], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsn + 8, colors->rgb[50], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelsn + 12, colors->rgb[51], primaryWeight);
-    pixelso = &pixelsn[s_lightGridRowDelta];
-    SetPixelColorLightGridVec4_PC(pixelso, colors->rgb[52], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelso + 4, colors->rgb[53], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelso + 8, colors->rgb[54], primaryWeight);
-    SetPixelColorLightGridVec4_PC(pixelso + 12, colors->rgb[55], primaryWeight);
+    constexpr float kInv56 = 1.0f / 56.0f;
+    ambient[0] *= kInv56;
+    ambient[1] *= kInv56;
+    ambient[2] *= kInv56;
+    const unsigned int alphaMask = ((unsigned int)(unsigned __int8)(int)(primaryWeight * 255.0f)) << 24;
+    const unsigned int ambientPixel = PackLightGridPixel_PC(ambient, alphaMask);
+
+    auto write4 = [alphaMask](unsigned __int8 *dst, const float (*src)[4]) {
+        unsigned int *out = (unsigned int *)dst;
+        out[0] = PackLightGridPixel_PC(src[0], alphaMask);
+        out[1] = PackLightGridPixel_PC(src[1], alphaMask);
+        out[2] = PackLightGridPixel_PC(src[2], alphaMask);
+        out[3] = PackLightGridPixel_PC(src[3], alphaMask);
+    };
+    auto write2Amb = [alphaMask, ambientPixel](unsigned __int8 *dst, const float *left, const float *right) {
+        unsigned int *out = (unsigned int *)dst;
+        out[0] = PackLightGridPixel_PC(left, alphaMask);
+        out[1] = ambientPixel;
+        out[2] = ambientPixel;
+        out[3] = PackLightGridPixel_PC(right, alphaMask);
+    };
+
+    write4(pixels, &colors->rgb[0]);
+    unsigned __int8 *p = &pixels[s_lightGridRowDelta];
+    write4(p, &colors->rgb[4]);
+    p = &p[s_lightGridRowDelta];
+    write4(p, &colors->rgb[8]);
+    p = &p[s_lightGridRowDelta];
+    write4(p, &colors->rgb[12]);
+
+    p = &p[s_lightGridSliceDelta];
+    write4(p, &colors->rgb[16]);
+    p = &p[s_lightGridRowDelta];
+    write2Amb(p, colors->rgb[20], colors->rgb[21]);
+    p = &p[s_lightGridRowDelta];
+    write2Amb(p, colors->rgb[22], colors->rgb[23]);
+    p = &p[s_lightGridRowDelta];
+    write4(p, &colors->rgb[24]);
+
+    p = &p[s_lightGridSliceDelta];
+    write4(p, &colors->rgb[28]);
+    p = &p[s_lightGridRowDelta];
+    write2Amb(p, colors->rgb[32], colors->rgb[33]);
+    p = &p[s_lightGridRowDelta];
+    write2Amb(p, colors->rgb[34], colors->rgb[35]);
+    p = &p[s_lightGridRowDelta];
+    write4(p, &colors->rgb[36]);
+
+    p = &p[s_lightGridSliceDelta];
+    write4(p, &colors->rgb[40]);
+    p = &p[s_lightGridRowDelta];
+    write4(p, &colors->rgb[44]);
+    p = &p[s_lightGridRowDelta];
+    write4(p, &colors->rgb[48]);
+    p = &p[s_lightGridRowDelta];
+    write4(p, &colors->rgb[52]);
 }
 
 void __cdecl SetPixelColorLightGridVec4_PC(unsigned __int8 *v, const float *color, float primaryWeight)
 {
-    float v3; // [esp+0h] [ebp-24h]
-    float v4; // [esp+4h] [ebp-20h]
-    float v5; // [esp+8h] [ebp-1Ch]
+    const unsigned int alphaMask = ((unsigned int)(unsigned __int8)(int)(primaryWeight * 255.0f)) << 24;
+    *(unsigned int *)v = PackLightGridPixel_PC(color, alphaMask);
+}
 
-    if ( (float)(*color / 31.875) <= 1.0 )
-        v5 = *color / 31.875;
-    else
-        v5 = 1.0f;
-    if ( (float)(color[1] / 31.875) <= 1.0 )
-        v4 = color[1] / 31.875;
-    else
-        v4 = 1.0f;
-    if ( (float)(color[2] / 31.875) <= 1.0 )
-        v3 = color[2] / 31.875;
-    else
-        v3 = 1.0f;
-    *(unsigned int *)v = ((unsigned __int8)(int)(float)(primaryWeight * 255.0) << 24)
-                             | (unsigned __int8)(int)(float)(sqrtf(v3) * 255.0)
-                             | ((unsigned __int8)(int)(float)(sqrtf(v4) * 255.0) << 8)
-                             | ((unsigned __int8)(int)(float)(sqrtf(v5) * 255.0) << 16);
+static inline void R_DecodeLightGridColorsScaled(
+                const GfxCompressedLightGridColors * __restrict__ colors,
+                GfxDecodedLightGridColors * __restrict__ decodedColors,
+                float scaleY)
+{
+    constexpr float kFourOver63 = 4.0f / 63.0f;
+    constexpr float kTwoOver63  = 2.0f / 63.0f;
+#ifdef __aarch64__
+    const float32x4_t vScaleY = vdupq_n_f32(scaleY);
+    const float32x4_t v4o63   = vdupq_n_f32(kFourOver63);
+    const float32x4_t v2o63   = vdupq_n_f32(kTwoOver63);
+    const float32x4_t v63     = vdupq_n_f32(63.0f);
+    for ( int i = 0; i < 56; i += 4 )
+    {
+        uint32_t yArr[4], uArr[4], wArr[4];
+        for ( int k = 0; k < 4; ++k )
+        {
+            const unsigned int c0 = colors->rgb[i + k][0];
+            const unsigned int packed = ((unsigned int)colors->rgb[i + k][2] << 16)
+                                      | ((unsigned int)colors->rgb[i + k][1] << 8)
+                                      | c0;
+            yArr[k] = (packed >> 12) & 0xFFFu;
+            uArr[k] = (packed >> 6) & 0x3Fu;
+            wArr[k] = c0 & 0x3Fu;
+        }
+        const float32x4_t vfY = vcvtq_f32_u32(vld1q_u32(yArr));
+        const float32x4_t vfU = vcvtq_f32_u32(vld1q_u32(uArr));
+        const float32x4_t vfW = vcvtq_f32_u32(vld1q_u32(wArr));
+        const float32x4_t vYa = vmulq_f32(vmulq_f32(vfY, vfY), vScaleY);
+        float32x4x4_t out;
+        out.val[0] = vmulq_f32(vmulq_f32(vfU, v4o63), vYa);
+        out.val[1] = vmulq_f32(vmulq_f32(vsubq_f32(vsubq_f32(v63, vfU), vfW), v2o63), vYa);
+        out.val[2] = vmulq_f32(vmulq_f32(vfW, v4o63), vYa);
+        out.val[3] = vdupq_n_f32(0.0f);
+        vst4q_f32(&decodedColors->rgb[i][0], out);
+    }
+#else
+    for ( int i = 0; i < 56; ++i )
+    {
+        const unsigned int x = colors->rgb[i][0];
+        const unsigned int packed = ((unsigned int)colors->rgb[i][2] << 16) | x | ((unsigned int)colors->rgb[i][1] << 8);
+        const float Y = (float)((packed >> 12) & 0xFFFu);
+        const float Ya = (Y * Y) * scaleY;
+        const float u = (float)((packed >> 6) & 0x3Fu);
+        const float w = (float)(x & 0x3Fu);
+        decodedColors->rgb[i][0] = (u * kFourOver63) * Ya;
+        decodedColors->rgb[i][1] = ((63.0f - u - w) * kTwoOver63) * Ya;
+        decodedColors->rgb[i][2] = (w * kFourOver63) * Ya;
+    }
+#endif
 }
 
 void __cdecl R_DecodeLightGridColors(
                 const GfxCompressedLightGridColors *colors,
                 GfxDecodedLightGridColors *decodedColors)
 {
-    float Y; // [esp+1Ch] [ebp-28h]
-    float Ya; // [esp+1Ch] [ebp-28h]
-    unsigned int packed; // [esp+20h] [ebp-24h]
-    float u; // [esp+30h] [ebp-14h]
-    float ua; // [esp+30h] [ebp-14h]
-    unsigned int x; // [esp+34h] [ebp-10h]
-    float w; // [esp+3Ch] [ebp-8h]
-    float wa; // [esp+3Ch] [ebp-8h]
-    int i; // [esp+40h] [ebp-4h]
-
-    for ( i = 0; i < 56; ++i )
-    {
-        x = colors->rgb[i][0];
-        packed = (colors->rgb[i][2] << 16) | x | (colors->rgb[i][1] << 8);
-        Y = (float)((packed >> 12) & 0xFFFLL);
-        Ya = (float)((float)(Y / 4095.0) * (float)(Y / 4095.0)) * 31.875;
-        u = (float)((packed >> 6) & 0x3FLL);
-        w = (float)(x & 0x3F);
-        ua = u / 63.0;
-        wa = w / 63.0;
-        decodedColors->rgb[i][0] = (float)(ua * Ya) / 0.25;
-        decodedColors->rgb[i][1] = (float)((float)(Ya - (float)((float)((float)(ua * Ya) / 0.25) * 0.25))
-                                                                         - (float)((float)((float)(wa * Ya) / 0.25) * 0.25))
-                                                         / 0.5;
-        decodedColors->rgb[i][2] = (float)(wa * Ya) / 0.25;
-    }
+    constexpr float kScaleY = 31.875f / (4095.0f * 4095.0f);
+    R_DecodeLightGridColorsScaled(colors, decodedColors, kScaleY);
 }
 
 void __cdecl R_DecodeLightGridColorsWeighted(
@@ -429,33 +425,8 @@ void __cdecl R_DecodeLightGridColorsWeighted(
                 GfxDecodedLightGridColors *decodedColors,
                 float weight)
 {
-    float Y; // [esp+1Ch] [ebp-28h]
-    float Ya; // [esp+1Ch] [ebp-28h]
-    unsigned int packed; // [esp+20h] [ebp-24h]
-    float u; // [esp+30h] [ebp-14h]
-    float ua; // [esp+30h] [ebp-14h]
-    unsigned int x; // [esp+34h] [ebp-10h]
-    float w; // [esp+3Ch] [ebp-8h]
-    float wa; // [esp+3Ch] [ebp-8h]
-    int i; // [esp+40h] [ebp-4h]
-
-    for ( i = 0; i < 56; ++i )
-    {
-        x = colors->rgb[i][0];
-        packed = (colors->rgb[i][2] << 16) | x | (colors->rgb[i][1] << 8);
-        Y = (float)((packed >> 12) & 0xFFFLL);
-        Ya = (float)((float)(Y / 4095.0) * (float)(Y / 4095.0)) * 31.875;
-        u = (float)((packed >> 6) & 0x3FLL);
-        w = (float)(x & 0x3F);
-        ua = u / 63.0;
-        wa = w / 63.0;
-        decodedColors->rgb[i][0] = (float)((float)(ua * Ya) / 0.25) * weight;
-        decodedColors->rgb[i][1] = (float)((float)((float)(Ya - (float)((float)((float)(ua * Ya) / 0.25) * 0.25))
-                                                                                         - (float)((float)((float)(wa * Ya) / 0.25) * 0.25))
-                                                                         / 0.5)
-                                                         * weight;
-        decodedColors->rgb[i][2] = (float)((float)(wa * Ya) / 0.25) * weight;
-    }
+    constexpr float kScaleY = 31.875f / (4095.0f * 4095.0f);
+    R_DecodeLightGridColorsScaled(colors, decodedColors, kScaleY * weight);
 }
 
 unsigned __int8 __cdecl R_GetPrimaryLightFromGrid(
@@ -1062,12 +1033,6 @@ unsigned int __cdecl R_GetLightingAtPoint(
     {
         primaryLightIndex = nonSunPrimaryLightIndex;
     }
-    v9 = floor(*samplePos);
-    pos[0] = ((int)v9 + 0x20000) >> 5;
-    v8 = floor(samplePos[1]);
-    pos[1] = ((int)v8 + 0x20000) >> 5;
-    v7 = floor(samplePos[2]);
-    pos[2] = ((int)v7 + 0x20000) >> 6;
     heroPos = useHeroLighting ? samplePos : 0;
     sampleCount = 0;
     maxWeight = 0.0f;

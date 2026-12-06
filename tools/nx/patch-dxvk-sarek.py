@@ -152,26 +152,26 @@ if '    if (m_sCursor.Bitmap != nullptr)' in text:
     replace(str(file.relative_to(source)),text[start:end],'')
 replace('src/dxvk/dxvk_pipemanager.cpp', '          DxvkShaderCompileMethod::Dyasync));',
     '          DxvkShaderCompileMethod::Async));')
+replace('src/util/sync/sync_recursive.h', '#include "../com/com_include.h"',
+    '#include "../com/com_include.h"\n#include <switch.h>')
+replace('src/util/sync/sync_recursive.h',
+    '''    void lock();
+
+    void unlock();
+
+    bool try_lock();''',
+    '''    inline void lock() { rmutexLock(&m_mutex); }
+
+    inline void unlock() { rmutexUnlock(&m_mutex); }
+
+    inline bool try_lock() { return rmutexTryLock(&m_mutex); }''')
 replace('src/util/sync/sync_recursive.h',
     '''    std::atomic<uint32_t> m_owner   = { 0u };
     uint32_t              m_counter = { 0u };''',
     '''    RMutex m_mutex = {};''')
-replace('src/util/sync/sync_recursive.cpp', '#include "sync_spinlock.h"', '#include <switch.h>')
-replace('src/util/sync/sync_recursive.cpp',
-    '    spin(2000, [this] { return try_lock(); });',
-    '    rmutexLock(&m_mutex);')
-replace('src/util/sync/sync_recursive.cpp',
-    '''    if (likely(m_counter == 0))
-      m_owner.store(0, std::memory_order_release);
-    else
-      m_counter -= 1;''',
-    '    rmutexUnlock(&m_mutex);')
 file = source/'src/util/sync/sync_recursive.cpp'
-text = file.read_text()
-start = text.index('  bool RecursiveSpinlock::try_lock() {\n')
-end = text.index('\n  }', start)
-replace(str(file.relative_to(source)), text[start:end],
-    '  bool RecursiveSpinlock::try_lock() {\n    return rmutexTryLock(&m_mutex);')
+if 'rmutexLock' in file.read_text() or 'RecursiveSpinlock::lock' in file.read_text():
+    file.write_text('#include "sync_recursive.h"\n')
 
 replace('src/d3d9/d3d9_device.cpp',
     '''    if constexpr (ProgramType == DxsoProgramType::VertexShader) {
@@ -217,24 +217,92 @@ replace('src/d3d9/d3d9_swapchain.cpp',
 
       m_context->beginRecording(
         m_device->createCommandList());''')
+# Disable early-discard subgroup ballot on Mesa NVK (matches NVIDIA proprietary).
+replace('src/dxso/dxso_options.cpp',
+    '    if (adapter->matchesDriver(DxvkGpuVendor::Nvidia, VK_DRIVER_ID_NVIDIA_PROPRIETARY_KHR, 0, 0))',
+    '    if (adapter->matchesDriver(DxvkGpuVendor::Nvidia, VK_DRIVER_ID_NVIDIA_PROPRIETARY_KHR, 0, 0)\n     || adapter->matchesDriver(VK_DRIVER_ID_MESA_NVK))')
 # NVK on Horizon runs vkCmdCopyImage on the slow copy engine; same-size
-# copies (the game's StretchRect resolves) are faster as draws.
+# copies (the game's StretchRect and RESZ depth resolves) are faster as draws.
 replace('src/dxvk/dxvk_device.h', '    VkBool32 preferFbResolve          : 1;\n',
     '    VkBool32 preferFbResolve          : 1;\n    VkBool32 preferFbColorCopy        : 1;\n')
-replace('src/dxvk/dxvk_device.cpp',
-    '''    hints.preferFbDepthStencilCopy = m_extensions.extShaderStencilExport
+replace('src/dxvk/dxvk_device.h', '    VkBool32 preferFbColorCopy        : 1;\n',
+    '    VkBool32 preferFbColorCopy        : 1;\n    VkBool32 preferFbDepthCopy        : 1;\n')
+file = source/'src/dxvk/dxvk_device.cpp'
+text = file.read_text()
+if 'hints.preferFbDepthCopy' not in text:
+    if 'hints.preferFbColorCopy' in text:
+        replace('src/dxvk/dxvk_device.cpp',
+            '    hints.preferFbColorCopy = m_adapter->matchesDriver(VK_DRIVER_ID_MESA_NVK);\n',
+            '    hints.preferFbColorCopy = m_adapter->matchesDriver(VK_DRIVER_ID_MESA_NVK);\n    hints.preferFbDepthCopy = m_adapter->matchesDriver(VK_DRIVER_ID_MESA_NVK);\n')
+    else:
+        replace('src/dxvk/dxvk_device.cpp',
+            '''    hints.preferFbDepthStencilCopy = m_extensions.extShaderStencilExport
       && (m_adapter->matchesDriver(DxvkGpuVendor::Amd, VK_DRIVER_ID_MESA_RADV_KHR, 0, 0)''',
-    '''    hints.preferFbColorCopy = m_adapter->matchesDriver(VK_DRIVER_ID_MESA_NVK);
+            '''    hints.preferFbColorCopy = m_adapter->matchesDriver(VK_DRIVER_ID_MESA_NVK);
+    hints.preferFbDepthCopy = m_adapter->matchesDriver(VK_DRIVER_ID_MESA_NVK);
     hints.preferFbDepthStencilCopy = m_extensions.extShaderStencilExport
       && (m_adapter->matchesDriver(VK_DRIVER_ID_MESA_NVK)
        || m_adapter->matchesDriver(DxvkGpuVendor::Amd, VK_DRIVER_ID_MESA_RADV_KHR, 0, 0)''')
-replace('src/dxvk/dxvk_context.cpp',
-    '''            && (srcImage != dstImage);
+replace('src/d3d9/d3d9_device.cpp',
+    '''    const VkImageSubresourceLayers srcSubresourceLayers = {
+      srcSubresource.aspectMask,
+      srcSubresource.mipLevel,
+      srcSubresource.arrayLayer, 1 };''',
+    '''    VkImageAspectFlags resolveDstAspect = dstSubresource.aspectMask;
+    VkImageAspectFlags resolveSrcAspect = srcSubresource.aspectMask;
+    if (m_dxvkDevice->perfHints().preferFbDepthCopy
+     && !m_dxvkDevice->extensions().extShaderStencilExport
+     && (resolveDstAspect & VK_IMAGE_ASPECT_DEPTH_BIT)
+     && (resolveSrcAspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
+      resolveDstAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+      resolveSrcAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    }
+
+    const VkImageSubresourceLayers dstSubresourceLayersResolved = {
+      resolveDstAspect,
+      dstSubresource.mipLevel,
+      dstSubresource.arrayLayer, 1 };
+
+    const VkImageSubresourceLayers srcSubresourceLayers = {
+      resolveSrcAspect,
+      srcSubresource.mipLevel,
+      srcSubresource.arrayLayer, 1 };''')
+replace('src/d3d9/d3d9_device.cpp',
+    '''        cDstLayers = dstSubresourceLayers,
+        cSrcLayers = srcSubresourceLayers''',
+    '''        cDstLayers = dstSubresourceLayersResolved,
+        cSrcLayers = srcSubresourceLayers''')
+file = source/'src/dxvk/dxvk_context.cpp'
+text = file.read_text()
+if 'preferFbDepthCopy' not in text:
+    if 'preferFbColorCopy' in text:
+        replace('src/dxvk/dxvk_context.cpp',
+            '    if (m_device->perfHints().preferFbColorCopy) {',
+            '''    if (m_device->perfHints().preferFbDepthCopy) {
+      useFb |= (dstSubresource.aspectMask == VK_IMAGE_ASPECT_DEPTH_BIT)
+            && (srcSubresource.aspectMask == VK_IMAGE_ASPECT_DEPTH_BIT)
+            && (dstImage->info().usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+            && (srcImage->info().usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+            && (srcImage != dstImage);
+    }
+
+    if (m_device->perfHints().preferFbColorCopy) {''')
+    else:
+        replace('src/dxvk/dxvk_context.cpp',
+            '''            && (srcImage != dstImage);
     }
 
     if (!useFb) {
       this->copyImageHw(''',
-    '''            && (srcImage != dstImage);
+            '''            && (srcImage != dstImage);
+    }
+
+    if (m_device->perfHints().preferFbDepthCopy) {
+      useFb |= (dstSubresource.aspectMask == VK_IMAGE_ASPECT_DEPTH_BIT)
+            && (srcSubresource.aspectMask == VK_IMAGE_ASPECT_DEPTH_BIT)
+            && (dstImage->info().usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+            && (srcImage->info().usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+            && (srcImage != dstImage);
     }
 
     if (m_device->perfHints().preferFbColorCopy) {
@@ -250,6 +318,150 @@ replace('src/dxvk/dxvk_context.cpp',
 
     if (!useFb) {
       this->copyImageHw(''')
+replace('src/dxvk/dxvk_context.cpp',
+    '''    auto dstSubresourceRange = vk::makeSubresourceRange(dstSubresource);
+    auto srcSubresourceRange = vk::makeSubresourceRange(srcSubresource);
+
+    if (m_execBarriers.isImageDirty(dstImage, dstSubresourceRange, DxvkAccess::Write)
+     || m_execBarriers.isImageDirty(srcImage, srcSubresourceRange, DxvkAccess::Write))
+      m_execBarriers.recordCommands(m_cmd);
+
+    // Source image needs to be readable''',
+    '''    auto dstSubresourceRange = vk::makeSubresourceRange(dstSubresource);
+    auto srcSubresourceRange = vk::makeSubresourceRange(srcSubresource);
+    dstSubresourceRange.aspectMask = dstImage->formatInfo()->aspectMask;
+    srcSubresourceRange.aspectMask = srcImage->formatInfo()->aspectMask;
+
+    if (m_execBarriers.isImageDirty(dstImage, dstSubresourceRange, DxvkAccess::Write)
+     || m_execBarriers.isImageDirty(srcImage, srcSubresourceRange, DxvkAccess::Write))
+      m_execBarriers.recordCommands(m_cmd);
+
+    // Source image needs to be readable''')
+replace('src/dxvk/dxvk_context.cpp',
+    '    tgtViewInfo.aspect    = tgtSubresource.aspectMask;',
+    '    tgtViewInfo.aspect    = (tgtSubresource.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) ? tgtSubresource.aspectMask : tgtImage->formatInfo()->aspectMask;')
+replace('src/dxvk/dxvk_context.cpp',
+    '''    auto pipeInfo = m_common->metaCopy().getPipeline(
+      viewType, viewFormat, tgtImage->info().sampleCount);''',
+    '''    auto pipeInfo = m_common->metaCopy().getPipeline(
+      viewType, viewFormat, tgtImage->info().sampleCount, dstSubresource.aspectMask);''')
+replace('src/dxvk/dxvk_meta_copy.h',
+    '''  struct DxvkMetaCopyPipelineKey {
+    VkImageViewType       viewType;
+    VkFormat              format;
+    VkSampleCountFlagBits samples;
+
+    bool eq(const DxvkMetaCopyPipelineKey& other) const {
+      return this->viewType == other.viewType
+          && this->format   == other.format
+          && this->samples  == other.samples;
+    }
+
+    size_t hash() const {
+      return (uint32_t(format)  << 8)
+           ^ (uint32_t(samples) << 4)
+           ^ (uint32_t(viewType));
+    }
+  };''',
+    '''  struct DxvkMetaCopyPipelineKey {
+    VkImageViewType       viewType;
+    VkFormat              format;
+    VkSampleCountFlagBits samples;
+    VkImageAspectFlags    aspect;
+
+    bool eq(const DxvkMetaCopyPipelineKey& other) const {
+      return this->viewType == other.viewType
+          && this->format   == other.format
+          && this->samples  == other.samples
+          && this->aspect   == other.aspect;
+    }
+
+    size_t hash() const {
+      return (uint32_t(aspect)  << 16)
+           ^ (uint32_t(format)  << 8)
+           ^ (uint32_t(samples) << 4)
+           ^ (uint32_t(viewType));
+    }
+  };''')
+replace('src/dxvk/dxvk_meta_copy.h',
+    '''    DxvkMetaCopyPipeline getPipeline(
+            VkImageViewType       viewType,
+            VkFormat              dstFormat,
+            VkSampleCountFlagBits dstSamples);''',
+    '''    DxvkMetaCopyPipeline getPipeline(
+            VkImageViewType       viewType,
+            VkFormat              dstFormat,
+            VkSampleCountFlagBits dstSamples,
+            VkImageAspectFlags    dstAspect = 0);''')
+replace('src/dxvk/dxvk_meta_copy.cpp',
+    '''  DxvkMetaCopyPipeline DxvkMetaCopyObjects::getPipeline(
+          VkImageViewType       viewType,
+          VkFormat              dstFormat,
+          VkSampleCountFlagBits dstSamples) {
+    std::lock_guard<dxvk::mutex> lock(m_mutex);
+
+    DxvkMetaCopyPipelineKey key;
+    key.viewType = viewType;
+    key.format   = dstFormat;
+    key.samples  = dstSamples;''',
+    '''  DxvkMetaCopyPipeline DxvkMetaCopyObjects::getPipeline(
+          VkImageViewType       viewType,
+          VkFormat              dstFormat,
+          VkSampleCountFlagBits dstSamples,
+          VkImageAspectFlags    dstAspect) {
+    std::lock_guard<dxvk::mutex> lock(m_mutex);
+
+    DxvkMetaCopyPipelineKey key;
+    key.viewType = viewType;
+    key.format   = dstFormat;
+    key.samples  = dstSamples;
+    key.aspect   = dstAspect ? dstAspect : imageFormatInfo(dstFormat)->aspectMask;''')
+replace('src/dxvk/dxvk_meta_copy.cpp',
+    '''    auto format = imageFormatInfo(key.format);
+
+    if (format->aspectMask == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
+      info.bindingCount = 2;''',
+    '''    if (key.aspect == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
+      info.bindingCount = 2;''')
+replace('src/dxvk/dxvk_meta_copy.cpp',
+    '''  VkPipeline DxvkMetaCopyObjects::createPipelineObject(
+    const DxvkMetaCopyPipelineKey&  key,
+          VkPipelineLayout          pipelineLayout,
+          VkRenderPass              renderPass) {
+    auto aspect = imageFormatInfo(key.format)->aspectMask;''',
+    '''  VkPipeline DxvkMetaCopyObjects::createPipelineObject(
+    const DxvkMetaCopyPipelineKey&  key,
+          VkPipelineLayout          pipelineLayout,
+          VkRenderPass              renderPass) {
+    auto aspect = key.aspect;''')
+replace('src/dxvk/dxvk_meta_copy.cpp',
+    '''    stencilOp.compareMask       = 0xFFFFFFFF;
+    stencilOp.writeMask         = 0xFFFFFFFF;
+    stencilOp.reference         = 0;
+    
+    VkPipelineDepthStencilStateCreateInfo dsState;
+    dsState.sType               = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    dsState.pNext               = nullptr;
+    dsState.flags               = 0;
+    dsState.depthTestEnable     = VK_TRUE;
+    dsState.depthWriteEnable    = VK_TRUE;
+    dsState.depthCompareOp      = VK_COMPARE_OP_ALWAYS;
+    dsState.depthBoundsTestEnable = VK_FALSE;
+    dsState.stencilTestEnable   = VK_TRUE;''',
+    '''    const bool writeStencil     = (aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    stencilOp.compareMask       = 0xFFFFFFFF;
+    stencilOp.writeMask         = writeStencil ? 0xFFFFFFFF : 0;
+    stencilOp.reference         = 0;
+    
+    VkPipelineDepthStencilStateCreateInfo dsState;
+    dsState.sType               = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    dsState.pNext               = nullptr;
+    dsState.flags               = 0;
+    dsState.depthTestEnable     = VK_TRUE;
+    dsState.depthWriteEnable    = VK_TRUE;
+    dsState.depthCompareOp      = VK_COMPARE_OP_ALWAYS;
+    dsState.depthBoundsTestEnable = VK_FALSE;
+    dsState.stencilTestEnable   = writeStencil ? VK_TRUE : VK_FALSE;''')
 # Switch 2: a new swapchain takes the window over from the old one through
 # oldSwapchain. Destroying the old one first makes the Horizon WSI give the
 # window up, because it still holds the image acquired after its last present.
@@ -301,4 +513,90 @@ replace('src/vulkan/vulkan_presenter.cpp',
     swapInfo.oldSwapchain           = VK_NULL_HANDLE;
 #endif
 ''')
+# Wave 2 Horizon performance patches (zero visual compromise):
+# 1) Keep color/depth attachments bound when writes/tests are disabled and no
+#    feedback hazard exists (Vulkan blend writeMask=0 and depth/stencil state
+#    already disable writes/tests cleanly without breaking the render pass).
+replace('src/d3d9/d3d9_device.cpp',
+    '''      if (!m_state.renderStates[ColorWriteIndex(i)])
+        continue;''',
+    '''      if (!m_state.renderStates[ColorWriteIndex(i)] && m_activeRTTextures != 0)
+        continue;''')
+replace('src/d3d9/d3d9_device.cpp',
+    '''    if (m_state.depthStencil != nullptr &&
+      (m_state.renderStates[D3DRS_ZENABLE]
+        || m_state.renderStates[D3DRS_ZWRITEENABLE]
+        || m_state.renderStates[D3DRS_STENCILENABLE])) {
+      const DxvkImageCreateInfo& dsImageInfo = m_state.depthStencil->GetCommonTexture()->GetImage()->info();
+      const bool depthWrite = m_state.renderStates[D3DRS_ZWRITEENABLE];
+
+      if (likely(sampleCount == VK_SAMPLE_COUNT_FLAG_BITS_MAX_ENUM || sampleCount == dsImageInfo.sampleCount)) {
+        attachments.depth = {
+          m_state.depthStencil->GetDepthStencilView(),
+          m_state.depthStencil->GetDepthStencilLayout(depthWrite, m_activeHazardsDS != 0) };
+      }
+    }''',
+    '''    if (m_state.depthStencil != nullptr) {
+      const bool dsActive = m_state.renderStates[D3DRS_ZENABLE]
+                         || m_state.renderStates[D3DRS_ZWRITEENABLE]
+                         || m_state.renderStates[D3DRS_STENCILENABLE];
+      const DxvkImageCreateInfo& dsImageInfo = m_state.depthStencil->GetCommonTexture()->GetImage()->info();
+      const bool depthWrite = m_state.renderStates[D3DRS_ZWRITEENABLE];
+      const bool sampleMatch = sampleCount == VK_SAMPLE_COUNT_FLAG_BITS_MAX_ENUM
+                            || sampleCount == dsImageInfo.sampleCount;
+      bool keepInactiveDs = false;
+      if (!dsActive && m_activeHazardsDS == 0 && sampleMatch) {
+        keepInactiveDs = true;
+        for (uint32_t i : bit::BitMask(m_boundRTs)) {
+          if (!attachments.color[i].view)
+            continue;
+          const VkExtent3D rtExt = m_state.renderTargets[i]->GetCommonTexture()->GetImage()->info().extent;
+          if (dsImageInfo.extent.width < rtExt.width || dsImageInfo.extent.height < rtExt.height) {
+            keepInactiveDs = false;
+            break;
+          }
+        }
+      }
+
+      if ((dsActive && sampleMatch) || keepInactiveDs) {
+        attachments.depth = {
+          m_state.depthStencil->GetDepthStencilView(),
+          m_state.depthStencil->GetDepthStencilLayout(depthWrite, m_activeHazardsDS != 0) };
+      }
+    }''')
+# 2) Disable unused 6-plane gl_ClipDistance[6] + VSClipPlanes UBO on Mesa NVK
+#    (the engine issues zero SetClipPlane / D3DRS_CLIPPLANEENABLE calls).
+replace('src/dxso/dxso_options.cpp',
+    '    enableClipDistance  = devFeatures.core.features.shaderClipDistance;\n',
+    '    enableClipDistance  = devFeatures.core.features.shaderClipDistance\n                       && !adapter->matchesDriver(VK_DRIVER_ID_MESA_NVK);\n')
+replace('src/d3d9/d3d9_fixed_function.cpp',
+    '    enableClipDistance = device->features().core.features.shaderClipDistance;\n',
+    '    enableClipDistance = device->features().core.features.shaderClipDistance\n                      && !device->adapter()->matchesDriver(VK_DRIVER_ID_MESA_NVK);\n')
+# 3) Raise UBO multi-slice buffer cap from 256 KiB (~56 VS UBO slices) to 2 MiB
+#    (~455 slices) to reduce GpDirtyResources + descriptor-template churn.
+replace('src/dxvk/dxvk_buffer.cpp',
+    '    constexpr VkDeviceSize MaxBufferSize = 256 << 10;\n',
+    '    const VkDeviceSize MaxBufferSize = (createInfo.usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)\n      ? (2048 << 10)\n      : (256 << 10);\n')
+# 4) Enlarge combined image sampler and UBO descriptor pools to cut pool rotation.
+replace('src/dxvk/dxvk_descriptor.cpp',
+    '''      { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         MaxSets * 3 },
+      { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         MaxSets / 8 },
+      { VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,   MaxSets * 3 },
+      { VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,   MaxSets / 8 },
+      { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, MaxSets * 3 },
+      { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MaxSets * 2 } }};''',
+    '''      { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         MaxSets * 4 },
+      { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         MaxSets / 8 },
+      { VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,   MaxSets * 3 },
+      { VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,   MaxSets / 8 },
+      { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, MaxSets * 3 },
+      { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MaxSets * 8 } }};''')
+# 5) Reduce excessive vkQueueSubmit ioctls on SetRenderTarget(0, ...) and
+#    widen the implicit flush interval on Horizon.
+replace('src/d3d9/d3d9_device.cpp',
+    '    FlushImplicit(RenderTargetIndex == 0 ? TRUE : FALSE);\n',
+    '    FlushImplicit(FALSE);\n')
+replace('src/d3d9/d3d9_device.h',
+    '    constexpr static uint32_t MinFlushIntervalUs = 750;\n',
+    '#ifdef __SWITCH__\n    constexpr static uint32_t MinFlushIntervalUs = 4000;\n#else\n    constexpr static uint32_t MinFlushIntervalUs = 750;\n#endif\n')
 print('DXVK Sarek Horizon patches ready')

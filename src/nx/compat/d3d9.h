@@ -773,6 +773,7 @@ public:
     void *nxNative = nullptr;
     unsigned nxReferences = 1;
     unsigned nxKind = 0;
+    bool nxIsTexture = false;
     void (*nxDestroy)(IUnknown9Like *) = nullptr;
 #endif
     ULONG AddRef();

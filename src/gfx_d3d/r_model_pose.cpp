@@ -1,4 +1,7 @@
 #include "r_model_pose.h"
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
 #include <xanim/xmodel.h>
 #include <xanim/dobj_utils.h>
 #include "r_dvars.h"
@@ -177,64 +180,34 @@ DObjAnimMat * R_UpdateSceneEntBounds(
                         v46 = boneInfo->bounds[1][1];
                         v47 = boneInfo->bounds[1][2];
 
-                        // New in this version: SIMD-style bitmask min/max
-                        // Computes transformed AABB corners using sign-bit selection
-                        // for each axis component, select bounds[0] or bounds[1]
-                        // based on sign of the axis component, then accumulate
-
-                        // maxWorld corner (pick larger bound per axis sign)
-                        float maxX =
-                            (boneAxis.axis[2][0] >= 0.0f ? v47 : v44) * boneAxis.axis[2][0] +
-                            (boneAxis.axis[1][0] >= 0.0f ? v46 : v43) * boneAxis.axis[1][0] +
-                            (boneAxis.axis[0][0] >= 0.0f ? v45 : v42) * boneAxis.axis[0][0] +
-                            boneAxis.origin[0];
-                        float maxY =
-                            (boneAxis.axis[2][1] >= 0.0f ? v47 : v44) * boneAxis.axis[2][1] +
-                            (boneAxis.axis[1][1] >= 0.0f ? v46 : v43) * boneAxis.axis[1][1] +
-                            (boneAxis.axis[0][1] >= 0.0f ? v45 : v42) * boneAxis.axis[0][1] +
-                            boneAxis.origin[1];
-                        float maxZ =
-                            (boneAxis.axis[2][2] >= 0.0f ? v47 : v44) * boneAxis.axis[2][2] +
-                            (boneAxis.axis[1][2] >= 0.0f ? v46 : v43) * boneAxis.axis[1][2] +
-                            (boneAxis.axis[0][2] >= 0.0f ? v45 : v42) * boneAxis.axis[0][2] +
-                            boneAxis.origin[2];
-                        float maxW =
-                            (boneAxis.axis[2][3] >= 0.0f ? v47 : v44) * boneAxis.axis[2][3] +
-                            (boneAxis.axis[1][3] >= 0.0f ? v46 : v43) * boneAxis.axis[1][3] +
-                            (boneAxis.axis[0][3] >= 0.0f ? v45 : v42) * boneAxis.axis[0][3] +
-                            boneAxis.origin[3];
-
-                        // minWorld corner (pick smaller bound per axis sign — swap bounds)
-                        float minX =
-                            (boneAxis.axis[2][0] >= 0.0f ? v44 : v47) * boneAxis.axis[2][0] +
-                            (boneAxis.axis[1][0] >= 0.0f ? v43 : v46) * boneAxis.axis[1][0] +
-                            (boneAxis.axis[0][0] >= 0.0f ? v42 : v45) * boneAxis.axis[0][0] +
-                            boneAxis.origin[0];
-                        float minY =
-                            (boneAxis.axis[2][1] >= 0.0f ? v44 : v47) * boneAxis.axis[2][1] +
-                            (boneAxis.axis[1][1] >= 0.0f ? v43 : v46) * boneAxis.axis[1][1] +
-                            (boneAxis.axis[0][1] >= 0.0f ? v42 : v45) * boneAxis.axis[0][1] +
-                            boneAxis.origin[1];
-                        float minZ =
-                            (boneAxis.axis[2][2] >= 0.0f ? v44 : v47) * boneAxis.axis[2][2] +
-                            (boneAxis.axis[1][2] >= 0.0f ? v43 : v46) * boneAxis.axis[1][2] +
-                            (boneAxis.axis[0][2] >= 0.0f ? v42 : v45) * boneAxis.axis[0][2] +
-                            boneAxis.origin[2];
-                        float minW =
-                            (boneAxis.axis[2][3] >= 0.0f ? v44 : v47) * boneAxis.axis[2][3] +
-                            (boneAxis.axis[1][3] >= 0.0f ? v43 : v46) * boneAxis.axis[1][3] +
-                            (boneAxis.axis[0][3] >= 0.0f ? v42 : v45) * boneAxis.axis[0][3] +
-                            boneAxis.origin[3];
-
-                        if (minX < minWorld.v[0]) minWorld.v[0] = minX;
-                        if (minY < minWorld.v[1]) minWorld.v[1] = minY;
-                        if (minZ < minWorld.v[2]) minWorld.v[2] = minZ;
-                        if (minW < minWorld.v[3]) minWorld.v[3] = minW;
-
-                        if (maxX > maxWorld.v[0]) maxWorld.v[0] = maxX;
-                        if (maxY > maxWorld.v[1]) maxWorld.v[1] = maxY;
-                        if (maxZ > maxWorld.v[2]) maxWorld.v[2] = maxZ;
-                        if (maxW > maxWorld.v[3]) maxWorld.v[3] = maxW;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+                        // Branchless NEON AABB transform (bit-exact even for degenerate bounds)
+                        const float32x4_t ax0 = vld1q_f32(boneAxis.axis[0]);
+                        const float32x4_t ax1 = vld1q_f32(boneAxis.axis[1]);
+                        const float32x4_t ax2 = vld1q_f32(boneAxis.axis[2]);
+                        const float32x4_t org = vld1q_f32(boneAxis.origin);
+                        const float32x4_t t0a = vmulq_n_f32(ax0, v42);
+                        const float32x4_t t0b = vmulq_n_f32(ax0, v45);
+                        const float32x4_t t1a = vmulq_n_f32(ax1, v43);
+                        const float32x4_t t1b = vmulq_n_f32(ax1, v46);
+                        const float32x4_t t2a = vmulq_n_f32(ax2, v44);
+                        const float32x4_t t2b = vmulq_n_f32(ax2, v47);
+                        const float32x4_t bMin = vaddq_f32(vaddq_f32(vminq_f32(t0a, t0b), vminq_f32(t1a, t1b)), vaddq_f32(vminq_f32(t2a, t2b), org));
+                        const float32x4_t bMax = vaddq_f32(vaddq_f32(vmaxq_f32(t0a, t0b), vmaxq_f32(t1a, t1b)), vaddq_f32(vmaxq_f32(t2a, t2b), org));
+                        vst1q_f32(minWorld.v, vminq_f32(vld1q_f32(minWorld.v), bMin));
+                        vst1q_f32(maxWorld.v, vmaxq_f32(vld1q_f32(maxWorld.v), bMax));
+#else
+                        for (int k = 0; k < 3; ++k)
+                        {
+                            const float a0 = boneAxis.axis[0][k] * v42, b0 = boneAxis.axis[0][k] * v45;
+                            const float a1 = boneAxis.axis[1][k] * v43, b1 = boneAxis.axis[1][k] * v46;
+                            const float a2 = boneAxis.axis[2][k] * v44, b2 = boneAxis.axis[2][k] * v47;
+                            const float lo = (a0 < b0 ? a0 : b0) + (a1 < b1 ? a1 : b1) + (a2 < b2 ? a2 : b2) + boneAxis.origin[k];
+                            const float hi = (a0 > b0 ? a0 : b0) + (a1 > b1 ? a1 : b1) + (a2 > b2 ? a2 : b2) + boneAxis.origin[k];
+                            if (lo < minWorld.v[k]) minWorld.v[k] = lo;
+                            if (hi > maxWorld.v[k]) maxWorld.v[k] = hi;
+                        }
+#endif
                     }
                     ++boneIndex;
                     animPartBit = (animPartBit << 31) | (animPartBit >> 1);

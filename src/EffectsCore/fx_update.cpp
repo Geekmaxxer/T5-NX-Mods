@@ -2074,7 +2074,9 @@ char __cdecl FX_UpdateElement_SetupUpdate(
     int ElemLifeSpanMsec; // eax
     const FxElemDef *elemDef; // [esp+10h] [ebp-4h]
 
+#ifdef _DEBUG
     memset(update, 0xD0u, sizeof(FxUpdateElem));
+#endif
     update->effect = effect;
     update->msecUpdateBegin = msecUpdateBegin;
     update->msecUpdateEnd = msecUpdateEnd;
@@ -3476,6 +3478,7 @@ camera->frustum[4][1] = (float)((float)(tanHalfFovY * cosHalfFova) * (float)(*vi
     camera->frustumPlaneCount = 5;
     for ( planeIndex = 0; planeIndex < camera->frustumPlaneCount; ++planeIndex )
     {
+#ifndef NDEBUG
         if ( !Vec3IsNormalized(camera->frustum[planeIndex]) )
         {
             v6 = Vec3Length(camera->frustum[planeIndex]);
@@ -3494,6 +3497,7 @@ camera->frustum[4][1] = (float)((float)(tanHalfFovY * cosHalfFova) * (float)(*vi
                             v7) )
                 __debugbreak();
         }
+#endif
         camera->frustum[planeIndex][3] = (float)((float)(camera->origin[0] * camera->frustum[planeIndex][0])
                                                                                      + (float)(camera->origin[1] * camera->frustum[planeIndex][1]))
                                                                      + (float)(camera->origin[2] * camera->frustum[planeIndex][2]);

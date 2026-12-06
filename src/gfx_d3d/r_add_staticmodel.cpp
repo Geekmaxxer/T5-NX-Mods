@@ -314,6 +314,11 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
     v51 = dpvsGlob.sunShadow.viewDir[0] < 0.0;
     v52 = dpvsGlob.sunShadow.viewDir[1] < 0.0;
     v56 = dpvsGlob.sunShadow.viewDir[2] < 0.0;
+    unsigned int allVisibleLightTypesMask = 0;
+    for ( i = 0; i < visibleLightCount; ++i )
+        allVisibleLightTypesMask |= (visibleLights[i].type == 3) ? 1u : 2u;
+    const bool debugLightLines = r_debugShowPrimaryLightLines && r_debugShowPrimaryLightLines->current.integer == 1;
+    const bool showLodInfo = r_showLodInfo && r_showLodInfo->current.integer != 0;
     for ( smodelIndex = 0; smodelIndex < smodelCount; ++smodelIndex )
     {
         if ( visData[smodelIndex] )
@@ -331,21 +336,27 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
             v39 = 0;
             primaryLightIndex = inst->primaryLightIndex;
             reflectionProbeIndex = inst->reflectionProbeIndex;
-            R_ShowPrimaryLightDebugLine(inst->placement.origin, primaryLightIndex, 1);
+            if ( debugLightLines )
+                R_ShowPrimaryLightDebugLine(inst->placement.origin, primaryLightIndex, 1);
             v28 = 0;
-            for ( i = 0; i < visibleLightCount; ++i )
+            if ( allVisibleLightTypesMask )
             {
-                v21 = &visibleLights[i];
-                v5 = PointToBoxDistSq(v21->origin, mins, mins + 3);
-                if ( v21->radius * v21->radius >= v5 )
+                for ( i = 0; i < visibleLightCount; ++i )
                 {
-                    if ( v21->type == 3 )
+                    v21 = &visibleLights[i];
+                    v5 = PointToBoxDistSq(v21->origin, mins, mins + 3);
+                    if ( v21->radius * v21->radius >= v5 )
                     {
-                        v28 |= 1u;
-                    }
-                    else if ( BoxInPlanes(planes, 6u, mins, mins + 3) )
-                    {
-                        v28 |= 2u;
+                        if ( v21->type == 3 )
+                        {
+                            v28 |= 1u;
+                        }
+                        else if ( BoxInPlanes(planes, 6u, mins, mins + 3) )
+                        {
+                            v28 |= 2u;
+                        }
+                        if ( v28 == allVisibleLightTypesMask )
+                            break;
                     }
                 }
             }
@@ -441,11 +452,14 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
                     Name = (char *)XModelGetName(model_);
                     R_AddDebugString(&frontEndDataOut->debugGlobals, inst->placement.origin, colorWhite, 0.30000001, Name);
                 }
-                dist = (model_->flags & 0x80000) != 0;
-                vala = model_->lodInfo[lod].dist;
-                v9 = I_fres(v23);
-                adjustedDista = v9 * v35;
-                ShodLodInfo(inst->placement.origin, lod, model_->numLods, adjustedDista, vala, dist);
+                if ( showLodInfo )
+                {
+                    dist = (model_->flags & 0x80000) != 0;
+                    vala = model_->lodInfo[lod].dist;
+                    v9 = I_fres(v23);
+                    adjustedDista = v9 * v35;
+                    ShodLodInfo(inst->placement.origin, lod, model_->numLods, adjustedDista, vala, dist);
+                }
                 R_ShowCountsStaticModel(smodelIndex, lod);
                 if ( r_staticModelDumpLodInfo->current.enabled )
                     R_DumpStaticModelLodInfo(inst, v35);

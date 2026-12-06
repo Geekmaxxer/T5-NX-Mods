@@ -25,8 +25,8 @@ NxProfSite::NxProfSite(const char*n):name(n),next(nullptr),ticks{},calls{},gpuSc
 NxProfSite *volatile g_nxProfStack[NX_PROF_THREADS][NX_PROF_STACK]{};
 volatile int g_nxProfDepth[NX_PROF_THREADS]{};
 std::atomic<int> s_nextSlot{1};char s_threadNames[NX_PROF_THREADS][32]{"main"};
-bool enabled=false;int selectedSlot=0;
-bool NxProf_Enabled(){return enabled;}
+bool g_nxProfEnabled=false;int selectedSlot=0;
+bool NxProf_Enabled(){return g_nxProfEnabled;}
 int NxProf_ThreadSlot(){return selectedSlot;}
 void NxProf_GpuBegin(int){++gpuBegins;}
 void NxProf_GpuEnd(int){++gpuEnds;}
@@ -42,10 +42,10 @@ int main(){
   {NxStallScope child(&present);NxProf_DescribeOpenScopes(report,sizeof(report));
    assert(strstr(report,"main")&&strstr(report,"Main frame > Graphics present")&&g_nxProfDepth[0]==2);}
   assert(g_nxProfDepth[0]==1&&reads==0&&gpuBegins==0);
-  enabled=true;
+  g_nxProfEnabled=true;
   {NxProfZone active(&timed);assert(g_nxProfDepth[0]==2&&gpuBegins==1);
    {NxStallScope child(&present);assert(g_nxProfDepth[0]==3);}
-   enabled=false;}
+   g_nxProfEnabled=false;}
   assert(g_nxProfDepth[0]==1&&timed.calls[0]==1&&gpuEnds==1);
  }
  assert(g_nxProfDepth[0]==0);

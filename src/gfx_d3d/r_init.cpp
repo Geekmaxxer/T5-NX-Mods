@@ -218,6 +218,8 @@ void __cdecl R_ReleaseForShutdownOrReset()
     R_ShutdownRenderTargets();
     R_ShutdownModelLightingImage();
     R_ShutdownStaticModelCache();
+    R_ShutdownQuadMeshStaticIb();
+    R_InvalidateConstShadowCache();
     R_DestroyDynamicBuffers();
     R_DestroyParticleCloudBuffer();
 

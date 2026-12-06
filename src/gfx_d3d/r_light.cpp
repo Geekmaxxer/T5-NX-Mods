@@ -858,6 +858,19 @@ void __cdecl R_GetSceneEntLightSurfs(const GfxLight *visibleLights, int visibleC
     {
         __debugbreak();
     }
+    if ( visibleCount <= 0 || !r_spotLightShadows->current.enabled || !r_spotLightEntityShadows->current.enabled )
+        return;
+    bool hasSpotLight = false;
+    for ( int i = 0; i < visibleCount; ++i )
+    {
+        if ( visibleLights[i].type == 2 )
+        {
+            hasSpotLight = true;
+            break;
+        }
+    }
+    if ( !hasSpotLight )
+        return;
     sceneEntCount = scene.sceneDObjCount;
     for ( sceneEntIndex = 0; sceneEntIndex < sceneEntCount; ++sceneEntIndex )
     {

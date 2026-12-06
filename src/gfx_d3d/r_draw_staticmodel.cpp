@@ -559,48 +559,28 @@ void __cdecl R_DrawStaticModelsCachedDrawSurfLighting(GfxStaticModelDrawStream *
     surfBaseIndex = 3 * xsurf->baseTriIndex;
     args.triCount = smodelCount * xsurf->triCount;
     args.baseIndex = R_ReserveIndexData(&context.state->prim, args.triCount);
-    index = 0;
-    do
+    const unsigned int perModelBytes = 6u * xsurf->triCount;
+    const unsigned int totalBytes = 6u * args.triCount;
+    IDirect3DIndexBuffer9 *ib = gfxBuf.dynamicIndexBuffer->buffer;
+    unsigned char *dst = (unsigned char *)R_LockIndexBuffer(
+        ib,
+        2u * gfxBuf.dynamicIndexBuffer->used,
+        totalBytes,
+        gfxBuf.dynamicIndexBuffer->used ? 0x1000u : 0x2000u);
+    if ( dst )
     {
-        baseIndex = surfBaseIndex + 4 * R_GetCachedSModelSurf(list[index])->cachedSurf.baseVertIndex;
-        if ( baseIndex >= 0x100000
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3050,
-                        0,
-                        "%s",
-                        "baseIndex < SMC_MAX_INDEX_IN_CACHE") )
+        for ( index = 0; index < smodelCount; ++index )
         {
-            __debugbreak();
+            baseIndex = surfBaseIndex + 4 * R_GetCachedSModelSurf(list[index])->cachedSurf.baseVertIndex;
+            memcpy(dst + index * perModelBytes, &gfxBuf.smodelCache.indices[baseIndex], perModelBytes);
         }
-        if ( baseIndex + 3 * xsurf->triCount > 0x100000
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3051,
-                        0,
-                        "%s",
-                        "baseIndex + xsurf->triCount * 3 <= SMC_MAX_INDEX_IN_CACHE") )
-        {
-            __debugbreak();
-        }
-        copyBaseIndex = R_SetIndexData(
-                                            &context.state->prim,
-                                            (unsigned __int8 *)&gfxBuf.smodelCache.indices[baseIndex],
-                                            xsurf->triCount);
-        if ( copyBaseIndex != args.baseIndex + index * 3 * xsurf->triCount
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3054,
-                        1,
-                        "copyBaseIndex == args.baseIndex + xsurf->triCount * 3 * index\n\t%i, %i",
-                        copyBaseIndex,
-                        args.baseIndex + index * 3 * xsurf->triCount) )
-        {
-            __debugbreak();
-        }
-        ++index;
     }
-    while ( index < smodelCount );
+    R_UnlockIndexBuffer(ib);
+    if ( context.state->prim.indexBuffer != ib )
+        R_ChangeIndices(&context.state->prim, ib);
+    if ( dst )
+        gfxBuf.dynamicIndexBuffer->used += 3 * args.triCount;
+    (void)copyBaseIndex;
     R_DrawIndexedPrimitive(&context.state->prim, &args);
 }
 
@@ -681,48 +661,28 @@ void __cdecl R_DrawStaticModelsCachedDrawSurf(GfxStaticModelDrawStream *drawStre
     surfBaseIndex = 3 * xsurf->baseTriIndex;
     args.triCount = smodelCount * xsurf->triCount;
     args.baseIndex = R_ReserveIndexData(&context.state->prim, args.triCount);
-    index = 0;
-    do
+    const unsigned int perModelBytes = 6u * xsurf->triCount;
+    const unsigned int totalBytes = 6u * args.triCount;
+    IDirect3DIndexBuffer9 *ib = gfxBuf.dynamicIndexBuffer->buffer;
+    unsigned char *dst = (unsigned char *)R_LockIndexBuffer(
+        ib,
+        2u * gfxBuf.dynamicIndexBuffer->used,
+        totalBytes,
+        gfxBuf.dynamicIndexBuffer->used ? 0x1000u : 0x2000u);
+    if ( dst )
     {
-        baseIndex = surfBaseIndex + 4 * R_GetCachedSModelSurf(list[index])->cachedSurf.baseVertIndex;
-        if ( baseIndex >= 0x100000
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3122,
-                        0,
-                        "%s",
-                        "baseIndex < SMC_MAX_INDEX_IN_CACHE") )
+        for ( index = 0; index < smodelCount; ++index )
         {
-            __debugbreak();
+            baseIndex = surfBaseIndex + 4 * R_GetCachedSModelSurf(list[index])->cachedSurf.baseVertIndex;
+            memcpy(dst + index * perModelBytes, &gfxBuf.smodelCache.indices[baseIndex], perModelBytes);
         }
-        if ( baseIndex + 3 * xsurf->triCount > 0x100000
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3123,
-                        0,
-                        "%s",
-                        "baseIndex + xsurf->triCount * 3 <= SMC_MAX_INDEX_IN_CACHE") )
-        {
-            __debugbreak();
-        }
-        copyBaseIndex = R_SetIndexData(
-                                            &context.state->prim,
-                                            (unsigned __int8 *)&gfxBuf.smodelCache.indices[baseIndex],
-                                            xsurf->triCount);
-        if ( copyBaseIndex != args.baseIndex + index * 3 * xsurf->triCount
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3126,
-                        1,
-                        "copyBaseIndex == args.baseIndex + xsurf->triCount * 3 * index\n\t%i, %i",
-                        copyBaseIndex,
-                        args.baseIndex + index * 3 * xsurf->triCount) )
-        {
-            __debugbreak();
-        }
-        ++index;
     }
-    while ( index < smodelCount );
+    R_UnlockIndexBuffer(ib);
+    if ( context.state->prim.indexBuffer != ib )
+        R_ChangeIndices(&context.state->prim, ib);
+    if ( dst )
+        gfxBuf.dynamicIndexBuffer->used += 3 * args.triCount;
+    (void)copyBaseIndex;
     R_DrawIndexedPrimitive(&context.state->prim, &args);
 }
 

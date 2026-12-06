@@ -561,6 +561,18 @@ void __cdecl R_ToggleSmpFrameCmd(char type)
     {
         __debugbreak();
     }
+    // Assist pending frontend worker commands while the render thread finishes
+    // the previous frame instead of sleeping idly on Sys_WaitRenderer() first.
+    {
+        PROF_SCOPED("wait frontend workercmds");
+        while (!R_FinishedFrontendWorkerCmds())
+#ifdef KISAK_NX
+            R_AssistPendingFrontendWorkerCmds();
+#else
+            NET_Sleep(1u);
+#endif
+    }
+
     //BLOPS_NULLSUB();
     {
         PROF_SCOPED("wait renderer");
@@ -571,16 +583,6 @@ void __cdecl R_ToggleSmpFrameCmd(char type)
     if ((type & 2) != 0)
     {
         R_PerformanceCounters();
-    }
-
-    {
-        PROF_SCOPED("wait frontend workercmds");
-        while (!R_FinishedFrontendWorkerCmds())
-#ifdef KISAK_NX
-            R_AssistPendingFrontendWorkerCmds();
-#else
-            NET_Sleep(1u);
-#endif
     }
 
     R_UpdateSkinCacheUsage();
@@ -882,12 +884,14 @@ void R_ToggleSmpFrame()
         {
             __debugbreak();
         }
+#ifdef _DEBUG
         Com_Memset((unsigned int *)frontEndDataOut->drawSurfs, 176, 8 * frontEndDataOut->drawSurfCount);
         Com_Memset((unsigned int *)frontEndDataOut->surfsBuffer, 176, frontEndDataOut->surfPos);
         Com_Memset((unsigned int *)frontEndDataOut->clouds, 176, frontEndDataOut->cloudCount << 6);
         Com_Memset(&frontEndDataOut->codeMeshes[0].triCount, 176, 0x8000);
         Com_Memset(frontEndDataOut->primDrawSurfsBuf, 176, 4 * frontEndDataOut->primDrawSurfPos);
         Com_Memset((unsigned int *)&frontEndDataOut->fogSettings, 176, 80);
+#endif
     }
     
     frontEndDataOut->drawSurfCount = 0;

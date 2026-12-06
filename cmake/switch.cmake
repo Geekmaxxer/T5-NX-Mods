@@ -149,6 +149,8 @@ target_include_directories(${BIN_NAME} PUBLIC
 set(NX_COMMON_FLAGS
     -fsigned-char
     -fno-strict-aliasing
+    -fno-math-errno
+    -fno-trapping-math
     -fwrapv
     -fms-extensions
     -ffunction-sections
@@ -158,6 +160,45 @@ set(NX_COMMON_FLAGS
 target_compile_options(${BIN_NAME} PRIVATE
     ${NX_COMMON_FLAGS}
 )
+
+# Hot CPU/SIMD engine translation units benefit measurably from -O3 vectorization on Cortex-A57.
+set(NX_HOT_O3_SOURCES
+    "${SRC_DIR}/gfx_d3d/r_model_skin.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dobj_skin.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs_static.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs.cpp"
+    "${SRC_DIR}/gfx_d3d/r_model_pose.cpp"
+    "${SRC_DIR}/gfx_d3d/r_water.cpp"
+    "${SRC_DIR}/gfx_d3d/r_shade.cpp"
+    "${SRC_DIR}/gfx_d3d/r_state.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_staticmodel.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_bsp.cpp"
+    "${SRC_DIR}/gfx_d3d/r_add_bsp.cpp"
+    "${SRC_DIR}/gfx_d3d/r_drawsurf.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_tess.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_light.cpp"
+    "${SRC_DIR}/gfx_d3d/r_pointlights.cpp"
+    "${SRC_DIR}/gfx_d3d/r_model_lighting.cpp"
+    "${SRC_DIR}/xanim/xanim_calc.cpp"
+    "${SRC_DIR}/xanim/dobj_skel.cpp"
+    "${SRC_DIR}/EffectsCore/fx_sprite.cpp"
+    "${SRC_DIR}/EffectsCore/fx_draw.cpp"
+    "${SRC_DIR}/EffectsCore/fx_update.cpp"
+    "${SRC_DIR}/EffectsCore/fx_update_util.cpp"
+    "${SRC_DIR}/EffectsCore/fx_marks.cpp"
+    "${SRC_DIR}/EffectsCore/fx_postlight.cpp"
+    "${SRC_DIR}/EffectsCore/fx_sort.cpp"
+    "${SRC_DIR}/cgame_mp/cg_actors_mp.cpp"
+    "${SRC_DIR}/game/actor_physics.cpp"
+    "${SRC_DIR}/qcommon/cm_trace.cpp"
+    "${NX_DIR}/nx_snd.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tl/jobqueue/jobqueue_all.cpp"
+)
+foreach(_nx_hot_src IN LISTS NX_HOT_O3_SOURCES)
+    if(EXISTS "${_nx_hot_src}")
+        set_property(SOURCE "${_nx_hot_src}" APPEND PROPERTY COMPILE_OPTIONS "-O3")
+    endif()
+endforeach()
 
 # ----- Warning policy: sanitised sources build with warnings on -----
 #
@@ -235,10 +276,12 @@ target_link_options(${BIN_NAME} PRIVATE
     -Wl,--wrap=remove
     -Wl,--wrap=rename
 )
-# Switch 1 only (nx_wincompat.cpp): heap growth logging (__wrap__sbrk_r) and
-# guard pages after large blocks (__wrap_malloc). Switch 2's allocator
-# (mimalloc) never calls sbrk and keeps no block header.
-if(NOT NINTENDO_SWITCH2)
+# Switch 1 debug aid (opt-in): heap growth logging (__wrap__sbrk_r) and
+# guard pages after large blocks (__wrap_malloc). Disabled by default in
+# Release so 2 MiB Horizon page blocks stay intact (no 4 KiB TLB thrashing).
+option(NX_HEAP_GUARDS "Enable Switch 1 guard-page malloc/sbrk wrappers" OFF)
+if(NOT NINTENDO_SWITCH2 AND NX_HEAP_GUARDS)
+    target_compile_definitions(${BIN_NAME} PUBLIC NX_HEAP_GUARDS)
     target_link_options(${BIN_NAME} PRIVATE
         -Wl,--wrap=_sbrk_r
         -Wl,--wrap=malloc

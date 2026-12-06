@@ -2,6 +2,9 @@
 #include <bit>
 
 #include <Windows.h>
+#ifdef KISAK_NX
+#include <switch.h>
+#endif
 #include "../tl_system.h"
 #include <universal/q_shared.h>
 #include <qcommon/threads.h>
@@ -33,37 +36,94 @@ jqWorker *jqWorkers;
 
 const char *jqCheckContext;
 
+static inline void jqCpuYield(int &spinCount)
+{
+#ifdef KISAK_NX
+  if ( spinCount < 16 )
+  {
+    ++spinCount;
+    __asm__ __volatile__("yield" ::: "memory");
+    return;
+  }
+  if ( spinCount < 32 )
+  {
+    ++spinCount;
+    svcSleepThread(YieldType_WithCoreMigration);
+    return;
+  }
+  if ( spinCount < 48 )
+  {
+    ++spinCount;
+    svcSleepThread(YieldType_ToAnyThread);
+    return;
+  }
+  svcSleepThread(50000ll);
+  return;
+#elif defined(__aarch64__)
+  if ( spinCount < 32 )
+  {
+    ++spinCount;
+    __asm__ __volatile__("yield" ::: "memory");
+    return;
+  }
+#else
+  (void)spinCount;
+#endif
+  SwitchToThread();
+}
+
+static inline void jqWaitYield(int &waitSpin)
+{
+#ifdef KISAK_NX
+  if ( waitSpin < 16 )
+  {
+    ++waitSpin;
+    svcSleepThread(YieldType_WithCoreMigration);
+    return;
+  }
+  if ( waitSpin < 32 )
+  {
+    ++waitSpin;
+    svcSleepThread(YieldType_ToAnyThread);
+    return;
+  }
+  svcSleepThread(50000ll);
+#else
+  (void)waitSpin;
+  Sleep(0);
+#endif
+}
+
+static inline void jqWakeSleepingWorkers()
+{
+#if defined(__GNUC__) || defined(__clang__)
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  if ( __atomic_load_n(&jqSleepingWorkersCount, __ATOMIC_SEQ_CST) > 0 )
+    PulseEvent(jqNewJobAdded);
+#else
+  if ( jqSleepingWorkersCount > 0 )
+    PulseEvent(jqNewJobAdded);
+#endif
+}
+
 unsigned int __cdecl tlAtomicAdd(volatile unsigned __int32 *var, unsigned int value)
 {
+#if defined(__GNUC__) || defined(__clang__)
+  return __atomic_add_fetch(var, value, __ATOMIC_SEQ_CST);
+#else
   volatile signed __int32 i; // ecx
 
   for ( i = *var; _InterlockedCompareExchange(var, *var + value, *var) != i; i = *var )
     Sleep(0);
   return i + value;
+#endif
 }
 
 unsigned __int64 __cdecl tlAtomicAnd(volatile unsigned __int64 *var, unsigned __int64 value)
 {
-#if 0
-  volatile signed __int64 *v2; // edi
-  unsigned int v3; // esi
-  signed __int64 v4; // rax
-  unsigned int v6; // [esp+10h] [ebp-Ch]
-  volatile unsigned __int64 v; // [esp+14h] [ebp-8h]
-
-  v2 = (volatile signed __int64 *)var;
-  for ( v = *var; ; v = *var )
-  {
-    v6 = HIDWORD(v);
-    v3 = v;
-    v4 = _InterlockedCompareExchange64(v2, value & v, v);
-    if ( __PAIR64__(v4, HIDWORD(v4)) == __PAIR64__(v3, v6) )
-      break;
-    Sleep(0);
-    v2 = (volatile signed __int64 *)var;
-  }
-  return value & v;
-#else // aislop
+#if defined(__GNUC__) || defined(__clang__)
+  return __atomic_and_fetch(var, value, __ATOMIC_SEQ_CST);
+#else
     uint64_t oldValue;
     uint64_t newValue;
 
@@ -82,26 +142,9 @@ unsigned __int64 __cdecl tlAtomicAnd(volatile unsigned __int64 *var, unsigned __
 
 unsigned __int64 __cdecl tlAtomicOr(volatile unsigned __int64 *var, unsigned __int64 value)
 {
-#if 0
-  volatile signed __int64 *v2; // edi
-  unsigned int v3; // esi
-  signed __int64 v4; // rax
-  unsigned int v6; // [esp+10h] [ebp-Ch]
-  volatile unsigned __int64 v; // [esp+14h] [ebp-8h]
-
-  v2 = (volatile signed __int64 *)var;
-  for ( v = *var; ; v = *var )
-  {
-    v6 = HIDWORD(v);
-    v3 = v;
-    v4 = _InterlockedCompareExchange64(v2, value | v, v);
-    if ( __PAIR64__(v4, HIDWORD(v4)) == __PAIR64__(v3, v6) )
-      break;
-    Sleep(0);
-    v2 = (volatile signed __int64 *)var;
-  }
-  return value | v;
-#else // aislop
+#if defined(__GNUC__) || defined(__clang__)
+  return __atomic_or_fetch(var, value, __ATOMIC_SEQ_CST);
+#else
     uint64_t oldValue;
     uint64_t newValue;
 
@@ -132,11 +175,12 @@ void __thiscall tlAtomicMutex::Lock()
     }
     else
     {
+        int spin = 0;
         while (1)
         {
             if (!_InterlockedCompareExchange64(&this->ThisPtr->ThreadId, CurThread, 0))
                 break;
-            SwitchToThread();
+            jqCpuYield(spin);
         }
         //Target = 0;
         //InterlockedExchange(&Target, 0);
@@ -243,6 +287,7 @@ void tlSharedAtomicMutex::Lock()
     }
 
     // spin until CAS succeeds
+    int spin = 0;
     for (;;)
     {
         uint64_t expected = 0;
@@ -256,7 +301,7 @@ void tlSharedAtomicMutex::Lock()
             break;
         }
 
-        SwitchToThread();
+        jqCpuYield(spin);
     }
 
     // weird compiler artifact from original code
@@ -288,6 +333,11 @@ bool jqAtomicHeap::GetAvailableBlock(jqAtomicHeap::LevelInfo *FitLevel, int *Fit
     if ( ++v4 >= NCells )
       return 0;
   }
+#if defined(__GNUC__) || defined(__clang__)
+  v9 = __builtin_clzll((unsigned long long)v5);
+  (void)v7;
+  (void)v8;
+#else
   v7 = 0x80000000;
   v8 = 0;
   v9 = 0;
@@ -301,6 +351,7 @@ bool jqAtomicHeap::GetAvailableBlock(jqAtomicHeap::LevelInfo *FitLevel, int *Fit
     }
     while ( !(HIDWORD(v5) & v7 | (unsigned int)v5 & v8) );
   }
+#endif
   *FitSlot = 63 - v9 + (v4 << 6);
   return _InterlockedCompareExchange64(
            (volatile signed __int64 *)&FitLevel->CellAvailable[v4],
@@ -925,7 +976,8 @@ bool __cdecl jqWorkerSleep()
     if ( jqKeepWorkersAwakeCount )
       break;
     _InterlockedExchangeAdd(&jqSleepingWorkersCount, 1u);
-    WaitForSingleObject(jqNewJobAdded, 1u);
+    if ( !jqPool.group.QueuedBatchCount && !jqStopSignal && !jqKeepWorkersAwakeCount )
+      WaitForSingleObject(jqNewJobAdded, 20u);
     _InterlockedExchangeAdd(&jqSleepingWorkersCount, 0xFFFFFFFF);
   }
   SwitchToThread();
@@ -1115,14 +1167,9 @@ void __cdecl jqAlertWorkers()
 
 void jqLockBatchPoolInternal()
 {
-    // some bogus?
-  //int Target; // [esp+0h] [ebp-4h] BYREF
-  //
-  //Target = (int)this;
+  int spin = 0;
   while ( _InterlockedCompareExchange(&jqPoolLock, 1, 0) )
-    SwitchToThread();
-  //Target = 0;
-  //InterlockedExchange(&Target, 0);
+    jqCpuYield(spin);
 }
 
 void __cdecl jqUnlockBatchPoolInternal()
@@ -1139,7 +1186,7 @@ void __cdecl jqKeepWorkersAwake()
 {
   _InterlockedExchangeAdd(&jqKeepWorkersAwakeCount, 1u);
   if ( jqKeepWorkersAwakeCount > 0 )
-    PulseEvent(jqNewJobAdded);
+    jqWakeSleepingWorkers();
 }
 
 void jqLockBatchPool()
@@ -1161,7 +1208,7 @@ void __cdecl jqUnlockBatchPool()
   }
   _InterlockedExchangeAdd(&jqBatchPoolExternallyLockedCount, 0xFFFFFFFF);
   if ( !jqBatchPoolExternallyLockedCount )
-    PulseEvent(jqNewJobAdded);
+    jqWakeSleepingWorkers();
   jqUnlockBatchPoolInternal();
 }
 
@@ -1277,7 +1324,7 @@ void __cdecl jqAddBatchToQueue(jqBatch *Batch, jqQueue *Queue)
   _InterlockedExchangeAdd(&Queue->QueuedBatchCount, 1u);
   //jqAtomicQueue<jqBatch,32>::Push(&Queue->Queue, Batch);
   Queue->Queue.Push(Batch);
-  PulseEvent(jqNewJobAdded);
+  jqWakeSleepingWorkers();
 }
 
 void __cdecl jqAddBatch(jqBatch *Batch, jqQueue *Queue)
@@ -1300,7 +1347,7 @@ void __cdecl jqAddBatch(jqBatch *Batch, jqQueue *Queue)
   _InterlockedExchangeAdd(&p_queue->QueuedBatchCount, 1u);
   //jqAtomicQueue<jqBatch,32>::Push(&v2->Queue, Data);
   p_queue->Queue.Push(Batch);
-  PulseEvent(jqNewJobAdded);
+  jqWakeSleepingWorkers();
 }
 
 void __cdecl jqAddBatch(
@@ -1891,7 +1938,7 @@ void __cdecl jqFlush(jqBatchGroup *GroupID, unsigned __int64 batchCount)
     unsigned __int64 zero; // [esp+Ch] [ebp-14h] BYREF
     unsigned __int64 *workerBatchCount; // [esp+18h] [ebp-8h]
 
-    PulseEvent(jqNewJobAdded);
+    jqWakeSleepingWorkers();
     if (GroupID)
     {
         p_group = GroupID;
@@ -1918,6 +1965,7 @@ void __cdecl jqFlush(jqBatchGroup *GroupID, unsigned __int64 batchCount)
         workerBatchCount = &zero;
 
     int  i = 0;
+    int  waitSpin = 0;
     while (1)
     {
         // Retail SP jqFlush @ 0x008F3350: read queued before executing, with
@@ -1930,11 +1978,20 @@ void __cdecl jqFlush(jqBatchGroup *GroupID, unsigned __int64 batchCount)
             && p_group->BatchCount <= batchCount)
             break;
 
-        jqWorkerLoop(jqWorkers, GroupID, true, workerBatchCount);
-
-        // blops2 added this
-        if (i++ > 1)
-            Sleep(0);
+        if (queuedBatchCount != 0)
+        {
+            waitSpin = 0;
+            jqWorkerLoop(jqWorkers, GroupID, true, workerBatchCount);
+            if (i++ > 1)
+                Sleep(0);
+        }
+        else
+        {
+            // No queued batches remain in this group; another worker is finishing
+            // executing the last batch(es). Escalate from load-balanced yield to
+            // a brief sleep on Horizon so a preempted worker is never starved.
+            jqWaitYield(waitSpin);
+        }
     }
 }
 

@@ -506,8 +506,16 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
         sprite->indexCount += 6;
         FX_EvaluateVisualState(draw->system->localClientNum, &draw->preVisState, draw->msecLifeSpan, &draw->visState);
         rotationTotal = draw->visState.rotationTotal;
-        cosRot = cos(rotationTotal);
-        sinRot = sin(rotationTotal);
+        if ( rotationTotal == 0.0f )
+        {
+            cosRot = 1.0f;
+            sinRot = 0.0f;
+        }
+        else
+        {
+            cosRot = cosf(rotationTotal);
+            sinRot = sinf(rotationTotal);
+        }
         rotatedTangent[0] = (float)(cosRot * *tangent) + (float)(sinRot * *binormal);
         rotatedTangent[1] = (float)(cosRot * tangent[1]) + (float)(sinRot * binormal[1]);
         rotatedTangent[2] = (float)(cosRot * tangent[2]) + (float)(sinRot * binormal[2]);
@@ -908,6 +916,7 @@ char __cdecl FX_CullCylinder(
     }
     for ( planeIndex = 0; planeIndex < frustumPlaneCount; ++planeIndex )
     {
+#ifndef NDEBUG
         if ( !Vec3IsNormalized(camera->frustum[planeIndex]) )
         {
             v6 = Vec3Length(camera->frustum[planeIndex]);
@@ -926,6 +935,7 @@ char __cdecl FX_CullCylinder(
                             v7) )
                 __debugbreak();
         }
+#endif
         if ( (float)((float)((float)((float)(camera->frustum[planeIndex][0] * *posWorld0)
                                                              + (float)(camera->frustum[planeIndex][1] * posWorld0[1]))
                                              + (float)(camera->frustum[planeIndex][2] * posWorld0[2]))
@@ -1353,12 +1363,12 @@ void __cdecl FX_DrawNonSpriteEffect(
     const FxElemDef *elemDefs; // [esp+F0h] [ebp-8h]
     FxElem *elem; // [esp+F4h] [ebp-4h]
 
-    memset(&drawState, 0, sizeof(drawState));
-    drawState.effect = effect;
-    drawState.msecDraw = drawTime;
     elemHandle = effect->firstElemHandle[elemClass];
     if ( elemHandle != 0xFFFF )
     {
+        memset(&drawState, 0, sizeof(drawState));
+        drawState.effect = effect;
+        drawState.msecDraw = drawTime;
         drawState.system = system;
         drawState.region = FX_RegionForReflect(reflect);
         drawState.reflect = *reflect;
@@ -1782,6 +1792,9 @@ void __cdecl FX_DrawTrailsForEffect(FxSystem *system, FxEffect *effect, int draw
     unsigned __int16 trailHandle; // [esp+E8h] [ebp-8h]
     FxTrail *trail; // [esp+ECh] [ebp-4h]
 
+    trailHandle = effect->firstTrailHandle;
+    if ( trailHandle == 0xFFFF )
+        return;
     memset(&drawState, 0, sizeof(drawState));
     drawState.system = system;
     drawState.effect = effect;
@@ -1789,7 +1802,7 @@ void __cdecl FX_DrawTrailsForEffect(FxSystem *system, FxEffect *effect, int draw
     drawState.region = FX_RegionForReflect(reflect);
     drawState.reflect = *reflect;
     drawState.elem = 0;
-    for ( trailHandle = drawState.effect->firstTrailHandle; trailHandle != 0xFFFF; trailHandle = trail->nextTrailHandle )
+    for ( ; trailHandle != 0xFFFF; trailHandle = trail->nextTrailHandle )
     {
         trail = (FxTrail *)FX_TrailFromHandle(system, trailHandle);
         FX_DrawTrail(system, &drawState, trail);
@@ -2174,8 +2187,16 @@ void __cdecl FX_GenTrail_VertsForSegment(const FxTrailSegmentDrawState *segmentD
         __debugbreak();
     }
     rotation = segmentDrawState->rotation;
-    cosRot = cos(rotation);
-    sinRot = sin(rotation);
+    if ( rotation == 0.0f )
+    {
+        cosRot = 1.0f;
+        sinRot = 0.0f;
+    }
+    else
+    {
+        cosRot = cosf(rotation);
+        sinRot = sinf(rotation);
+    }
     left = (float)(cosRot * segmentDrawState->basis[0][0]) + (float)(sinRot * segmentDrawState->basis[1][0]);
     left_4 = (float)(cosRot * segmentDrawState->basis[0][1]) + (float)(sinRot * segmentDrawState->basis[1][1]);
     left_8 = (float)(cosRot * segmentDrawState->basis[0][2]) + (float)(sinRot * segmentDrawState->basis[1][2]);
@@ -2183,6 +2204,13 @@ void __cdecl FX_GenTrail_VertsForSegment(const FxTrailSegmentDrawState *segmentD
     up_4 = (float)(sinRot * segmentDrawState->basis[0][1]) + (float)((-(cosRot)) * segmentDrawState->basis[1][1]);
     up_8 = (float)(sinRot * segmentDrawState->basis[0][2]) + (float)((-(cosRot)) * segmentDrawState->basis[1][2]);
     uCoord = segmentDrawState->uCoord;
+    if ( (int)((2 * LODWORD(uCoord)) ^ 0x80000000) >> 14 < 0x3FFF )
+        v9 = (int)((2 * LODWORD(uCoord)) ^ 0x80000000) >> 14;
+    else
+        v9 = 0x3FFF;
+    v3 = (v9 > -16384) ? v9 : -16384;
+    const unsigned int packedUHigh = (unsigned int)((v3 & 0x3FFF) | ((SLODWORD(uCoord) >> 16) & 0xC000)) << 16;
+    const unsigned int packedColor = *(const unsigned int *)segmentDrawState->color;
     vertCount = trailDef->vertCount;
     for ( vertIter = 0; vertIter != vertCount; ++vertIter )
     {
@@ -2191,31 +2219,19 @@ void __cdecl FX_GenTrail_VertsForSegment(const FxTrailSegmentDrawState *segmentD
         remoteVerts->xyz[0] = (float)((float)(v10 * left) + segmentDrawState->posWorld[0]) + (float)(v11 * up);
         remoteVerts->xyz[1] = (float)((float)(v10 * left_4) + segmentDrawState->posWorld[1]) + (float)(v11 * up_4);
         remoteVerts->xyz[2] = (float)((float)(v10 * left_8) + segmentDrawState->posWorld[2]) + (float)(v11 * up_8);
-        remoteVerts->color.packed = *(unsigned int *)segmentDrawState->color;
-        if ( (int)((2 * LODWORD(uCoord)) ^ 0x80000000) >> 14 < 0x3FFF )
-            v9 = (int)((2 * LODWORD(uCoord)) ^ 0x80000000) >> 14;
-        else
-            v9 = 0x3FFF;
-        if ( v9 > -16384 )
-            v3 = v9;
-        else
-            v3 = -16384;
+        remoteVerts->color.packed = packedColor;
         texCoord_low = LODWORD(trailDef->vertsEA[vertIter].texCoord);
         if ( (int)((2 * texCoord_low) ^ 0x80000000) >> 14 < 0x3FFF )
             v7 = (int)((2 * texCoord_low) ^ 0x80000000) >> 14;
         else
             v7 = 0x3FFF;
-        if ( v7 > -16384 )
-            v2 = v7;
-        else
-            v2 = -16384;
-        remoteVerts->texCoord.packed = (v2 & 0x3FFF | (texCoord_low >> 16) & 0xC000)
-                                                                 + ((v3 & 0x3FFF | (SLODWORD(uCoord) >> 16) & 0xC000) << 16);
+        v2 = (v7 > -16384) ? v7 : -16384;
+        remoteVerts->texCoord.packed = ((unsigned int)(v2 & 0x3FFF) | ((texCoord_low >> 16) & 0xC000u)) + packedUHigh;
         v6 = trailDef->vertsEA[vertIter].normal[0];
         v5 = trailDef->vertsEA[vertIter].normal[1];
-        v4.array[0] = (int)(float)((float)((float)((float)(v5 * up) + (float)(v6 * left)) * 127.0) + 127.5);
-        v4.array[1] = (int)(float)((float)((float)((float)(v5 * up_4) + (float)(v6 * left_4)) * 127.0) + 127.5);
-        v4.array[2] = (int)(float)((float)((float)((float)(v5 * up_8) + (float)(v6 * left_8)) * 127.0) + 127.5);
+        v4.array[0] = (unsigned __int8)(int)((v5 * up + v6 * left) * 127.0f + 127.5f);
+        v4.array[1] = (unsigned __int8)(int)((v5 * up_4 + v6 * left_4) * 127.0f + 127.5f);
+        v4.array[2] = (unsigned __int8)(int)((v5 * up_8 + v6 * left_8) * 127.0f + 127.5f);
         v4.array[3] = 63;
         remoteVerts->normal = v4;
         remoteVerts->tangent.packed = 1065320446;
@@ -2237,13 +2253,13 @@ void __cdecl FX_DrawSpriteEffect(FxSystem *system, FxEffect *effect, int drawTim
     FxElem *elem; // [esp+F8h] [ebp-8h]
     int count; // [esp+FCh] [ebp-4h]
 
-    count = 0;
-    memset(&drawState, 0, sizeof(drawState));
-    drawState.effect = effect;
-    drawState.msecDraw = drawTime;
     elemHandle = effect->firstElemHandle[0];
     if ( elemHandle != 0xFFFF )
     {
+        count = 0;
+        memset(&drawState, 0, sizeof(drawState));
+        drawState.effect = effect;
+        drawState.msecDraw = drawTime;
         drawState.system = system;
         drawState.region = FX_RegionForReflect(reflect);
         drawState.reflect = *reflect;

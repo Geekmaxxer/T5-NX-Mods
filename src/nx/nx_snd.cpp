@@ -32,7 +32,11 @@
 #include <qcommon/common.h>
 
 #include <malloc.h>
+#include <math.h>
 #include <string.h>
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
 
 #include <switch.h>
 #include <binklib/bink_audio.h>
@@ -88,8 +92,13 @@ struct NxVoice {
     bool windowDone[2];
     unsigned submitted;        // StreamVoice::bufferQueuedCount
 
-    // Decoded frames not yet consumed.
-    int16_t stage[NX_STAGE_FRAMES * 2];
+    // Decoded frames not yet consumed. WMA stages directly as float to skip
+    // float -> int16 -> float round-tripping; mutually exclusive via stageIsFloat.
+    union {
+        int16_t stage[NX_STAGE_FRAMES * 2];
+        float stageF[NX_STAGE_FRAMES * 2];
+    };
+    bool stageIsFloat;
     unsigned stageFrames, stagePos;
 
     // Resampler.
@@ -233,16 +242,34 @@ bool refillWma(NxVoice &v)
             unsigned n = d.frameLeft < NX_STAGE_FRAMES ? d.frameLeft : NX_STAGE_FRAMES;
             const unsigned at = (unsigned)d.frame->nb_samples - d.frameLeft;
             const bool planar = d.frame->format == AV_SAMPLE_FMT_FLTP;
-            for (unsigned c = 0; c < v.channels; ++c) {
-                const float *src = (const float *)d.frame->extended_data[planar ? c : 0];
-                for (unsigned i = 0; i < n; ++i) {
-                    float s = planar ? src[at + i] : src[(at + i) * v.channels + c];
-                    v.stage[i * v.channels + c] = clamp16((int)(s * 32767.0f));
+            if (v.channels == 1) {
+                const float *src = (const float *)d.frame->extended_data[0] + at;
+                memcpy(v.stageF, src, n * sizeof(float));
+            } else if (planar) {
+                const float *srcL = (const float *)d.frame->extended_data[0] + at;
+                const float *srcR = (const float *)d.frame->extended_data[1] + at;
+                float *dst = v.stageF;
+                unsigned i = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+                for (; i + 4 <= n; i += 4) {
+                    float32x4x2_t pair;
+                    pair.val[0] = vld1q_f32(srcL + i);
+                    pair.val[1] = vld1q_f32(srcR + i);
+                    vst2q_f32(dst + i * 2, pair);
                 }
+#endif
+                for (; i < n; ++i) {
+                    dst[i * 2]     = srcL[i];
+                    dst[i * 2 + 1] = srcR[i];
+                }
+            } else {
+                const float *src = (const float *)d.frame->extended_data[0] + at * 2;
+                memcpy(v.stageF, src, n * 2 * sizeof(float));
             }
             d.frameLeft -= n;
             if (!d.frameLeft)
                 av_frame_unref(d.frame);
+            v.stageIsFloat = true;
             v.stageFrames = n;
             v.stagePos = 0;
             return true;
@@ -298,6 +325,7 @@ bool refillRam(NxVoice &v)
                 if (frames > v.totalFrames - first)
                     frames = v.totalFrames - first;
                 ++v.nextUnit;
+                v.stageIsFloat = false;
                 v.stageFrames = frames;
                 v.stagePos = 0;
                 return frames != 0;
@@ -313,6 +341,7 @@ bool refillRam(NxVoice &v)
                     frames = NX_STAGE_FRAMES;
                 memcpy(v.stage, v.data + v.nextUnit * frameBytes, frames * frameBytes);
                 v.nextUnit += frames;
+                v.stageIsFloat = false;
                 v.stageFrames = frames;
                 v.stagePos = 0;
                 return true;
@@ -346,6 +375,7 @@ bool refillStream(NxVoice &v)
         if (v.format == SND_ASSET_FORMAT_MSADPCM) {
             unsigned bb = blockBytes(v);
             if (left >= bb) {
+                v.stageIsFloat = false;
                 v.stageFrames = decodeAdpcmBlock(w.data + w.offset, v.channels, v.stage);
                 w.offset += bb;
                 v.stagePos = 0;
@@ -359,6 +389,7 @@ bool refillStream(NxVoice &v)
                     frames = NX_STAGE_FRAMES;
                 memcpy(v.stage, w.data + w.offset, frames * frameBytes);
                 w.offset += frames * frameBytes;
+                v.stageIsFloat = false;
                 v.stageFrames = frames;
                 v.stagePos = 0;
                 return true;
@@ -376,12 +407,116 @@ bool readFrame(NxVoice &v, float out[2])
         if (!ok || !v.stageFrames)
             return false;
     }
-    const int16_t *f = v.stage + v.stagePos * v.channels;
-    out[0] = f[0] * (1.0f / 32768.0f);
-    out[1] = v.channels > 1 ? f[1] * (1.0f / 32768.0f) : out[0];
+    if (v.stageIsFloat) {
+        const float *f = v.stageF + v.stagePos * v.channels;
+        out[0] = f[0];
+        out[1] = v.channels > 1 ? f[1] : out[0];
+    } else {
+        const int16_t *f = v.stage + v.stagePos * v.channels;
+        out[0] = f[0] * (1.0f / 32768.0f);
+        out[1] = v.channels > 1 ? f[1] * (1.0f / 32768.0f) : out[0];
+    }
     ++v.stagePos;
     ++v.framesOut;
     return true;
+}
+
+static inline void mixUnityStageFloatMono(float *dst, const float *src, unsigned count, float g00, float g01)
+{
+    unsigned k = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vg00 = vdupq_n_f32(g00);
+    const float32x4_t vg01 = vdupq_n_f32(g01);
+    for (; k + 4 <= count; k += 4) {
+        const float32x4_t s = vld1q_f32(src + k);
+        float32x4x2_t acc = vld2q_f32(dst + k * 2);
+        acc.val[0] = vfmaq_f32(acc.val[0], s, vg00);
+        acc.val[1] = vfmaq_f32(acc.val[1], s, vg01);
+        vst2q_f32(dst + k * 2, acc);
+    }
+#endif
+    for (; k < count; ++k) {
+        const float a = src[k];
+        dst[2 * k]     += a * g00;
+        dst[2 * k + 1] += a * g01;
+    }
+}
+
+static inline void mixUnityStageFloatStereo(float *dst, const float *src, unsigned count, float g00, float g01, float g10, float g11)
+{
+    unsigned k = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vg00 = vdupq_n_f32(g00);
+    const float32x4_t vg01 = vdupq_n_f32(g01);
+    const float32x4_t vg10 = vdupq_n_f32(g10);
+    const float32x4_t vg11 = vdupq_n_f32(g11);
+    for (; k + 4 <= count; k += 4) {
+        const float32x4x2_t s = vld2q_f32(src + k * 2);
+        float32x4x2_t acc = vld2q_f32(dst + k * 2);
+        acc.val[0] = vfmaq_f32(vfmaq_f32(acc.val[0], s.val[0], vg00), s.val[1], vg10);
+        acc.val[1] = vfmaq_f32(vfmaq_f32(acc.val[1], s.val[0], vg01), s.val[1], vg11);
+        vst2q_f32(dst + k * 2, acc);
+    }
+#endif
+    for (; k < count; ++k) {
+        const float a = src[2 * k];
+        const float b = src[2 * k + 1];
+        dst[2 * k]     += a * g00 + b * g10;
+        dst[2 * k + 1] += a * g01 + b * g11;
+    }
+}
+
+static inline void mixUnityStageS16Mono(float *dst, const int16_t *src, unsigned count, float g00, float g01)
+{
+    const float s00 = g00 * (1.0f / 32768.0f);
+    const float s01 = g01 * (1.0f / 32768.0f);
+    unsigned k = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vg00 = vdupq_n_f32(s00);
+    const float32x4_t vg01 = vdupq_n_f32(s01);
+    for (; k + 4 <= count; k += 4) {
+        const float32x4_t s = vcvtq_f32_s32(vmovl_s16(vld1_s16(src + k)));
+        float32x4x2_t acc = vld2q_f32(dst + k * 2);
+        acc.val[0] = vfmaq_f32(acc.val[0], s, vg00);
+        acc.val[1] = vfmaq_f32(acc.val[1], s, vg01);
+        vst2q_f32(dst + k * 2, acc);
+    }
+#endif
+    for (; k < count; ++k) {
+        const float a = (float)src[k];
+        dst[2 * k]     += a * s00;
+        dst[2 * k + 1] += a * s01;
+    }
+}
+
+static inline void mixUnityStageS16Stereo(float *dst, const int16_t *src, unsigned count, float g00, float g01, float g10, float g11)
+{
+    const float s00 = g00 * (1.0f / 32768.0f);
+    const float s01 = g01 * (1.0f / 32768.0f);
+    const float s10 = g10 * (1.0f / 32768.0f);
+    const float s11 = g11 * (1.0f / 32768.0f);
+    unsigned k = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vg00 = vdupq_n_f32(s00);
+    const float32x4_t vg01 = vdupq_n_f32(s01);
+    const float32x4_t vg10 = vdupq_n_f32(s10);
+    const float32x4_t vg11 = vdupq_n_f32(s11);
+    for (; k + 4 <= count; k += 4) {
+        const int16x4x2_t raw = vld2_s16(src + k * 2);
+        const float32x4_t a = vcvtq_f32_s32(vmovl_s16(raw.val[0]));
+        const float32x4_t b = vcvtq_f32_s32(vmovl_s16(raw.val[1]));
+        float32x4x2_t acc = vld2q_f32(dst + k * 2);
+        acc.val[0] = vfmaq_f32(vfmaq_f32(acc.val[0], a, vg00), b, vg10);
+        acc.val[1] = vfmaq_f32(vfmaq_f32(acc.val[1], a, vg01), b, vg11);
+        vst2q_f32(dst + k * 2, acc);
+    }
+#endif
+    for (; k < count; ++k) {
+        const float a = (float)src[2 * k];
+        const float b = (float)src[2 * k + 1];
+        dst[2 * k]     += a * s00 + b * s10;
+        dst[2 * k + 1] += a * s01 + b * s11;
+    }
 }
 
 // Mixes one running voice into s_mix.
@@ -407,36 +542,133 @@ void mixVoice(NxVoice &v)
     const float g10 = v.gain[1][0], g11 = v.gain[1][1];
     const bool stereo = v.channels > 1;
     unsigned i = 0;
-    for (; i < NX_MIX_FRAMES; ++i) {
-        float a = v.cur[0] + (v.next[0] - v.cur[0]) * v.frac;
-        if (stereo) {
-            float b = v.cur[1] + (v.next[1] - v.cur[1]) * v.frac;
-            s_mix[2 * i]     += a * g00 + b * g10;
-            s_mix[2 * i + 1] += a * g01 + b * g11;
-        } else {
-            s_mix[2 * i]     += a * g00;
-            s_mix[2 * i + 1] += a * g01;
-        }
-        v.frac += step;
-        bool dry = false;
-        while (v.frac >= 1.0f) {
-            v.frac -= 1.0f;
+
+    // Fast path for unity-pitch 48 kHz voices (the majority of loaded & streamed sounds):
+    // consumes contiguous stage slices directly with NEON FMA while keeping v.cur/v.next
+    // bit-identical to the scalar resampler at every stage boundary.
+    if (fabsf(step - 1.0f) < 1e-6f && v.frac == 0.0f) {
+        while (i < NX_MIX_FRAMES) {
+            const unsigned avail = (v.stagePos < v.stageFrames) ? (v.stageFrames - v.stagePos) : 0;
+            const unsigned rem = NX_MIX_FRAMES - i;
+            if (avail >= 4 && rem >= 4) {
+                const unsigned chunk = rem < avail ? rem : avail;
+                if (stereo) {
+                    s_mix[2 * i]     += v.cur[0] * g00 + v.cur[1] * g10;
+                    s_mix[2 * i + 1] += v.cur[0] * g01 + v.cur[1] * g11;
+                    s_mix[2 * i + 2] += v.next[0] * g00 + v.next[1] * g10;
+                    s_mix[2 * i + 3] += v.next[0] * g01 + v.next[1] * g11;
+                    if (v.stageIsFloat) {
+                        const float *src = v.stageF + v.stagePos * 2;
+                        mixUnityStageFloatStereo(s_mix + 2 * (i + 2), src, chunk - 2, g00, g01, g10, g11);
+                        v.cur[0]  = src[2 * (chunk - 2)];
+                        v.cur[1]  = src[2 * (chunk - 2) + 1];
+                        v.next[0] = src[2 * (chunk - 1)];
+                        v.next[1] = src[2 * (chunk - 1) + 1];
+                    } else {
+                        const int16_t *src = v.stage + v.stagePos * 2;
+                        mixUnityStageS16Stereo(s_mix + 2 * (i + 2), src, chunk - 2, g00, g01, g10, g11);
+                        v.cur[0]  = src[2 * (chunk - 2)] * (1.0f / 32768.0f);
+                        v.cur[1]  = src[2 * (chunk - 2) + 1] * (1.0f / 32768.0f);
+                        v.next[0] = src[2 * (chunk - 1)] * (1.0f / 32768.0f);
+                        v.next[1] = src[2 * (chunk - 1) + 1] * (1.0f / 32768.0f);
+                    }
+                } else {
+                    s_mix[2 * i]     += v.cur[0] * g00;
+                    s_mix[2 * i + 1] += v.cur[0] * g01;
+                    s_mix[2 * i + 2] += v.next[0] * g00;
+                    s_mix[2 * i + 3] += v.next[0] * g01;
+                    if (v.stageIsFloat) {
+                        const float *src = v.stageF + v.stagePos;
+                        mixUnityStageFloatMono(s_mix + 2 * (i + 2), src, chunk - 2, g00, g01);
+                        v.cur[0]  = v.cur[1]  = src[chunk - 2];
+                        v.next[0] = v.next[1] = src[chunk - 1];
+                    } else {
+                        const int16_t *src = v.stage + v.stagePos;
+                        mixUnityStageS16Mono(s_mix + 2 * (i + 2), src, chunk - 2, g00, g01);
+                        v.cur[0]  = v.cur[1]  = src[chunk - 2] * (1.0f / 32768.0f);
+                        v.next[0] = v.next[1] = src[chunk - 1] * (1.0f / 32768.0f);
+                    }
+                }
+                v.stagePos += chunk;
+                v.framesOut += chunk;
+                i += chunk;
+                continue;
+            }
+            if (stereo) {
+                s_mix[2 * i]     += v.cur[0] * g00 + v.cur[1] * g10;
+                s_mix[2 * i + 1] += v.cur[0] * g01 + v.cur[1] * g11;
+            } else {
+                s_mix[2 * i]     += v.cur[0] * g00;
+                s_mix[2 * i + 1] += v.cur[0] * g01;
+            }
             v.cur[0] = v.next[0];
             v.cur[1] = v.next[1];
+            ++i;
             if (!readFrame(v, v.next)) {
-                dry = true;
+                if (!v.stream)
+                    v.finished = true;
+                else
+                    ++s_nStarved;
+                v.primed = false;
                 break;
             }
         }
-        if (dry) {
-            ++i;
-            // An in-memory sound has ended; a stream waits for its next window.
-            if (!v.stream)
-                v.finished = true;
-            else
-                ++s_nStarved;
-            v.primed = false;
-            break;
+        v.samplesPlayed += i;
+        return;
+    }
+
+    if (stereo) {
+        for (; i < NX_MIX_FRAMES; ++i) {
+            const float a = v.cur[0] + (v.next[0] - v.cur[0]) * v.frac;
+            const float b = v.cur[1] + (v.next[1] - v.cur[1]) * v.frac;
+            s_mix[2 * i]     += a * g00 + b * g10;
+            s_mix[2 * i + 1] += a * g01 + b * g11;
+            v.frac += step;
+            bool dry = false;
+            while (v.frac >= 1.0f) {
+                v.frac -= 1.0f;
+                v.cur[0] = v.next[0];
+                v.cur[1] = v.next[1];
+                if (!readFrame(v, v.next)) {
+                    dry = true;
+                    break;
+                }
+            }
+            if (dry) {
+                ++i;
+                if (!v.stream)
+                    v.finished = true;
+                else
+                    ++s_nStarved;
+                v.primed = false;
+                break;
+            }
+        }
+    } else {
+        for (; i < NX_MIX_FRAMES; ++i) {
+            const float a = v.cur[0] + (v.next[0] - v.cur[0]) * v.frac;
+            s_mix[2 * i]     += a * g00;
+            s_mix[2 * i + 1] += a * g01;
+            v.frac += step;
+            bool dry = false;
+            while (v.frac >= 1.0f) {
+                v.frac -= 1.0f;
+                v.cur[0] = v.next[0];
+                v.cur[1] = v.next[1];
+                if (!readFrame(v, v.next)) {
+                    dry = true;
+                    break;
+                }
+            }
+            if (dry) {
+                ++i;
+                if (!v.stream)
+                    v.finished = true;
+                else
+                    ++s_nStarved;
+                v.primed = false;
+                break;
+            }
         }
     }
     v.samplesPlayed += i;
@@ -470,7 +702,20 @@ void mixInto(int16_t *out)
     }
     if (running > s_peakRunning)
         s_peakRunning = running;
-    for (unsigned i = 0; i < NX_MIX_FRAMES * 2; ++i)
+    unsigned i = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vScale = vdupq_n_f32(32767.0f);
+    const float32x4_t vMin = vdupq_n_f32(-32768.0f);
+    const float32x4_t vMax = vdupq_n_f32(32767.0f);
+    for (; i + 8 <= NX_MIX_FRAMES * 2; i += 8) {
+        const float32x4_t loF = vmaxq_f32(vminq_f32(vmulq_f32(vld1q_f32(s_mix + i), vScale), vMax), vMin);
+        const float32x4_t hiF = vmaxq_f32(vminq_f32(vmulq_f32(vld1q_f32(s_mix + i + 4), vScale), vMax), vMin);
+        const int16x4_t lo16 = vqmovn_s32(vcvtq_s32_f32(loF));
+        const int16x4_t hi16 = vqmovn_s32(vcvtq_s32_f32(hiF));
+        vst1q_s16(out + i, vcombine_s16(lo16, hi16));
+    }
+#endif
+    for (; i < NX_MIX_FRAMES * 2; ++i)
         out[i] = clamp16((int)(s_mix[i] * 32767.0f));
     s_mixTicks += armGetSystemTick() - t0;
 }
@@ -510,9 +755,18 @@ bool startOutput()
             s_outputSubmitted += NX_MIX_FRAMES;
     }
     s_quit = false;
-    // Above the main thread (0x2C) so a long frame does not starve the output.
-    if (R_FAILED(threadCreate(&s_thread, mixerThread, nullptr, nullptr, 0x10000, 0x2B, -2))
-        || R_FAILED(threadStart(&s_thread))) {
+    // Above the main thread (0x2C) so a long frame does not starve the output,
+    // preferring core 2 on Switch 1 (mask 0x7) so audio does not preempt Main on core 0.
+    if (R_FAILED(threadCreate(&s_thread, mixerThread, nullptr, nullptr, 0x10000, 0x2B, -2))) {
+        audoutStopAudioOut();
+        audoutExit();
+        return false;
+    }
+#ifndef KISAK_NX2
+    svcSetThreadCoreMask(s_thread.handle, 2, 0x7);
+#endif
+    if (R_FAILED(threadStart(&s_thread))) {
+        threadClose(&s_thread);
         audoutStopAudioOut();
         audoutExit();
         return false;

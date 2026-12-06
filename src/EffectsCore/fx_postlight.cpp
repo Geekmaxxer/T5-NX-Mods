@@ -113,30 +113,37 @@ void __cdecl FX_PostLight_GenerateVerts(FxPostLightInfo *postLightInfoAddr, FxSy
             PerpendicularVector(normalizedDelta, ortho0);
             Vec3Cross(normalizedDelta, ortho0, ortho1);
             verts = baseVerts;
+            static constexpr float kInvSqrt2 = 0.7071067811865475f;
+            static constexpr float kOctCos[8] = { 1.0f,  kInvSqrt2, 0.0f, -kInvSqrt2, -1.0f, -kInvSqrt2,  0.0f,  kInvSqrt2 };
+            static constexpr float kOctSin[8] = { 0.0f,  kInvSqrt2, 1.0f,  kInvSqrt2,  0.0f, -kInvSqrt2, -1.0f, -kInvSqrt2 };
+            const float rGrow = radius * POLYGON_RADIUS_GROW;
+            const float beginCapX = -radius * normalizedDelta[0] + postLight->begin[0];
+            const float beginCapY = -radius * normalizedDelta[1] + postLight->begin[1];
+            const float beginCapZ = -radius * normalizedDelta[2] + postLight->begin[2];
+            const float endCapX   =  radius * normalizedDelta[0] + postLight->end[0];
+            const float endCapY   =  radius * normalizedDelta[1] + postLight->end[1];
+            const float endCapZ   =  radius * normalizedDelta[2] + postLight->end[2];
             for ( around = 0; around != 8; ++around )
             {
-                v8 = (float)((float)((float)around * 2.0) * 3.1415927) / 8.0;
-                c = cos(v8);
-                s = sin(v8);
-                unitOffset = (float)(s * ortho0[0]) + (float)(c * ortho1[0]);
-                unitOffset_4 = (float)(s * ortho0[1]) + (float)(c * ortho1[1]);
-                unitOffset_8 = (float)(s * ortho0[2]) + (float)(c * ortho1[2]);
-                v6 = -radius;
-                v7 = radius * POLYGON_RADIUS_GROW;
-                verts->xyz[0] = (float)((float)((-(radius)) * normalizedDelta[0]) + postLight->begin[0]) + (float)((float)(radius * POLYGON_RADIUS_GROW) * unitOffset);
-                verts->xyz[1] = (float)((float)(v6 * normalizedDelta[1]) + postLight->begin[1]) + (float)(v7 * unitOffset_4);
-                verts->xyz[2] = (float)((float)(v6 * normalizedDelta[2]) + postLight->begin[2]) + (float)(v7 * unitOffset_8);
-                end = postLight->end;
-                v4 = radius * POLYGON_RADIUS_GROW;
+                c = kOctCos[around];
+                s = kOctSin[around];
+                unitOffset   = s * ortho0[0] + c * ortho1[0];
+                unitOffset_4 = s * ortho0[1] + c * ortho1[1];
+                unitOffset_8 = s * ortho0[2] + c * ortho1[2];
+                const float offX = rGrow * unitOffset;
+                const float offY = rGrow * unitOffset_4;
+                const float offZ = rGrow * unitOffset_8;
+                verts->xyz[0] = beginCapX + offX;
+                verts->xyz[1] = beginCapY + offY;
+                verts->xyz[2] = beginCapZ + offZ;
                 v5 = verts + 8;
-                verts[8].xyz[0] = (float)((float)(radius * normalizedDelta[0]) + postLight->end[0])
-                                                + (float)((float)(radius * POLYGON_RADIUS_GROW) * unitOffset);
-                v5->xyz[1] = (float)((float)(radius * normalizedDelta[1]) + end[1]) + (float)(v4 * unitOffset_4);
-                v5->xyz[2] = (float)((float)(radius * normalizedDelta[2]) + end[2]) + (float)(v4 * unitOffset_8);
+                v5->xyz[0] = endCapX + offX;
+                v5->xyz[1] = endCapY + offY;
+                v5->xyz[2] = endCapZ + offZ;
                 verts->texCoord.packed = 0;
                 verts->color.packed = postLight->color.packed;
-                verts[8].texCoord.packed = 0;
-                verts[8].color.packed = postLight->color.packed;
+                v5->texCoord.packed = 0;
+                v5->color.packed = postLight->color.packed;
                 ++verts;
             }
             indices = baseIndices;

@@ -105,8 +105,10 @@ struct NxEvent {
     NxHandleBase h;
     Mutex mutex;
     CondVar cond;
+    uint64_t pulseGen;
     bool manualReset;
     bool signaled;
+    int waiters;
 };
 
 struct NxThread {
@@ -149,7 +151,7 @@ static void nxTrackThread(NxThread *t, bool add)
 // 0xD401).
 static volatile bool s_threadsExit;
 static thread_local NxThread *s_nxSelf;
-#define NX_WAIT_SLICE_NS 20000000ull
+#define NX_WAIT_SLICE_NS 200000000ull
 
 // Call with no shim lock held.
 static void nxExitIfAsked(void)
@@ -204,8 +206,15 @@ BOOL SetEvent(HANDLE handle)
     if (!ev || ev->h.type != NXH_EVENT) return FALSE;
     mutexLock(&ev->mutex);
     ev->signaled = true;
-    condvarWakeAll(&ev->cond);
+    const int waiters = ev->waiters;
+    const bool manual = ev->manualReset;
     mutexUnlock(&ev->mutex);
+    if (waiters > 0) {
+        if (manual)
+            condvarWakeAll(&ev->cond);
+        else
+            condvarWakeOne(&ev->cond);
+    }
     return TRUE;
 }
 
@@ -225,7 +234,10 @@ BOOL PulseEvent(HANDLE handle)
     if (!ev || ev->h.type != NXH_EVENT) return FALSE;
     mutexLock(&ev->mutex);
     ev->signaled = false;
-    condvarWakeAll(&ev->cond);
+    ++ev->pulseGen;
+    const int waiters = ev->waiters;
+    if (waiters > 0)
+        condvarWakeAll(&ev->cond);
     mutexUnlock(&ev->mutex);
     return TRUE;
 }
@@ -234,28 +246,40 @@ BOOL PulseEvent(HANDLE handle)
 static DWORD nxEventWait(NxEvent *ev, DWORD ms)
 {
     DWORD result = WAIT_TIMEOUT;
+    bool pulsed = false;
     nxExitIfAsked();
     mutexLock(&ev->mutex);
+    const uint64_t startGen = ev->pulseGen;
     if (ms == INFINITE) {
-        while (!ev->signaled) {
-            condvarWaitTimeout(&ev->cond, &ev->mutex, NX_WAIT_SLICE_NS);
-            if (s_threadsExit && s_nxSelf) { mutexUnlock(&ev->mutex); threadExit(); }
+        if (!ev->signaled) {
+            ++ev->waiters;
+            while (!ev->signaled && ev->pulseGen == startGen) {
+                condvarWaitTimeout(&ev->cond, &ev->mutex, NX_WAIT_SLICE_NS);
+                if (s_threadsExit && s_nxSelf) { --ev->waiters; mutexUnlock(&ev->mutex); threadExit(); }
+            }
+            --ev->waiters;
+            pulsed = (!ev->signaled && ev->pulseGen != startGen);
         }
         result = WAIT_OBJECT_0;
     } else if (ms == 0) {
         result = ev->signaled ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
     } else {
-        uint64_t deadline = armGetSystemTick() + armNsToTicks((uint64_t)ms * 1000000ull);
-        while (!ev->signaled) {
-            uint64_t now = armGetSystemTick();
-            if (now >= deadline) break;
-            uint64_t remainNs = armTicksToNs(deadline - now);
-            condvarWaitTimeout(&ev->cond, &ev->mutex, remainNs < NX_WAIT_SLICE_NS ? remainNs : NX_WAIT_SLICE_NS);
-            if (s_threadsExit && s_nxSelf) { mutexUnlock(&ev->mutex); threadExit(); }
+        if (!ev->signaled) {
+            uint64_t deadline = armGetSystemTick() + armNsToTicks((uint64_t)ms * 1000000ull);
+            ++ev->waiters;
+            while (!ev->signaled && ev->pulseGen == startGen) {
+                uint64_t now = armGetSystemTick();
+                if (now >= deadline) break;
+                uint64_t remainNs = armTicksToNs(deadline - now);
+                condvarWaitTimeout(&ev->cond, &ev->mutex, remainNs < NX_WAIT_SLICE_NS ? remainNs : NX_WAIT_SLICE_NS);
+                if (s_threadsExit && s_nxSelf) { --ev->waiters; mutexUnlock(&ev->mutex); threadExit(); }
+            }
+            --ev->waiters;
+            pulsed = (!ev->signaled && ev->pulseGen != startGen);
         }
-        result = ev->signaled ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+        result = (ev->signaled || pulsed) ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
     }
-    if (result == WAIT_OBJECT_0 && !ev->manualReset)
+    if (result == WAIT_OBJECT_0 && !pulsed && !ev->manualReset)
         ev->signaled = false;
     mutexUnlock(&ev->mutex);
     return result;
@@ -425,7 +449,9 @@ static int nxNewThreadCore(void)
             return core;
     return -1;
 #else
-    return -1;
+    // Spread new Switch 1 worker threads across cores 1 and 2 (off Main's core 0).
+    static unsigned s_next;
+    return 1 + (int)(__atomic_fetch_add(&s_next, 1, __ATOMIC_RELAXED) & 1u);
 #endif
 }
 
@@ -551,6 +577,10 @@ DWORD SetThreadIdealProcessor(HANDLE handle, DWORD processor)
 void Sleep(DWORD ms)
 {
     nxExitIfAsked();
+    if (ms == 0) {
+        svcSleepThread(YieldType_WithCoreMigration);
+        return;
+    }
     // Long sleeps in slices, so an exit request ends the thread soon.
     while (ms > 20) {
         svcSleepThread(20000000ll);
@@ -562,7 +592,7 @@ void Sleep(DWORD ms)
 
 BOOL SwitchToThread(void)
 {
-    svcSleepThread(-1); // yield without core migration
+    svcSleepThread(YieldType_WithCoreMigration);
     return TRUE;
 }
 
@@ -1529,9 +1559,7 @@ static void nxGuardRelease(void *page)
     __atomic_sub_fetch(&s_guardsLive, 1, __ATOMIC_RELAXED);
 }
 
-#ifdef KISAK_NX2
-// Switch 2's allocator (mimalloc) keeps no block header, so only VirtualAlloc
-// regions get guard pages.
+#if !defined(NX_HEAP_GUARDS) || defined(KISAK_NX2)
 static void nxFreeRegion(void *p)
 {
     free(p);
@@ -1662,10 +1690,14 @@ LPVOID VirtualAlloc(LPVOID address, SIZE_T size, DWORD type, DWORD)
     if (type & (MEM_RESERVE | MEM_COMMIT)) {
         size_t rounded = (size + (NX_PAGE - 1)) & ~(size_t)(NX_PAGE - 1);
         if (rounded == 0) rounded = NX_PAGE;
+#ifdef NX_HEAP_GUARDS
         void *p = memalign(NX_PAGE, rounded + NX_PAGE);
+#else
+        void *p = memalign(NX_PAGE, rounded);
+#endif
         if (!p) {
             nx_mem_report("VirtualAlloc failed", rounded);
-#ifndef KISAK_NX2
+#if defined(NX_HEAP_GUARDS) && !defined(KISAK_NX2)
             ptrdiff_t lastIncr;
             void *lastResult;
             unsigned calls;
@@ -1682,7 +1714,11 @@ LPVOID VirtualAlloc(LPVOID address, SIZE_T size, DWORD type, DWORD)
             printf("[nx-mem] VirtualAlloc %zu KB at %p (caller elf+0x%llx)\n", rounded >> 10, p,
                    (unsigned long long)((uintptr_t)__builtin_return_address(0) - nx_text_base()));
         memset(p, 0, rounded);
+#ifdef NX_HEAP_GUARDS
         void *guard = nxGuardProtect((char *)p + rounded) ? (char *)p + rounded : NULL;
+#else
+        void *guard = NULL;
+#endif
         nxVmemLock();
         int slot = 0;
         while (slot < NX_MAX_VMEM && s_vmem[slot].base)
@@ -1791,7 +1827,7 @@ BOOL GlobalUnlock(HGLOBAL) { return TRUE; }
 extern "C" char *fake_heap_start;
 extern "C" char *fake_heap_end;
 
-#ifndef KISAK_NX2
+#if defined(NX_HEAP_GUARDS) && !defined(KISAK_NX2)
 // Every heap growth goes through _sbrk_r (linked with --wrap=_sbrk_r). Log
 // large steps and every refusal, with the break position, to tell a heap that
 // is really full from one malloc cannot grow.
@@ -1856,6 +1892,12 @@ extern "C" void *__wrap__sbrk_r(struct _reent *r, ptrdiff_t incr)
 #else
 extern "C" void nx_sbrk_flush_log(void)
 {
+}
+extern "C" void nx_sbrk_last(ptrdiff_t *incr, void **result, unsigned *calls)
+{
+    if (incr) *incr = 0;
+    if (result) *result = NULL;
+    if (calls) *calls = 0;
 }
 #endif
 

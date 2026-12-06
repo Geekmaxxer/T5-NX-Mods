@@ -361,9 +361,19 @@ static void nxSetupLogging(void)
     mutexInit(&s_logLock);
     condvarInit(&s_logHasData);
     condvarInit(&s_logHasRoom);
-    if (R_FAILED(threadCreate(&s_logThread, nxLogThread, nullptr, nullptr, 0x10000, 0x2C, -2))
-        || R_FAILED(threadStart(&s_logThread))) {
+    if (R_FAILED(threadCreate(&s_logThread, nxLogThread, nullptr, nullptr, 0x10000, 0x3B, -2))) {
         // No thread: write as before, synchronously.
+        dup2(s_logFd, fileno(stdout));
+        dup2(s_logFd, fileno(stderr));
+        setvbuf(stdout, NULL, _IONBF, 0);
+        setvbuf(stderr, NULL, _IONBF, 0);
+        return;
+    }
+#ifndef KISAK_NX2
+    svcSetThreadCoreMask(s_logThread.handle, 2, 0x7);
+#endif
+    if (R_FAILED(threadStart(&s_logThread))) {
+        threadClose(&s_logThread);
         dup2(s_logFd, fileno(stdout));
         dup2(s_logFd, fileno(stderr));
         setvbuf(stdout, NULL, _IONBF, 0);
@@ -373,12 +383,14 @@ static void nxSetupLogging(void)
     // Every thread's stdout and stderr end on descriptors 1 and 2, whose
     // device this replaces -- the way libnx routes them to nxlink.
     static devoptab_t s_logDevice;
+    static char s_stdoutBuf[4096];
+    static char s_stderrBuf[4096];
     s_logDevice.name = "kblog";
     s_logDevice.write_r = nxLogWrite;
     devoptab_list[STD_OUT] = &s_logDevice;
     devoptab_list[STD_ERR] = &s_logDevice;
-    setvbuf(stdout, NULL, _IONBF, 0);
-    setvbuf(stderr, NULL, _IONBF, 0);
+    setvbuf(stdout, s_stdoutBuf, _IOLBF, sizeof(s_stdoutBuf));
+    setvbuf(stderr, s_stderrBuf, _IOLBF, sizeof(s_stderrBuf));
     atexit(nxLogShutdown);
 }
 

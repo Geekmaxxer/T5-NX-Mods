@@ -197,14 +197,14 @@ void R_InitRenderTargets_PC()
             FULLSCREEN_SCENE,
             2,
             backBufferFormat,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_POST_EFFECT_0]);
         R_InitFullscreenRenderTargetImage(
             6,
             FULLSCREEN_SCENE,
             2,
             backBufferFormat,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_POST_EFFECT_1]);
         R_InitFullscreenRenderTargetImage(
             3,
@@ -218,63 +218,63 @@ void R_InitRenderTargets_PC()
             FULLSCREEN_SCENE,
             2,
             backBufferFormat,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_POST_EFFECT_GODRAYS]);
         R_InitFullscreenRenderTargetImage(
             7,
             FULLSCREEN_SCENE,
             2,
             backBufferFormat,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_PINGPONG_0]);
         R_InitFullscreenRenderTargetImage(
             8,
             FULLSCREEN_SCENE,
             2,
             backBufferFormat,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_PINGPONG_1]);
         R_InitFullscreenRenderTargetImage(
             23,
             FULLSCREEN_SCENE,
             1,
             D3DFMT_A16B16G16R16,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_BLOOM_MIP1]);
         R_InitFullscreenRenderTargetImage(
             24,
             FULLSCREEN_SCENE,
             2,
             D3DFMT_A16B16G16R16,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_BLOOM_MIP2]);
         R_InitFullscreenRenderTargetImage(
             25,
             FULLSCREEN_SCENE,
             3,
             D3DFMT_A16B16G16R16,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_BLOOM_MIP3]);
         R_InitFullscreenRenderTargetImage(
             26,
             FULLSCREEN_SCENE,
             3,
             D3DFMT_A16B16G16R16,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_BLOOM_MIP3_PING]);
         R_InitFullscreenRenderTargetImage(
             27,
             FULLSCREEN_SCENE,
             3,
             D3DFMT_A16B16G16R16,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_BLOOM_MIP3_PONG]);
         R_InitFullscreenRenderTargetImage(
             28,
             FULLSCREEN_SCENE,
             3,
             D3DFMT_A8R8G8B8,
-            RENDERTARGET_USAGE_RENDER,
+            RENDERTARGET_USAGE_TEXTURE,
             &gfxRenderTargets[R_RENDERTARGET_BLOOM_STREAK]);
         R_InitRenderTargetImage_Composite(22, &gfxRenderTargets[R_RENDERTARGET_COMPOSITE]);
         R_UI3D_CheckRenderTarget();

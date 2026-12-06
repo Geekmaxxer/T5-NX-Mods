@@ -194,14 +194,10 @@ void __cdecl R_EndPixMaterialInternal(GfxCmdBufState *state)
 
 void __cdecl R_SetPixPrimarySortKey(GfxCmdBufState *state, unsigned int primarySortKey)
 {
-    const char *v2; // eax
-
     if ( state->pixPrimarySortKey != primarySortKey )
     {
         R_EndPixMaterialInternal(state);
         state->pixPrimarySortKey = primarySortKey;
-        v2 = va("key: %d", state->pixPrimarySortKey);
-        //PIXSetMarker(-1, v2);
     }
 }
 

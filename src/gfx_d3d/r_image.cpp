@@ -14,6 +14,7 @@
 #include <qcommon/com_profilemapload.h>
 #include "r_texturemem.h"
 #include "r_init.h"
+#include "r_water.h"
 
 #include <algorithm>
 #include "rb_state.h"
@@ -180,6 +181,8 @@ void __cdecl Image_Release(GfxImage *image)
         return;
     }
 #endif
+    if ( image->category == 5 )
+        R_ReleaseWaterStaging(image);
     if ( image->texture.basemap )
     {
         // nx-port: Sys_CanCreateDeviceResourcesInline, non Sys_IsRenderThread.

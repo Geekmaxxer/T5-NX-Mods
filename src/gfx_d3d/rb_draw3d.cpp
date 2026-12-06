@@ -142,8 +142,99 @@ void __cdecl R_HW_DisableScissor(IDirect3DDevice9 *device)
     }
 }
 
+static bool s_postEffectSrcClearedBlack = false;
+bool g_sceneDepthDirtyForIntZ = true;
+
+static constexpr uint8_t kDrawListUsesFloatZ = 1;
+static constexpr uint8_t kDrawListUsesResolvedPostSun = 2;
+
+static uint8_t R_GetTechSetCodeTexMask(const MaterialTechniqueSet *techSet)
+{
+    if (!techSet)
+        return 0;
+    struct CacheEntry { const MaterialTechniqueSet *ts; uint8_t mask; };
+    static CacheEntry s_cache[1024];
+    static const GfxWorld *s_cachedWorld = nullptr;
+    if (s_cachedWorld != rgp.world)
+    {
+        memset(s_cache, 0, sizeof(s_cache));
+        s_cachedWorld = rgp.world;
+        s_postEffectSrcClearedBlack = false;
+    }
+    const uintptr_t h = ((uintptr_t)techSet >> 4) ^ ((uintptr_t)techSet >> 14);
+    CacheEntry &slot = s_cache[h & 1023];
+    if (slot.ts == techSet)
+        return slot.mask;
+
+    uint8_t mask = 0;
+    for (int t = 0; t < 130 && mask != (kDrawListUsesFloatZ | kDrawListUsesResolvedPostSun); ++t)
+    {
+        const MaterialTechnique *tech = techSet->techniques[t];
+        if (!tech)
+            continue;
+        if (tech->flags & 1)
+            mask |= kDrawListUsesResolvedPostSun;
+        for (unsigned int p = 0; p < tech->passCount && mask != (kDrawListUsesFloatZ | kDrawListUsesResolvedPostSun); ++p)
+        {
+            const MaterialPass &pass = tech->passArray[p];
+            const unsigned int argCount = pass.perPrimArgCount + pass.perObjArgCount + pass.stableArgCount;
+            const MaterialShaderArgument *args = pass.localArgs;
+            if (!args)
+                continue;
+            for (unsigned int a = 0; a < argCount; ++a)
+            {
+                if (args[a].type == 4)
+                {
+                    if (args[a].u.codeSampler == TEXTURE_SRC_CODE_FLOATZ)
+                        mask |= kDrawListUsesFloatZ;
+                    else if (args[a].u.codeSampler == TEXTURE_SRC_CODE_RESOLVED_POST_SUN)
+                        mask |= kDrawListUsesResolvedPostSun;
+                }
+            }
+        }
+    }
+    slot.ts = techSet;
+    slot.mask = mask;
+    return mask;
+}
+
+static uint8_t R_ScanDrawListCodeTextures(const GfxDrawSurfListInfo *info)
+{
+    if (!info || !info->drawSurfCount || !info->drawSurfs)
+        return 0;
+    uint8_t mask = 0;
+    unsigned int lastMatIdx = 0xFFFFFFFFu;
+    const unsigned int count = info->drawSurfCount;
+    const GfxDrawSurf *surfs = info->drawSurfs;
+    for (unsigned int i = 0; i < count; ++i)
+    {
+        const unsigned int matIdx = surfs[i].fields.materialSortedIndex;
+        if (matIdx == lastMatIdx)
+            continue;
+        lastMatIdx = matIdx;
+        const Material *mat = rgp.sortedMaterials[matIdx];
+        if (mat && mat->techniqueSet)
+        {
+            mask |= R_GetTechSetCodeTexMask(mat->techniqueSet);
+            if (mask == (kDrawListUsesFloatZ | kDrawListUsesResolvedPostSun))
+                break;
+        }
+    }
+    return mask;
+}
+
 void    R_DrawReflected(const GfxViewInfo *viewInfo, GfxCmdBuf *cmdBuf)
 {
+    static IDirect3DSurface9 *s_cachedPostEffectSrcSurf = nullptr;
+    IDirect3DSurface9 *curSurf = gfxRenderTargets[R_RENDERTARGET_POST_EFFECT_SRC].surface.color;
+    if (s_cachedPostEffectSrcSurf != curSurf)
+    {
+        s_cachedPostEffectSrcSurf = curSurf;
+        s_postEffectSrcClearedBlack = false;
+    }
+    if (!viewInfo->drawList[DRAWLIST_REFLECTED].drawSurfCount && s_postEffectSrcClearedBlack)
+        return;
+
     GfxCmdBufSourceState state; // [esp-1AA0h] [ebp-1AACh] BYREF
 
     R_InitCmdBufSourceState(&state, &viewInfo->input, 1);
@@ -173,9 +264,15 @@ void __cdecl R_DrawReflectedCallback(const void *userData, GfxCmdBufContext cont
 
     R_ClearScreen(context.state->prim.device, 1, clearColor, 1.0, 0, 0);
 
+    if (viewInfo->drawList[DRAWLIST_REFLECTED].drawSurfCount)
     {
+        s_postEffectSrcClearedBlack = false;
         PROF_SCOPED("reflected");
         R_DrawSurfs(context, 0, &viewInfo->drawList[DRAWLIST_REFLECTED]);
+    }
+    else
+    {
+        s_postEffectSrcClearedBlack = true;
     }
     
     R_HW_DisableScissor(context.state->prim.device);
@@ -183,7 +280,8 @@ void __cdecl R_DrawReflectedCallback(const void *userData, GfxCmdBufContext cont
 
 void __cdecl R_InitLocalCmdBufState(GfxCmdBufState *state)
 {
-    memcpy(state->refSamplerState, gfxCmdBufState.refSamplerState, sizeof(GfxCmdBufState));
+    if (state != &gfxCmdBufState)
+        memcpy(state, &gfxCmdBufState, sizeof(GfxCmdBufState));
     memset(state->vertexShaderConstState, 0, sizeof(state->vertexShaderConstState));
     memset(state->pixelShaderConstState, 0, sizeof(state->pixelShaderConstState));
 }
@@ -232,7 +330,6 @@ void __cdecl RB_Draw3DInternal(GfxViewInfo *viewInfo)
     R_InitLocalCmdBufState(&gfxCmdBufState);
     R_SetRenderTargetSize(&gfxCmdBufSourceState, R_RENDERTARGET_FRAME_BUFFER);
     R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_FRAME_BUFFER);
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
   }
 }
 
@@ -254,7 +351,8 @@ void __cdecl RB_FullbrightDrawCommands(const GfxViewInfo *viewInfo)
     R_BeginView(gfxCmdBufContext.source, &viewInfo->sceneDef, &viewInfo->cullViewInfo.viewParms);
     R_SetViewportStruct(gfxCmdBufContext.source, &viewInfo->cullViewInfo.sceneViewport);
     RB_DrawSun(viewInfo->localClientNum);
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufContext.state->refSamplerState, sizeof(gfxCmdBufState));
+    if (&gfxCmdBufState != gfxCmdBufContext.state)
+        memcpy(&gfxCmdBufState, gfxCmdBufContext.state, sizeof(GfxCmdBufState));
     RB_EndSceneRendering(gfxCmdBufContext, &viewInfo->input, viewInfo);
 }
 
@@ -286,7 +384,8 @@ void __cdecl RB_EndSceneRendering(GfxCmdBufContext context, const GfxCmdBufInput
     RB_DrawDebug(&gfxCmdBufSourceState.viewParms);
     RB_ShowCollision(&gfxCmdBufSourceState.viewParms);
     }
-    memcpy(gfxCmdBufState.refSamplerState, context.state->refSamplerState, sizeof(gfxCmdBufState));
+    if (&gfxCmdBufState != context.state)
+        memcpy(&gfxCmdBufState, context.state, sizeof(GfxCmdBufState));
 }
 
 static const GfxViewport *RB_SetSceneClearViewport(const GfxViewInfo *viewInfo, const GfxViewport *fallback)
@@ -313,7 +412,6 @@ void __cdecl R_SetAndClearSceneTarget(const GfxViewport *viewport, const GfxView
     R_SetRenderTarget(gfxCmdBufContext, viewInfo->sceneComposition.mainSceneMSAA);
     const GfxViewport *fallback = (viewInfo->sceneComposition.renderingMode & 7) != 0 ? nullptr : viewport;
     R_ClearForFrameBuffer(gfxCmdBufState.prim.device, RB_SetSceneClearViewport(viewInfo, fallback));
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
 }
 
 void __cdecl R_ClearForFrameBuffer(IDirect3DDevice9 *device, const GfxViewport *viewport)
@@ -586,8 +684,21 @@ void __cdecl R_DrawDebugShaderEmissiveCallback(const void *userData, GfxCmdBufCo
     R_HW_DisableScissor(context.state->prim.device);
 }
 
+#ifdef NX_DXVK
+extern "C" void NX_D3D_HoldDeviceLock(bool hold);
+namespace {
+struct ScopedNxDeviceLock {
+    ScopedNxDeviceLock() { NX_D3D_HoldDeviceLock(true); }
+    ~ScopedNxDeviceLock() { NX_D3D_HoldDeviceLock(false); }
+};
+}
+#endif
+
 void __cdecl RB_StandardDrawCommands(GfxViewInfo *viewInfo)
 {
+#ifdef NX_DXVK
+  ScopedNxDeviceLock nxDeviceLockGuard;
+#endif
   GfxRenderTargetId depthPrepassRT; // [esp+7Fh] [ebp-51h]
   float v2[4]; // [esp+80h] [ebp-50h] BYREF
   GfxRenderTargetId setupRenderTargetId; // [esp+91h] [ebp-3Fh]
@@ -660,7 +771,6 @@ void __cdecl RB_StandardDrawCommands(GfxViewInfo *viewInfo)
     R_SetRenderTargetSize(&gfxCmdBufSourceState, setupRenderTargetId);
     R_SetRenderTarget(gfxCmdBufContext, setupRenderTargetId);
     R_ClearScreen(gfxCmdBufState.prim.device, whichToClearForSetup, colorWhite, 1.0, 0, 0);
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
     R_InitContext(data, &cmdBuf);
     viewInfo->renderingFloatZ = 1;
     R_DepthPrepass(setupRenderTargetId, viewInfo, &cmdBuf);
@@ -687,7 +797,6 @@ void __cdecl RB_StandardDrawCommands(GfxViewInfo *viewInfo)
       R_ClearScreen(gfxCmdBufState.prim.device, 7u, clearColor, 1.0, 0, clearViewport);
     }
   }
-  memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
   //if ( needsDepthPrepass )
   // LWSS: wire up this dvar, it's in the game but removed. 
   // It appears at one point that this was optional but it is now mandatory for some rendering (trees on `mp_mountain`)
@@ -720,12 +829,21 @@ void __cdecl RB_StandardDrawCommands(GfxViewInfo *viewInfo)
   }
   R_InitContext(data, &cmdBuf);
 
+  g_sceneDepthDirtyForIntZ = true;
   {
       PROF_SCOPED("Lit");
       R_DrawLit(viewInfo, &cmdBuf, 0, LIT_PHASE_MAIN);
   }
   
-  if ( dx.supportsIntZ && !viewInfo->isMissileCamera )
+  uint8_t midPassUsage = 0;
+  if ( drawReflected && viewInfo->drawList[DRAWLIST_REFLECTED].drawSurfCount )
+    midPassUsage |= R_ScanDrawListCodeTextures(&viewInfo->drawList[DRAWLIST_REFLECTED]);
+  if ( viewInfo->drawList[DRAWLIST_LIT_POST_RESOLVE].drawSurfCount )
+    midPassUsage |= R_ScanDrawListCodeTextures(&viewInfo->drawList[DRAWLIST_LIT_POST_RESOLVE]);
+  if ( viewInfo->drawList[DRAWLIST_DECAL].drawSurfCount )
+    midPassUsage |= R_ScanDrawListCodeTextures(&viewInfo->drawList[DRAWLIST_DECAL]);
+
+  if ( dx.supportsIntZ && !viewInfo->isMissileCamera && (midPassUsage & kDrawListUsesFloatZ) )
   {
     PROF_SCOPED("Resolve IntZ");
     R_InitCmdBufSourceState(&gfxCmdBufSourceState, &viewInfo->input, 0);
@@ -733,10 +851,14 @@ void __cdecl RB_StandardDrawCommands(GfxViewInfo *viewInfo)
     R_SetRenderTargetSize(gfxCmdBufContext.source, viewInfo->sceneComposition.mainSceneMSAA);
     R_SetRenderTarget(gfxCmdBufContext, viewInfo->sceneComposition.mainSceneMSAA);
     R_ResolveIntZ_PC();
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
+    g_sceneDepthDirtyForIntZ = false;
   }
-  if ( (viewInfo->sceneComposition.renderingMode & 7) == 0 )
+  bool resolvedPostSunValid = false;
+  if ( (viewInfo->sceneComposition.renderingMode & 7) == 0 && (midPassUsage & kDrawListUsesResolvedPostSun) )
+  {
     R_ResolveDistortion(viewInfo);
+    resolvedPostSunValid = true;
+  }
   if ( drawReflected )
   {
     R_InitContext(data, &cmdBuf);
@@ -749,14 +871,19 @@ void __cdecl RB_StandardDrawCommands(GfxViewInfo *viewInfo)
       PROF_SCOPED("LitPostResolve");
       R_InitContext(data, &cmdBuf);
       R_DrawLit(viewInfo, &cmdBuf, 0, LIT_PHASE_POST_RESOLVE);
+      resolvedPostSunValid = false;
   }
   
   if ( r_setFrameBufferAlpha->current.enabled )
+  {
     RB_SetFrameBufferAlpha();
+    resolvedPostSunValid = false;
+  }
   if (viewInfo->drawList[DRAWLIST_DECAL].drawSurfCount)
   {
     R_InitContext(data, &cmdBuf);
     R_DrawDecal(viewInfo, &cmdBuf, 0);
+    resolvedPostSunValid = false;
   }
   if ( viewInfo->isRenderingFullScreen != isRenderingFullScreen
     && !Assert_MyHandler(
@@ -779,24 +906,34 @@ void __cdecl RB_StandardDrawCommands(GfxViewInfo *viewInfo)
     RB_DrawCoronas(viewInfo->localClientNum);
   if ( !isMissileCam )
     RB_DrawSuperFlareOccluders(viewInfo);
-  if ( dx.supportsIntZ && !viewInfo->isMissileCamera )
+  resolvedPostSunValid = false;
+  const uint8_t emissiveUsage = R_ScanDrawListCodeTextures(&viewInfo->drawList[DRAWLIST_EMISSIVE]);
+  if ( dx.supportsIntZ && !viewInfo->isMissileCamera && g_sceneDepthDirtyForIntZ )
   {
+    const bool needsIntZ = (emissiveUsage & kDrawListUsesFloatZ) != 0
+        || RB_UsingDepthOfFieldFX(viewInfo)
+        || RB_UsingWaterSheetingFX(viewInfo)
+        || (r_showFloatZDebug && r_showFloatZDebug->current.enabled);
+    if ( needsIntZ )
+    {
       PROF_SCOPED("Resolve IntZ");
-    R_InitCmdBufSourceState(&gfxCmdBufSourceState, &viewInfo->input, 0);
-    R_InitLocalCmdBufState(&gfxCmdBufState);
-    R_SetRenderTargetSize(gfxCmdBufContext.source, viewInfo->sceneComposition.mainSceneMSAA);
-    R_SetRenderTarget(gfxCmdBufContext, viewInfo->sceneComposition.mainSceneMSAA);
-    R_ResolveIntZ_PC();
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
+      R_InitCmdBufSourceState(&gfxCmdBufSourceState, &viewInfo->input, 0);
+      R_InitLocalCmdBufState(&gfxCmdBufState);
+      R_SetRenderTargetSize(gfxCmdBufContext.source, viewInfo->sceneComposition.mainSceneMSAA);
+      R_SetRenderTarget(gfxCmdBufContext, viewInfo->sceneComposition.mainSceneMSAA);
+      R_ResolveIntZ_PC();
+      g_sceneDepthDirtyForIntZ = false;
+    }
   }
-  memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
   if ( r_enableDlights->current.enabled && viewInfo->pointLightCount )
   {
     R_InitContext(data, &cmdBuf);
     PROF_SCOPED("Dynamic Lights");
     R_DrawLights(viewInfo, &cmdBuf);
+    resolvedPostSunValid = false;
   }
-  R_ResolveDistortion(viewInfo);
+  if ( !resolvedPostSunValid && (emissiveUsage & kDrawListUsesResolvedPostSun) )
+    R_ResolveDistortion(viewInfo);
   R_InitContext(data, &cmdBuf);
 
   {
@@ -813,7 +950,6 @@ void __cdecl RB_StandardDrawCommands(GfxViewInfo *viewInfo)
     R_BeginView(&gfxCmdBufSourceState, &viewInfo->sceneDef, &viewInfo->cullViewInfo.viewParms);
     R_SetViewportStruct(&gfxCmdBufSourceState, &viewInfo->cullViewInfo.sceneViewport);
     RB_DrawWaypoints(viewInfo->localClientNum);
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
   }
   if ( viewInfo->postEmissiveBrightening > 0.0 )
   {
@@ -829,7 +965,6 @@ void __cdecl RB_StandardDrawCommands(GfxViewInfo *viewInfo)
       1.0,
       1.0,
       (unsigned __int8)(int)(float)((float)(viewInfo->postEmissiveBrightening * 255.0) + 0.5));
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
   }
   if ( viewInfo->drawList[6].drawSurfCount )
   {
@@ -884,7 +1019,6 @@ void RB_SetFrameBufferAlpha()
     0xFFFFFFu,
     GFX_PRIM_STATS_CODE);
   RB_EndTessSurface();
-  memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
 }
 
 void    R_DrawLights(const GfxViewInfo *viewInfo, GfxCmdBuf *cmdBuf)
@@ -974,6 +1108,8 @@ void __cdecl R_DrawPointLitSurfs(GfxCmdBufSourceState *source, const GfxViewInfo
         for (partitionIndex = 0; partitionIndex < pointLightCount; ++partitionIndex)
         {
             pointLightPartition = &viewInfo->pointLightPartitions[partitionIndex];
+            if (!pointLightPartition->info.drawSurfCount)
+                continue;
             light = &pointLightPartition->light;
             info.drawSurfInfo = &pointLightPartition->info;
             info.clearQuadMesh = (GfxMeshData*)&viewInfo->pointLightMeshData[partitionIndex];
@@ -987,7 +1123,7 @@ void __cdecl R_DrawPointLitSurfs(GfxCmdBufSourceState *source, const GfxViewInfo
             offsetDistSq = (float)((float)(offset[0] * offset[0]) + (float)(offset[1] * offset[1]))
                 + (float)(offset[2] * offset[2]);
             tangentDistSq = offsetDistSq - (float)(pointLightPartition->light.radius * pointLightPartition->light.radius);
-            if (tangentDistSq > 1.0)
+            if (tangentDistSq > 1.0f)
             {
                 tangentDist = sqrtf(tangentDistSq);
                 perpDist = offsetDistSq / tangentDist;
@@ -1015,51 +1151,47 @@ void __cdecl R_DrawPointLitSurfs(GfxCmdBufSourceState *source, const GfxViewInfo
                     if ((float)((float)((float)((float)(viewInfo->frustumPlanes[planeIndex][0] * edgePoint)
                         + (float)(viewInfo->frustumPlanes[planeIndex][1] * edgePoint_4))
                         + (float)(viewInfo->frustumPlanes[planeIndex][2] * edgePoint_8))
-                        + viewInfo->frustumPlanes[planeIndex][3]) > 0.0)
+                        + viewInfo->frustumPlanes[planeIndex][3]) > 0.0f)
                     {
                         w = (float)((float)((float)(edgePoint * viewParms->viewProjectionMatrix.m[0][3])
                             + (float)(edgePoint_4 * viewParms->viewProjectionMatrix.m[1][3]))
                             + (float)(edgePoint_8 * viewParms->viewProjectionMatrix.m[2][3]))
                             + viewParms->viewProjectionMatrix.m[3][3];
-                        if (w > 0.0)
+                        if (w > 0.0f)
                         {
                             planeDist = (float)((float)((float)(edgePoint * viewParms->viewProjectionMatrix.m[0][axis])
                                 + (float)(edgePoint_4 * viewParms->viewProjectionMatrix.m[1][axis]))
                                 + (float)(edgePoint_8 * viewParms->viewProjectionMatrix.m[2][axis]))
                                 + viewParms->viewProjectionMatrix.m[3][axis];
-                            if ((float)((float)(planeDist / w) - 1.0) < 0.0)
-                                v8 = planeDist / w;
-                            else
-                                v8 = 1.0f;
-                            if ((float)(-1.0 - (float)(planeDist / w)) < 0.0)
-                                v7 = v8;
-                            else
-                                v7 = -1.0f;
+                            const float proj = planeDist / w;
+                            v8 = proj < 1.0f ? proj : 1.0f;
+                            v7 = v8 > -1.0f ? v8 : -1.0f;
                             dist[planeIndex] = v7;
                         }
                     }
                     ++planeIndex;
-                    //LODWORD(sign) ^= _mask__NegFloat_;
                     sign = -sign;
                 }
             }
             halfWidth = (float)(viewInfo->cullViewInfo.sceneViewport.width >> 1);
             halfHeight = (float)(viewInfo->cullViewInfo.sceneViewport.height >> 1);
-            x = (float)(dist[1] + 1.0) * halfWidth;
-            y = (float)(1.0 - dist[2]) * halfHeight;
+            x = (float)(dist[1] + 1.0f) * halfWidth;
+            y = (float)(1.0f - dist[2]) * halfHeight;
             width = (float)(dist[0] - dist[1]) * halfWidth;
             height = (float)(dist[2] - dist[3]) * halfHeight;
-            v6 = floor(x);
+            v6 = floorf(x);
             info.x = (int)v6;
-            v5 = floor(y);
+            v5 = floorf(y);
             info.y = (int)v5;
-            v4 = ceil((float)((float)(dist[0] + 1.0) * halfWidth));
+            v4 = ceilf((float)((float)(dist[0] + 1.0f) * halfWidth));
             info.w = (int)v4 - info.x;
-            v3 = ceil((float)((float)(1.0 - dist[3]) * halfHeight));
+            v3 = ceilf((float)((float)(1.0f - dist[3]) * halfHeight));
             info.h = (int)v3 - info.y;
+            if (info.w <= 0 || info.h <= 0)
+                continue;
             info.x += viewInfo->cullViewInfo.sceneViewport.x;
             info.y += viewInfo->cullViewInfo.sceneViewport.y;
-            R_SetQuadMeshData(info.clearQuadMesh, x, y, width, height, 0.0, 0.0, 1.0, 1.0, 0xFFFFFFFF);
+            R_SetQuadMeshData(info.clearQuadMesh, x, y, width, height, 0.0f, 0.0f, 1.0f, 1.0f, 0xFFFFFFFF);
             R_DrawCall(
                 R_DrawPointLitSurfsCallback,
                 &info,
@@ -1131,7 +1263,6 @@ void __cdecl RB_StandardPostEffects(GfxViewInfo *viewInfo)
   R_SetRenderTargetSize(&gfxCmdBufSourceState, R_RENDERTARGET_SCENE);
   R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_SCENE);
   RB_DrawSunPostEffects(viewInfo->localClientNum, viewInfo->sunVisibility);
-  memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
 }
 
 void __cdecl R_SetResolvedScene(GfxCmdBufContext context)
@@ -1452,7 +1583,8 @@ void __cdecl RB_FullbrightRenderCommands(GfxViewInfo *viewInfo)
         RB_SetUI3DSamplerAndConstants(gfxCmdBufContext.source, &viewInfo->rbUI3D);
         RB_ExecuteRenderCommandsLoop(viewInfo->cmds, 0);
     }
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufContext.state->refSamplerState, sizeof(gfxCmdBufState));
+    if (&gfxCmdBufState != gfxCmdBufContext.state)
+        memcpy(&gfxCmdBufState, gfxCmdBufContext.state, sizeof(GfxCmdBufState));
 }
 
 GfxCmdBufSourceState *RB_DebugShaderDrawCommandsCommon()
@@ -1490,7 +1622,8 @@ void __cdecl RB_DebugShaderRenderCommands(GfxViewInfo *viewInfo)
         RB_SetUI3DSamplerAndConstants(gfxCmdBufContext.source, &viewInfo->rbUI3D);
         RB_ExecuteRenderCommandsLoop(viewInfo->cmds, 0);
     }
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufContext.state->refSamplerState, sizeof(gfxCmdBufState));
+    if (&gfxCmdBufState != gfxCmdBufContext.state)
+        memcpy(&gfxCmdBufState, gfxCmdBufContext.state, sizeof(GfxCmdBufState));
 }
 
 void RB_StandardDrawCommandsCommon()
@@ -1591,7 +1724,6 @@ void RB_StandardDrawCommandsCommon()
         else
             RB_DrawSpotShadowOverlay();
     }
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
 }
 
 void __cdecl R_SetCodeImageTexture(GfxCmdBufSourceState *source, unsigned int codeTexture, const GfxImage *image)
@@ -1666,6 +1798,5 @@ void __cdecl RB_StandardRenderCommands(GfxViewInfo *viewInfo)
       R_ClearScissorStruct(&gfxCmdBufSourceState);
       R_SetViewportStruct(&gfxCmdBufSourceState, &viewInfo->cullViewInfo.displayViewport);
   }
-  memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
 }
 

@@ -11,8 +11,49 @@
 #include <universal/com_memory.h>
 #include "r_rendercmds.h"
 #include "r_water_sim.h"
+#include "r_bsp.h"
 
 GfxBuffers gfxBuf;
+
+IDirect3DIndexBuffer9 *g_codeMeshIb = nullptr;
+unsigned int g_codeMeshIbCount = 0;
+IDirect3DIndexBuffer9 *g_markMeshIb = nullptr;
+unsigned int g_markMeshIbCount = 0;
+
+static IDirect3DIndexBuffer9 *s_worldStaticIb = nullptr;
+static const unsigned __int16 *s_worldStaticIbSrc = nullptr;
+static int s_worldStaticIbCount = 0;
+
+IDirect3DIndexBuffer9 *R_GetWorldStaticIndexBuffer()
+{
+    if ( !g_worldDraw || !g_worldDraw->indices || g_worldDraw->indexCount <= 0 || !dx.device )
+        return nullptr;
+    if ( s_worldStaticIb && s_worldStaticIbSrc == g_worldDraw->indices && s_worldStaticIbCount == g_worldDraw->indexCount )
+        return s_worldStaticIb;
+    R_ReleaseWorldStaticIndexBuffer();
+    IDirect3DIndexBuffer9 *ib = nullptr;
+    void *dst = R_AllocStaticIndexBuffer(&ib, 2 * g_worldDraw->indexCount);
+    if ( !dst )
+        return nullptr;
+    memcpy(dst, g_worldDraw->indices, (size_t)2 * (size_t)g_worldDraw->indexCount);
+    R_FinishStaticIndexBuffer(ib);
+    s_worldStaticIb = ib;
+    s_worldStaticIbSrc = g_worldDraw->indices;
+    s_worldStaticIbCount = g_worldDraw->indexCount;
+    return s_worldStaticIb;
+}
+
+void R_ReleaseWorldStaticIndexBuffer()
+{
+    if ( s_worldStaticIb )
+    {
+        IDirect3DIndexBuffer9 *ib = s_worldStaticIb;
+        s_worldStaticIb = nullptr;
+        ib->Release();
+    }
+    s_worldStaticIbSrc = nullptr;
+    s_worldStaticIbCount = 0;
+}
 
 void *__cdecl R_LockVertexBuffer(
                 IDirect3DVertexBuffer9 *handle,
@@ -360,6 +401,10 @@ void __cdecl R_CreateDynamicBuffers()
     }
     gfxBuf.preTessIndexBuffer = gfxBuf.preTessIndexBufferPool;
     gfxBuf.preTessBufferFrame = 0;
+    g_codeMeshIbCount = 0;
+    g_markMeshIbCount = 0;
+    R_AllocDynamicIndexBuffer(&g_codeMeshIb, 2u * 61440u);
+    R_AllocDynamicIndexBuffer(&g_markMeshIb, 2u * 9216u);
 }
 
 void __cdecl R_InitDynamicIndexBufferState(GfxIndexBufferState *ib, int indexCount)
@@ -386,6 +431,21 @@ void __cdecl R_DestroyDynamicBuffers()
     int bufferIterb; // [esp+10h] [ebp-4h]
     int bufferIterc; // [esp+10h] [ebp-4h]
 
+    R_ReleaseWorldStaticIndexBuffer();
+    if ( g_codeMeshIb )
+    {
+        IDirect3DIndexBuffer9 *ib = g_codeMeshIb;
+        g_codeMeshIb = nullptr;
+        g_codeMeshIbCount = 0;
+        ib->Release();
+    }
+    if ( g_markMeshIb )
+    {
+        IDirect3DIndexBuffer9 *ib = g_markMeshIb;
+        g_markMeshIb = nullptr;
+        g_markMeshIbCount = 0;
+        ib->Release();
+    }
     for ( bufferIter = 0; bufferIter != 2; ++bufferIter )
     {
         if ( gfxBuf.preTessIndexBufferPool[bufferIter].buffer )

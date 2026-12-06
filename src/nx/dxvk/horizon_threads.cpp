@@ -55,27 +55,26 @@ extern "C" void NX_DxvkInitThreadAffinity() {
 }
 
 extern "C" void NX_DxvkSetThreadName(const char* name) {
-    const int priority = !std::strcmp(name, "dxvk-writer") || std::strstr(name, "cache") ? 0x3b
-        : !std::strcmp(name, "dxvk-pcompiler") || !std::strcmp(name, "dxvk-dyasync")
-            || std::strstr(name, "shader") ? 0x2e : 0x2c;
+    const bool isWriter = !std::strcmp(name, "dxvk-writer") || std::strstr(name, "cache");
+    const bool isCompiler = !std::strcmp(name, "dxvk-pcompiler") || !std::strcmp(name, "dxvk-dyasync")
+        || std::strstr(name, "shader");
+    const bool isHotPipe = !std::strcmp(name, "dxvk-cs") || !std::strcmp(name, "dxvk-submit")
+        || !std::strcmp(name, "dxvk-queue");
+    const int priority = isWriter ? 0x3b : isCompiler ? 0x2e : isHotPipe ? 0x2b : 0x2c;
     Result result = svcSetThreadPriority(CUR_THREAD_HANDLE, priority);
     if (R_FAILED(result)) std::fprintf(stderr, "[nx-dxvk] %s priority failed: %08x\n", name, unsigned(result));
-    // DXVK's command-stream thread (every D3D9 call becomes Vulkan there) starts on
-    // core 1 (on Switch 2 the last core), away from the main thread on core 0, and may
-    // still move to any of the application cores. Its priority is one step above the
-    // engine's threads (0x2c): Horizon does not time-slice threads of equal priority,
-    // so on a shared core it waited for a busy engine thread to block before it could
-    // take the next commands.
-    if (!std::strcmp(name, "dxvk-cs")) {
-        const u64 shared = workerCores().shared;
+    // Rebalance Switch 1's 3 app cores: Core 0 = Main/Server, Core 1 = Backend (0x2A),
+    // Core 2 = dxvk-cs / dxvk-submit / dxvk-queue (0x2B) & compilers (0x2E), all with
+    // shared mask 0x7 so Horizon can work-steal whenever another core goes idle.
+    const u64 shared = workerCores().shared;
+    if (isHotPipe || isCompiler) {
 #ifdef KISAK_NX2
         const int core = shared ? 63 - __builtin_clzll(shared) : 1;
 #else
-        const int core = 1;
+        const int core = 2;
 #endif
         if (shared & (u64(1) << core))
             svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, shared);
-        svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2b);
     }
     if (std::strcmp(name, "dxvk-writer") || !workerCores().core3) return;
 

@@ -362,15 +362,12 @@ int __cdecl fx_updateCallback(jqBatch *batch)
 
 int __cdecl fx_update_remainingCallback(jqBatch *batch)
 {
-    char *Name; // [esp+8h] [ebp-10h]
     FxCmd *data; // [esp+14h] [ebp-4h]
 
     data = (FxCmd *)jqLockData(batch);
     if ( R_FXUpdateRemainingWait() )
         return 1;
-    Name = va("fx_update_remaining cl=%d", data->localClientNum);
-
-    PROF_SCOPED_RUNTIME_NAME(Name);
+    PROF_SCOPED_RUNTIME_NAME(va("fx_update_remaining cl=%d", data->localClientNum));
 
     FX_UpdateRemaining(data);
     jqUnlockData(batch);
@@ -389,15 +386,12 @@ bool __cdecl R_FXSpotLightPending()
 
 int __cdecl fx_update_remaining_ppuCallback(jqBatch *batch)
 {
-    char *Name; // [esp+8h] [ebp-10h]
     FxCmd *data; // [esp+14h] [ebp-4h]
 
     data = (FxCmd *)jqLockData(batch);
     if ( R_FXUpdateRemainingPPUWait() )
         return 1;
-    Name = va("fx_update_remaining_ppu cl=%d", data->localClientNum);
-
-    PROF_SCOPED_RUNTIME_NAME(Name);
+    PROF_SCOPED_RUNTIME_NAME(va("fx_update_remaining_ppu cl=%d", data->localClientNum));
     R_ProcessCmd_UpdateFxRemaining(data);
     jqUnlockData(batch);
     return 0;

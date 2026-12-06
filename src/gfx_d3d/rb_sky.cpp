@@ -197,15 +197,15 @@ void __cdecl RB_DrawSunQuerySprite(SunFlareDynamic *sunFlare)
     {
         __debugbreak();
     }
-    queryIndex = r_glob.backEndFrameCount % 2;
-    if ((unsigned int)(r_glob.backEndFrameCount % 2) >= 2
+    queryIndex = r_glob.backEndFrameCount % 5;
+    if ((unsigned int)queryIndex >= 5
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_sky.cpp",
             325,
             0,
             "queryIndex doesn't index ARRAY_COUNT( sunFlare->sunQuery )\n\t%i not in [0, %i)",
-            r_glob.backEndFrameCount % 2,
-            2))
+            queryIndex,
+            5))
     {
         __debugbreak();
     }
@@ -221,11 +221,15 @@ void __cdecl RB_DrawSunQuerySprite(SunFlareDynamic *sunFlare)
         16.0 / (float)gfxCmdBufSourceState.renderTargetWidth,
         16.0 / (float)gfxCmdBufSourceState.renderTargetHeight,
         (GfxColor)-16777216);
+    bool slotStillPending = false;
     if (sunFlare->sunQueryIssued[queryIndex])
     {
         drawnSampleCount = RB_HW_ReadOcclusionQuery(sunFlare->sunQuery[queryIndex]);
-        if (drawnSampleCount == -1)
+        if (drawnSampleCount == (unsigned int)-1)
+        {
             sunFlare->error = 1;
+            slotStillPending = true;
+        }
         sunSpriteSamples = dx.sunSpriteSamples;
         if (!dx.sunSpriteSamples
             && !Assert_MyHandler(
@@ -238,14 +242,18 @@ void __cdecl RB_DrawSunQuerySprite(SunFlareDynamic *sunFlare)
         {
             __debugbreak();
         }
-        if (drawnSampleCount > sunSpriteSamples)
+        if (!slotStillPending && drawnSampleCount > sunSpriteSamples)
             sunFlare->error = 1;
-        lastVisibilitya = (double)drawnSampleCount / (double)sunSpriteSamples;
-        if ((float)(1.0 - lastVisibilitya) < 0.0)
-            v2 = 1.0f;
+        if (!sunFlare->error)
+        {
+            lastVisibilitya = (float)drawnSampleCount / (float)sunSpriteSamples;
+            v2 = (1.0f - lastVisibilitya) < 0.0f ? 1.0f : lastVisibilitya;
+            lastVisibility = v2;
+        }
         else
-            v2 = (double)drawnSampleCount / (double)sunSpriteSamples;
-        lastVisibility = v2;
+        {
+            lastVisibility = sunFlare->lastVisibility;
+        }
     }
     else
     {
@@ -254,7 +262,7 @@ void __cdecl RB_DrawSunQuerySprite(SunFlareDynamic *sunFlare)
     if (!sunFlare->error)
         sunFlare->lastVisibility = lastVisibility;
     sunFlare->error = 0;
-    if (pixelCostMode == GFX_PIXEL_COST_MODE_MEASURE_COST || pixelCostMode == GFX_PIXEL_COST_MODE_MEASURE_MSEC)
+    if (pixelCostMode == GFX_PIXEL_COST_MODE_MEASURE_COST || pixelCostMode == GFX_PIXEL_COST_MODE_MEASURE_MSEC || slotStillPending)
     {
         RB_EndTessSurface();
     }
@@ -893,7 +901,7 @@ void __cdecl RB_AllocSunSpriteQueries()
 
     for ( viewIndex = 0; viewIndex < gfxCfg.maxClientViews; ++viewIndex )
     {
-        for ( queryIndex = 0; queryIndex < 2; ++queryIndex )
+        for ( queryIndex = 0; queryIndex < 5; ++queryIndex )
         {
             sunFlareArray[viewIndex].sunQuery[queryIndex] = RB_HW_AllocOcclusionQuery();
             sunFlareArray[viewIndex].sunQueryIssued[queryIndex] = 0;
@@ -909,7 +917,7 @@ void __cdecl RB_FreeSunSpriteQueries()
 
     for ( viewIndex = 0; viewIndex < 4; ++viewIndex )
     {
-        for ( queryIndex = 0; queryIndex < 2; ++queryIndex )
+        for ( queryIndex = 0; queryIndex < 5; ++queryIndex )
         {
             if ( sunFlareArray[viewIndex].sunQuery[queryIndex] )
             {

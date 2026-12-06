@@ -663,16 +663,12 @@ void __cdecl AddInstantForce(const GrassForce *force)
     {
         if (!g_foliageInfo[clientIdx].clientIsActive)
             continue;
-        volatile float dx = g_foliageInfo[clientIdx].clientPlayerPos[0] - force->worldPosition[0];
-        volatile float dz = g_foliageInfo[clientIdx].clientPlayerPos[2] - force->worldPosition[2];
-        volatile float dy = g_foliageInfo[clientIdx].clientPlayerPos[1] - force->worldPosition[1];
-        volatile float xx = dx * dx;
-        volatile float zz = dz * dz;
-        volatile float xz = xx + zz;
-        volatile float yy = dy * dy;
-        volatile float distanceSquared = xz + yy;
-        volatile float radius = force->radius + 250.0f;
-        volatile float radiusSquared = radius * radius;
+        const float dx = g_foliageInfo[clientIdx].clientPlayerPos[0] - force->worldPosition[0];
+        const float dy = g_foliageInfo[clientIdx].clientPlayerPos[1] - force->worldPosition[1];
+        const float dz = g_foliageInfo[clientIdx].clientPlayerPos[2] - force->worldPosition[2];
+        const float distanceSquared = dx * dx + dy * dy + dz * dz;
+        const float radius = force->radius + 250.0f;
+        const float radiusSquared = radius * radius;
         if (!(distanceSquared > radiusSquared))
         {
             PerFrameFoliageInfo *foliageInfo = &g_foliageInfo[clientIdx].perFrame[frame];

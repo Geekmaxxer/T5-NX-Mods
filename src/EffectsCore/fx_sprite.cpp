@@ -151,9 +151,10 @@ void __cdecl FX_BuildQuadStampCodeMeshVerts(
 
     if ( R_ReserveCodeMeshVerts(4, &baseVertex) && R_ReserveCodeMeshIndices(6, &indices) )
     {
+#ifndef NDEBUG
         Vec3Cross(viewAxis, left, testBinormal);
         if ( (float)((float)((float)(*up * testBinormal[0]) + (float)(up[1] * testBinormal[1]))
-                             + (float)(up[2] * testBinormal[2])) <= 0.0
+                             + (float)(up[2] * testBinormal[2])) <= 0.0f
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_sprite.cpp",
                         56,
@@ -165,6 +166,7 @@ void __cdecl FX_BuildQuadStampCodeMeshVerts(
         {
             __debugbreak();
         }
+#endif
         index.value[0] = baseVertex;
         index.value[1] = baseVertex + 1;
         *indices = index;
@@ -182,16 +184,13 @@ void __cdecl FX_BuildQuadStampCodeMeshVerts(
         leftDown[1] = left[1] - up[1];
         leftDown[2] = left[2] - up[2];
         Byte4CopyRgbaToVertexColor(rgbaColor, (unsigned __int8 *)&nativeColor);
-        //v30.array[0] = (int)(float)((float)(COERCE_FLOAT(*(unsigned int *)viewAxis ^ _mask__NegFloat_) * 127.0) + 127.5);
-        //v30.array[1] = (int)(float)((float)(COERCE_FLOAT(*((unsigned int *)viewAxis + 1) ^ _mask__NegFloat_) * 127.0) + 127.5);
-        //v30.array[2] = (int)(float)((float)(COERCE_FLOAT(*((unsigned int *)viewAxis + 2) ^ _mask__NegFloat_) * 127.0) + 127.5);
-        v30.array[0] = (int)(float)((float)(-(viewAxis[0]) * 127.0) + 127.5);
-        v30.array[1] = (int)(float)((float)(-(viewAxis[1]) * 127.0) + 127.5);
-        v30.array[2] = (int)(float)((float)(-(viewAxis[2]) * 127.0) + 127.5);
+        v30.array[0] = (int)(-(viewAxis[0]) * 127.0f + 127.5f);
+        v30.array[1] = (int)(-(viewAxis[1]) * 127.0f + 127.5f);
+        v30.array[2] = (int)(-(viewAxis[2]) * 127.0f + 127.5f);
         v30.array[3] = 63;
-        v29.array[0] = (int)(float)((float)(-(left[0]) * 127.0) + 127.5);
-        v29.array[1] = (int)(float)((float)(-(left[1]) * 127.0) + 127.5);
-        v29.array[2] = (int)(float)((float)(-(left[2]) * 127.0) + 127.5);
+        v29.array[0] = (int)(-(left[0]) * 127.0f + 127.5f);
+        v29.array[1] = (int)(-(left[1]) * 127.0f + 127.5f);
+        v29.array[2] = (int)(-(left[2]) * 127.0f + 127.5f);
         v29.array[3] = 63;
         baseVerts = R_GetCodeMeshVerts(baseVertex);
         verts = baseVerts;

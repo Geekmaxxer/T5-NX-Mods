@@ -73,23 +73,40 @@ void __cdecl GatherIncidentEnergyInSpaceForLightFromDir(
     }
 }
 
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
+
 void __cdecl AddLightGridLightingForDir(float (*lightingForDir)[3], GfxDecodedLightGridColors *colors)
 {
-    float *src; // [esp+Ch] [ebp-Ch]
-    float *dest; // [esp+10h] [ebp-8h]
-    int sampleIndex; // [esp+14h] [ebp-4h]
-
-    for ( sampleIndex = 0; sampleIndex < 56; ++sampleIndex )
+#ifdef __aarch64__
+    for ( int i = 0; i < 56; i += 4 )
     {
-        src = &(*lightingForDir)[3 * sampleIndex];
-        *src = sqrtf(*src);
+        float32x4x3_t s = vld3q_f32(&(*lightingForDir)[3 * i]);
+        s.val[0] = vsqrtq_f32(s.val[0]);
+        s.val[1] = vsqrtq_f32(s.val[1]);
+        s.val[2] = vsqrtq_f32(s.val[2]);
+        vst3q_f32(&(*lightingForDir)[3 * i], s);
+
+        float32x4x4_t d = vld4q_f32(&colors->rgb[i][0]);
+        d.val[0] = vaddq_f32(d.val[0], s.val[0]);
+        d.val[1] = vaddq_f32(d.val[1], s.val[1]);
+        d.val[2] = vaddq_f32(d.val[2], s.val[2]);
+        vst4q_f32(&colors->rgb[i][0], d);
+    }
+#else
+    for ( int sampleIndex = 0; sampleIndex < 56; ++sampleIndex )
+    {
+        float *src = &(*lightingForDir)[3 * sampleIndex];
+        src[0] = sqrtf(src[0]);
         src[1] = sqrtf(src[1]);
         src[2] = sqrtf(src[2]);
-        dest = colors->rgb[sampleIndex];
-        *dest = *src + *dest;
-        dest[1] = src[1] + dest[1];
-        dest[2] = src[2] + dest[2];
+        float *dest = colors->rgb[sampleIndex];
+        dest[0] += src[0];
+        dest[1] += src[1];
+        dest[2] += src[2];
     }
+#endif
 }
 
 char __cdecl EvaluateHeroLightForGrid(
