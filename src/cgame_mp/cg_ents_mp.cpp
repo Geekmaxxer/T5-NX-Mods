@@ -2514,6 +2514,15 @@ void __cdecl CG_LoopFx(int localClientNum, centity_s *cent)
             cent->pose.fx.triggerTime = period + cgameGlob->time;
 #endif
         }
+        if ( period > 0 && cgameGlob->time - cent->pose.fx.triggerTime >= period )
+        {
+            const int skippedPeriods = (cgameGlob->time - cent->pose.fx.triggerTime) / period;
+#ifdef KISAK_SP
+            cent->pose.fx.triggerTime = std::bit_cast<int>((unsigned int)cent->pose.fx.triggerTime + (unsigned int)(skippedPeriods * period));
+#else
+            cent->pose.fx.triggerTime += skippedPeriods * period;
+#endif
+        }
         while ( cgameGlob->time >= cent->pose.fx.triggerTime && UniqueHandleToEffect(localClientNum, cent->pose.fx.effect) )
         {
             FX_RetriggerEffect(localClientNum, cent->pose.fx.effect, cent->pose.fx.triggerTime);

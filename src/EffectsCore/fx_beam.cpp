@@ -367,33 +367,10 @@ void __cdecl FX_Beam_GenerateVerts(FxGenerateVertsCmd *cmd)
         beamDot.v[3] = negdot;
 
         args = baseArgs;
-        //v61 = *(_QWORD *)normDelta.v;
-        //v62 = normDelta.u[2];
-        //v63 = 0;
-        //v64 = -(v70);
-        //v65 = -(v70);
-        //v66 = -(v70);
-        //v67 = -(v70);
-        //v68 = g_swizzleXYZA;
-        //v69 = baseArgs;
-
-        baseArgs->unitVec[0].array[0] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[0].array[3]];
-        baseArgs->unitVec[0].array[1] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[0].array[2]];
-        baseArgs->unitVec[0].array[2] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[0].array[1]];
-        baseArgs->unitVec[0].array[3] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[0].array[0]];
-        baseArgs->unitVec[1].array[0] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[1].array[3]];
-        baseArgs->unitVec[1].array[1] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[1].array[2]];
-        baseArgs->unitVec[1].array[2] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[1].array[1]];
-        baseArgs->unitVec[1].array[3] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[1].array[0]];
-        baseArgs->unitVec[2].array[0] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[2].array[3]];
-        baseArgs->unitVec[2].array[1] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[2].array[2]];
-        baseArgs->unitVec[2].array[2] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[2].array[1]];
-        baseArgs->unitVec[2].array[3] = normDelta.unitVec[0].array[g_swizzleXYZA.unitVec[2].array[0]];
-        // At this point, the swizzle goes over 16 (float vec4x4) and goes oob into "beamDot".
-        baseArgs->unitVec[3].array[0] = beamDot.unitVec[0].array[g_swizzleXYZA.unitVec[3].array[3] - 16];
-        baseArgs->unitVec[3].array[1] = beamDot.unitVec[0].array[g_swizzleXYZA.unitVec[3].array[2] - 16];
-        baseArgs->unitVec[3].array[2] = beamDot.unitVec[0].array[g_swizzleXYZA.unitVec[3].array[1] - 16];
-        baseArgs->unitVec[3].array[3] = beamDot.unitVec[0].array[g_swizzleXYZA.unitVec[3].array[0] - 16];
+        baseArgs->v[0] = normDelta.v[0];
+        baseArgs->v[1] = normDelta.v[1];
+        baseArgs->v[2] = normDelta.v[2];
+        baseArgs->v[3] = beamDot.v[0];
 
         args[1] = g_unit;
         v59 = args + 1;
@@ -473,10 +450,11 @@ void __cdecl FX_Beam_GenerateVerts(FxGenerateVertsCmd *cmd)
         ++verts;
         wiggleDist = beam->wiggleDist;
         lerpedColor.packed = -1;
+        const float invSegCount = 1.0f / (float)segCount;
         for ( segIter = 0; segIter <= segCount; ++segIter )
         {
-            alpha = (float)segIter / (float)segCount;
-            wiggleVec = &wiggle[segIter % 8u];
+            alpha = (float)segIter * invSegCount;
+            wiggleVec = &wiggle[segIter & 7u];
 
             scaledWiggle.v[0] = wiggleDist * wiggleVec->v[0];
             scaledWiggle.v[1] = wiggleDist * wiggleVec->v[1];
@@ -495,20 +473,14 @@ void __cdecl FX_Beam_GenerateVerts(FxGenerateVertsCmd *cmd)
 
             for ( dim = 0; dim != 4; ++dim )
             {
-                v54 = (int)(float)((float)beginColor.array[dim]
-                                                 + (float)((float)(endColor.array[dim] - beginColor.array[dim]) * alpha));
-                if ( v54 >= 0 )
-                {
-                    if ( v54 <= 255 )
-                        v53 = (int)(float)((float)beginColor.array[dim]
-                                                         + (float)((float)(endColor.array[dim] - beginColor.array[dim]) * alpha));
-                    else
-                        v53 = -1;
-                }
-                else
-                {
+                v54 = (int)((float)beginColor.array[dim]
+                            + (float)(endColor.array[dim] - beginColor.array[dim]) * alpha);
+                if ( v54 < 0 )
                     v53 = 0;
-                }
+                else if ( v54 > 255 )
+                    v53 = 255;
+                else
+                    v53 = (unsigned __int8)v54;
                 lerpedColor.array[dim] = v53;
             }
             lerpedRadius = (float)((float)(endRadius - beginRadius) * alpha) + beginRadius;
@@ -1007,56 +979,9 @@ void __cdecl Float4x4ForViewer(float4x4 *mtx, const float *origin3, const float 
     axis.z = { tAxis.x.v[2], tAxis.y.v[2], tAxis.z.v[2], 0.0f };
     axis.w = { 0.0f,         tAxis.y.v[3], 0.0f,         1.0f };
 
-    mtx->x.unitVec[0].array[0] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[3]];
-    mtx->x.unitVec[0].array[1] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[2]];
-    mtx->x.unitVec[0].array[2] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[1]];
-    mtx->x.unitVec[0].array[3] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[0]];
-    mtx->x.unitVec[1].array[0] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[3]];
-    mtx->x.unitVec[1].array[1] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[2]];
-    mtx->x.unitVec[1].array[2] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[1]];
-    mtx->x.unitVec[1].array[3] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[0]];
-    mtx->x.unitVec[2].array[0] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[3]];
-    mtx->x.unitVec[2].array[1] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[2]];
-    mtx->x.unitVec[2].array[2] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[1]];
-    mtx->x.unitVec[2].array[3] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[0]];
-    mtx->x.unitVec[3].array[0] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[3]];
-    mtx->x.unitVec[3].array[1] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[2]];
-    mtx->x.unitVec[3].array[2] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[1]];
-    mtx->x.unitVec[3].array[3] = axis.x.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[0]];
-
-    mtx->y.unitVec[0].array[0] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[3]];
-    mtx->y.unitVec[0].array[1] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[2]];
-    mtx->y.unitVec[0].array[2] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[1]];
-    mtx->y.unitVec[0].array[3] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[0]];
-    mtx->y.unitVec[1].array[0] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[3]];
-    mtx->y.unitVec[1].array[1] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[2]];
-    mtx->y.unitVec[1].array[2] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[1]];
-    mtx->y.unitVec[1].array[3] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[0]];
-    mtx->y.unitVec[2].array[0] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[3]];
-    mtx->y.unitVec[2].array[1] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[2]];
-    mtx->y.unitVec[2].array[2] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[1]];
-    mtx->y.unitVec[2].array[3] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[0]];
-    mtx->y.unitVec[3].array[0] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[3]];
-    mtx->y.unitVec[3].array[1] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[2]];
-    mtx->y.unitVec[3].array[2] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[1]];
-    mtx->y.unitVec[3].array[3] = axis.y.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[0]];
-
-    mtx->z.unitVec[0].array[0] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[3]];
-    mtx->z.unitVec[0].array[1] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[2]];
-    mtx->z.unitVec[0].array[2] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[1]];
-    mtx->z.unitVec[0].array[3] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[0].array[0]];
-    mtx->z.unitVec[1].array[0] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[3]];
-    mtx->z.unitVec[1].array[1] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[2]];
-    mtx->z.unitVec[1].array[2] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[1]];
-    mtx->z.unitVec[1].array[3] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[1].array[0]];
-    mtx->z.unitVec[2].array[0] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[3]];
-    mtx->z.unitVec[2].array[1] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[2]];
-    mtx->z.unitVec[2].array[2] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[1]];
-    mtx->z.unitVec[2].array[3] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[2].array[0]];
-    mtx->z.unitVec[3].array[0] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[3]];
-    mtx->z.unitVec[3].array[1] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[2]];
-    mtx->z.unitVec[3].array[2] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[1]];
-    mtx->z.unitVec[3].array[3] = axis.z.unitVec[0].array[g_swizzleYZXW.unitVec[3].array[0]];
+    mtx->x = { axis.x.v[1], axis.x.v[2], axis.x.v[0], axis.x.v[3] };
+    mtx->y = { axis.y.v[1], axis.y.v[2], axis.y.v[0], axis.y.v[3] };
+    mtx->z = { axis.z.v[1], axis.z.v[2], axis.z.v[0], axis.z.v[3] };
 
     mtx->w = g_unit;
     transRow.v[0] = -(origin.v[0] * mtx->x.v[0] + origin.v[1] * mtx->y.v[0] + origin.v[2] * mtx->z.v[0] + mtx->w.v[0]);
@@ -1171,60 +1096,38 @@ char    FX_GenerateBeam_GetFlatDelta(
     {
         __debugbreak();
     }
-    v15 = 1.0 / clipSpaceBeamBegin.v[3];
-    clipSpaceBeamBeginDivided.v[0] = clipSpaceBeamBegin.v[0] * (float)(1.0 / clipSpaceBeamBegin.v[3]);
-    clipSpaceBeamBeginDivided.v[1] = clipSpaceBeamBegin.v[1] * (float)(1.0 / clipSpaceBeamBegin.v[3]);
-    clipSpaceBeamBeginDivided.v[2] = clipSpaceBeamBegin.v[2] * (float)(1.0 / clipSpaceBeamBegin.v[3]);
+    v15 = 1.0f / clipSpaceBeamBegin.v[3];
+    clipSpaceBeamBeginDivided.v[0] = clipSpaceBeamBegin.v[0] * v15;
+    clipSpaceBeamBeginDivided.v[1] = clipSpaceBeamBegin.v[1] * v15;
+    clipSpaceBeamBeginDivided.v[2] = clipSpaceBeamBegin.v[2] * v15;
     clipSpaceBeamBeginDivided.v[3] = 1.0f;
-    if (clipSpaceBeamEnd.v[3] == 0.0
+    if (clipSpaceBeamEnd.v[3] == 0.0f
         && !Assert_MyHandler("c:\\projects_pc\\cod\\codsrc\\src\\universal\\com_vector4_novec.h", 645, 0, "%s", "in.v[3]"))
     {
         __debugbreak();
     }
-    v13 = 1.0 / clipSpaceBeamEnd.v[3];
-    clipSpaceBeamEndDivided.v[0] = clipSpaceBeamEnd.v[0] * (float)(1.0 / clipSpaceBeamEnd.v[3]);
-    clipSpaceBeamEndDivided.v[1] = clipSpaceBeamEnd.v[1] * (float)(1.0 / clipSpaceBeamEnd.v[3]);
-    clipSpaceBeamEndDivided.v[2] = clipSpaceBeamEnd.v[2] * (float)(1.0 / clipSpaceBeamEnd.v[3]);
+    v13 = 1.0f / clipSpaceBeamEnd.v[3];
+    clipSpaceBeamEndDivided.v[0] = clipSpaceBeamEnd.v[0] * v13;
+    clipSpaceBeamEndDivided.v[1] = clipSpaceBeamEnd.v[1] * v13;
+    clipSpaceBeamEndDivided.v[2] = clipSpaceBeamEnd.v[2] * v13;
     clipSpaceBeamEndDivided.v[3] = 1.0f;
     clipSpaceFlatDelta.v[0] = clipSpaceBeamEndDivided.v[0] - clipSpaceBeamBeginDivided.v[0];
     clipSpaceFlatDelta.v[1] = clipSpaceBeamEndDivided.v[1] - clipSpaceBeamBeginDivided.v[1];
-    clipSpaceFlatDelta.v[2] = clipSpaceBeamEndDivided.v[2] - clipSpaceBeamBeginDivided.v[2];
-    clipSpaceFlatDelta.v[3] = 1.0 - clipSpaceBeamBeginDivided.v[3];
-    *(_QWORD *)clipSpaceFlatDelta.v &= *(_QWORD *)g_keepXYW.v;
-    *(_QWORD *)&clipSpaceFlatDelta.unitVec[2].packed &= *(_QWORD *)&g_keepXYW.unitVec[2].packed;
-    v10.v[0] = (float)((float)((float)(clipSpaceFlatDelta.v[0] * invClipMtx->x.v[0])
-        + (float)(clipSpaceFlatDelta.v[1] * invClipMtx->y.v[0]))
-        + (float)(clipSpaceFlatDelta.v[2] * invClipMtx->z.v[0]))
-        + (float)(clipSpaceFlatDelta.v[3] * invClipMtx->w.v[0]);
-    v10.v[1] = (float)((float)((float)(clipSpaceFlatDelta.v[0] * invClipMtx->x.v[1])
-        + (float)(clipSpaceFlatDelta.v[1] * invClipMtx->y.v[1]))
-        + (float)(clipSpaceFlatDelta.v[2] * invClipMtx->z.v[1]))
-        + (float)(clipSpaceFlatDelta.v[3] * invClipMtx->w.v[1]);
-    v10.v[2] = (float)((float)((float)(clipSpaceFlatDelta.v[0] * invClipMtx->x.v[2])
-        + (float)(clipSpaceFlatDelta.v[1] * invClipMtx->y.v[2]))
-        + (float)(clipSpaceFlatDelta.v[2] * invClipMtx->z.v[2]))
-        + (float)(clipSpaceFlatDelta.v[3] * invClipMtx->w.v[2]);
-    v10.v[3] = (float)((float)((float)(clipSpaceFlatDelta.v[0] * invClipMtx->x.v[3])
-        + (float)(clipSpaceFlatDelta.v[1] * invClipMtx->y.v[3]))
-        + (float)(clipSpaceFlatDelta.v[2] * invClipMtx->z.v[3]))
-        + (float)(clipSpaceFlatDelta.v[3] * invClipMtx->w.v[3]);
-    worldSpaceFlatDelta = v10;
-    *(_QWORD *)outFlatDelta->v = *(_QWORD *)g_keepXYZ.v & *(_QWORD *)v10.v;
-    *(_QWORD *)&outFlatDelta->unitVec[2].packed = *(_QWORD *)&g_keepXYZ.unitVec[2].packed
-        & *(_QWORD *)&worldSpaceFlatDelta.unitVec[2].packed;
-    v8 = *outFlatDelta;
-    if (Vec4LengthSq(v8.v) < 0.000002)
+    clipSpaceFlatDelta.v[2] = 0.0f;
+    clipSpaceFlatDelta.v[3] = 0.0f;
+    v10.v[0] = (clipSpaceFlatDelta.v[0] * invClipMtx->x.v[0]) + (clipSpaceFlatDelta.v[1] * invClipMtx->y.v[0]);
+    v10.v[1] = (clipSpaceFlatDelta.v[0] * invClipMtx->x.v[1]) + (clipSpaceFlatDelta.v[1] * invClipMtx->y.v[1]);
+    v10.v[2] = (clipSpaceFlatDelta.v[0] * invClipMtx->x.v[2]) + (clipSpaceFlatDelta.v[1] * invClipMtx->y.v[2]);
+    v10.v[3] = 0.0f;
+    *outFlatDelta = v10;
+    const float flatLenSq = v10.v[0] * v10.v[0] + v10.v[1] * v10.v[1] + v10.v[2] * v10.v[2];
+    if (flatLenSq < 0.000002f)
         return 0;
-    v7 = 1.0
-        / sqrtf(
-            (float)((float)((float)(outFlatDelta->v[0] * outFlatDelta->v[0])
-                + (float)(outFlatDelta->v[1] * outFlatDelta->v[1]))
-                + (float)(outFlatDelta->v[2] * outFlatDelta->v[2]))
-            + (float)(outFlatDelta->v[3] * outFlatDelta->v[3]));
-    outFlatDelta->v[0] = outFlatDelta->v[0] * v7;
-    outFlatDelta->v[1] = outFlatDelta->v[1] * v7;
-    outFlatDelta->v[2] = outFlatDelta->v[2] * v7;
-    outFlatDelta->v[3] = outFlatDelta->v[3] * v7;
+    v7 = 1.0f / sqrtf(flatLenSq);
+    outFlatDelta->v[0] = v10.v[0] * v7;
+    outFlatDelta->v[1] = v10.v[1] * v7;
+    outFlatDelta->v[2] = v10.v[2] * v7;
+    outFlatDelta->v[3] = 0.0f;
     return 1;
 }
 
@@ -1248,108 +1151,29 @@ bool __cdecl Vec4HomogenousClipBothZ(float4 *pt0, float4 *pt1)
 
 bool __cdecl Vec4HomogenousClipZW(float4 *pt0, float4 *pt1, const float4 *coeffZW)
 {
-    float v4; // [esp+4h] [ebp-D0h]
-    float v5; // [esp+8h] [ebp-CCh]
-    float v6; // [esp+Ch] [ebp-C8h]
-    float v7; // [esp+10h] [ebp-C4h]
-    int v8; // [esp+14h] [ebp-C0h]
-    int v9; // [esp+18h] [ebp-BCh]
-    int v10; // [esp+1Ch] [ebp-B8h]
-    int v11; // [esp+20h] [ebp-B4h]
-    int v12; // [esp+24h] [ebp-B0h]
-    int v13; // [esp+28h] [ebp-ACh]
-    int v14; // [esp+2Ch] [ebp-A8h]
-    int v15; // [esp+30h] [ebp-A4h]
-    __int64 dist1Cmp; // [esp+3Ch] [ebp-98h]
-    __int64 dist1Cmp_8; // [esp+44h] [ebp-90h]
-    __int64 clipped; // [esp+50h] [ebp-84h]
-    __int64 clipped_8; // [esp+58h] [ebp-7Ch]
-    __int64 dist1Sel1; // [esp+70h] [ebp-64h]
-    __int64 dist1Sel1_8; // [esp+78h] [ebp-5Ch]
-    float dist1_12; // [esp+8Ch] [ebp-48h]
-    __int64 dist0Cmp; // [esp+90h] [ebp-44h]
-    __int64 dist0Cmp_8; // [esp+98h] [ebp-3Ch]
-    float dist0_12; // [esp+ACh] [ebp-28h]
-    float alpha; // [esp+B0h] [ebp-24h]
-    float alpha_4; // [esp+B4h] [ebp-20h]
-    float alpha_8; // [esp+B8h] [ebp-1Ch]
-    float alpha_12; // [esp+BCh] [ebp-18h]
-    __int64 dist1Sel0_8; // [esp+C8h] [ebp-Ch]
-
-    dist0_12 = (float)((float)((float)(coeffZW->v[0] * pt0->v[0]) + (float)(coeffZW->v[1] * pt0->v[1])) + (float)(coeffZW->v[2] * pt0->v[2])) + (float)(coeffZW->v[3] * pt0->v[3]);
-    dist1_12 = (float)((float)((float)(coeffZW->v[0] * pt1->v[0]) + (float)(coeffZW->v[1] * pt1->v[1])) + (float)(coeffZW->v[2] * pt1->v[2])) + (float)(coeffZW->v[3] * pt1->v[3]);
-    if ( dist0_12 >= 0.0 )
-        v15 = 0;
-    else
-        v15 = -1;
-    LODWORD(dist0Cmp) = v15;
-    if ( dist0_12 >= 0.0 )
-        v14 = 0;
-    else
-        v14 = -1;
-    HIDWORD(dist0Cmp) = v14;
-    if ( dist0_12 >= 0.0 )
-        v13 = 0;
-    else
-        v13 = -1;
-    LODWORD(dist0Cmp_8) = v13;
-    if ( dist0_12 >= 0.0 )
-        v12 = 0;
-    else
-        v12 = -1;
-    HIDWORD(dist0Cmp_8) = v12;
-    alpha = dist0_12 - dist1_12;
-    alpha_4 = dist0_12 - dist1_12;
-    alpha_8 = dist0_12 - dist1_12;
-    alpha_12 = dist0_12 - dist1_12;
-    if ( dist1_12 >= 0.0 )
-        v11 = 0;
-    else
-        v11 = -1;
-    LODWORD(dist1Cmp) = v11;
-    if ( dist1_12 >= 0.0 )
-        v10 = 0;
-    else
-        v10 = -1;
-    HIDWORD(dist1Cmp) = v10;
-    if ( dist1_12 >= 0.0 )
-        v9 = 0;
-    else
-        v9 = -1;
-    LODWORD(dist1Cmp_8) = v9;
-    if ( dist1_12 >= 0.0 )
-        v8 = 0;
-    else
-        v8 = -1;
-    HIDWORD(dist1Cmp_8) = v8;
-    if ( alpha == 0.0 )
-        v7 = FLT_MAX;
-    else
-        v7 = I_fres(alpha);
-    if ( alpha_4 == 0.0 )
-        v6 = FLT_MAX;
-    else
-        v6 = I_fres(alpha_4);
-    if ( alpha_8 == 0.0 )
-        v5 = FLT_MAX;
-    else
-        v5 = I_fres(alpha_8);
-    if ( alpha_12 == 0.0 )
-        v4 = FLT_MAX;
-    else
-        v4 = I_fres(alpha_12);
-    *(float *)&clipped = (float)((float)(dist0_12 * v7) * (float)(pt1->v[0] - pt0->v[0])) + pt0->v[0];
-    *((float *)&clipped + 1) = (float)((float)(dist0_12 * v6) * (float)(pt1->v[1] - pt0->v[1])) + pt0->v[1];
-    *(float *)&clipped_8 = (float)((float)(dist0_12 * v5) * (float)(pt1->v[2] - pt0->v[2])) + pt0->v[2];
-    *((float *)&clipped_8 + 1) = (float)((float)(dist0_12 * v4) * (float)(pt1->v[3] - pt0->v[3])) + pt0->v[3];
-    dist1Sel0_8 = *(_QWORD *)&pt0->unitVec[2].packed & dist1Cmp_8 | clipped_8 & ~dist1Cmp_8;
-    dist1Sel1 = clipped & dist1Cmp | *(_QWORD *)pt1->v & ~dist1Cmp;
-    dist1Sel1_8 = clipped_8 & dist1Cmp_8 | *(_QWORD *)&pt1->unitVec[2].packed & ~dist1Cmp_8;
-    *(_QWORD *)pt0->v = (*(_QWORD *)pt0->v & dist1Cmp | clipped & ~dist1Cmp) & dist0Cmp | *(_QWORD *)pt0->v & ~dist0Cmp;
-    *(_QWORD *)&pt0->unitVec[2].packed = dist1Sel0_8 & dist0Cmp_8 | *(_QWORD *)&pt0->unitVec[2].packed & ~dist0Cmp_8;
-    *(_QWORD *)pt1->v = *(_QWORD *)pt1->v & dist0Cmp | dist1Sel1 & ~dist0Cmp;
-    *(_QWORD *)&pt1->unitVec[2].packed = *(_QWORD *)&pt1->unitVec[2].packed & dist0Cmp_8 | dist1Sel1_8 & ~dist0Cmp_8;
-    return (v11 & v15) == 0;
+    const float dist0 = coeffZW->v[0] * pt0->v[0] + coeffZW->v[1] * pt0->v[1] + coeffZW->v[2] * pt0->v[2] + coeffZW->v[3] * pt0->v[3];
+    const float dist1 = coeffZW->v[0] * pt1->v[0] + coeffZW->v[1] * pt1->v[1] + coeffZW->v[2] * pt1->v[2] + coeffZW->v[3] * pt1->v[3];
+    if ( dist0 < 0.0f )
+    {
+        if ( dist1 < 0.0f )
+            return false;
+        const float denom = dist0 - dist1;
+        const float t = dist0 * ((denom == 0.0f) ? FLT_MAX : (1.0f / denom));
+        pt0->v[0] += t * (pt1->v[0] - pt0->v[0]);
+        pt0->v[1] += t * (pt1->v[1] - pt0->v[1]);
+        pt0->v[2] += t * (pt1->v[2] - pt0->v[2]);
+        pt0->v[3] += t * (pt1->v[3] - pt0->v[3]);
+    }
+    else if ( dist1 < 0.0f )
+    {
+        const float denom = dist0 - dist1;
+        const float t = dist0 * ((denom == 0.0f) ? FLT_MAX : (1.0f / denom));
+        pt1->v[0] = pt0->v[0] + t * (pt1->v[0] - pt0->v[0]);
+        pt1->v[1] = pt0->v[1] + t * (pt1->v[1] - pt0->v[1]);
+        pt1->v[2] = pt0->v[2] + t * (pt1->v[2] - pt0->v[2]);
+        pt1->v[3] = pt0->v[3] + t * (pt1->v[3] - pt0->v[3]);
+    }
+    return true;
 }
 
 double __cdecl I_fres(float val)

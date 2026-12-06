@@ -905,7 +905,11 @@ void GlassRenderer::Update(int threadId)
 
     // Acquire renderer spin lock
     while (_InterlockedCompareExchange(&rendererLock.lock, 1, 0))
-        ;
+    {
+#if defined(__aarch64__) && !defined(_MSC_VER)
+        __asm__ volatile("yield");
+#endif
+    }
 
     if (!threadId)
     {
@@ -1045,13 +1049,21 @@ void GlassRenderer::GenerateVerts(int localClientNum, unsigned int viewIndex, un
         __debugbreak();
 
 
+#ifndef KISAK_NX
     char *Name = va("Glass.GenVerts(c=%d v=%d t=%d)", localClientNum, viewIndex, threadId);
     PROF_SCOPED_RUNTIME_NAME(Name);
+#else
+    PROF_SCOPED("Glass.GenVerts");
+#endif
 
 
     // Acquire renderer lock
     while (_InterlockedCompareExchange(&rendererLock.lock, 1, 0))
-        ;
+    {
+#if defined(__aarch64__) && !defined(_MSC_VER)
+        __asm__ volatile("yield");
+#endif
+    }
 
 
     // Determine if this is the first view

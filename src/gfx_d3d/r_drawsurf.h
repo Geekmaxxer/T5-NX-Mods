@@ -52,6 +52,7 @@ void __cdecl R_BeginMarkMeshVerts();
 void __cdecl R_EndMarkMeshVerts();
 char __cdecl R_ReserveCodeMeshIndices(int indexCount, r_double_index_t **indicesOut);
 char __cdecl R_ReserveCodeMeshVerts(int vertCount, unsigned __int16 *baseVertex);
+bool __cdecl R_ReserveCodeMeshQuad(GfxPackedVertex **outVerts, r_double_index_t **outIndices, unsigned __int16 *outBaseVertex);
 char __cdecl R_ReserveCodeMeshArgs(int argCount, unsigned int *argOffsetOut);
 char __cdecl R_ReserveMarkMeshIndices(int indexCount, r_double_index_t **indicesOut);
 char __cdecl R_ReserveMarkMeshVerts(int vertCount, unsigned __int16 *baseVertex);

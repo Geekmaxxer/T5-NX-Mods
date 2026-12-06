@@ -40,59 +40,15 @@ char __cdecl R_ReserveMeshIndices(GfxMeshData *mesh, int indexCount, r_double_in
 {
     unsigned int usedCodeMeshIndexCount; // [esp+0h] [ebp-4h]
 
-    if ( indexCount < 0
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp",
-                    65,
-                    0,
-                    "%s\n\t(indexCount) = %i",
-                    "(indexCount >= 0)",
-                    indexCount) )
-    {
-        __debugbreak();
-    }
-    if ( (indexCount & 1) != 0
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp",
-                    66,
-                    0,
-                    "%s\n\t(indexCount) = %i",
-                    "(!(indexCount & 1))",
-                    indexCount) )
-    {
-        __debugbreak();
-    }
-    if ( !indicesOut
-        && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp", 67, 0, "%s", "indicesOut") )
-    {
-        __debugbreak();
-    }
-    if ( mesh->indexCount > mesh->totalIndexCount
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp",
-                    68,
-                    0,
-                    "%s",
-                    "mesh->indexCount <= mesh->totalIndexCount") )
-    {
-        __debugbreak();
-    }
+    iassert(indexCount >= 0);
+    iassert(!(indexCount & 1));
+    iassert(indicesOut);
+    iassert(mesh->indexCount <= mesh->totalIndexCount);
     usedCodeMeshIndexCount = mesh->indexCount;
     if ( indexCount + usedCodeMeshIndexCount > mesh->totalIndexCount )
         return 0;
     mesh->indexCount = indexCount + usedCodeMeshIndexCount;
     *indicesOut = (r_double_index_t *)&mesh->indices[usedCodeMeshIndexCount];
-    if ( ((unsigned int)*indicesOut & 3) != 0
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp",
-                    84,
-                    0,
-                    "%s\n\t((uint)(*indicesOut)) = %i",
-                    "(!((uint)(*indicesOut) & 3))",
-                    *indicesOut) )
-    {
-        __debugbreak();
-    }
     return 1;
 }
 
@@ -101,30 +57,19 @@ char __cdecl R_ReserveMeshVerts(GfxMeshData *mesh, int vertCount, unsigned __int
     GfxVertexBufferState *codeMeshVb; // [esp+4h] [ebp-Ch]
     unsigned int usedCodeMeshVertBytes; // [esp+8h] [ebp-8h]
 
-    if ( vertCount < 0
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp",
-                    96,
-                    0,
-                    "%s\n\t(vertCount) = %i",
-                    "(vertCount >= 0)",
-                    vertCount) )
-    {
-        __debugbreak();
-    }
-    if ( !baseVertex
-        && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp", 97, 0, "%s", "baseVertex") )
-    {
-        __debugbreak();
-    }
+    iassert(vertCount >= 0);
+    iassert(baseVertex);
     codeMeshVb = &mesh->vb;
     if ( !mesh->vb.verts )
         return 0;
     usedCodeMeshVertBytes = codeMeshVb->used;
-    codeMeshVb->used += mesh->vertSize * vertCount;
-    if ( mesh->vb.used > mesh->vb.total )
+    const unsigned int vertSize = mesh->vertSize;
+    const unsigned int nextUsed = usedCodeMeshVertBytes + vertSize * (unsigned int)vertCount;
+    codeMeshVb->used = nextUsed;
+    if ( nextUsed > (unsigned int)mesh->vb.total )
         return 0;
-    *baseVertex = usedCodeMeshVertBytes / mesh->vertSize;
+    *baseVertex = (vertSize == 32u) ? (unsigned __int16)(usedCodeMeshVertBytes >> 5)
+                                    : (unsigned __int16)(usedCodeMeshVertBytes / vertSize);
     return 1;
 }
 

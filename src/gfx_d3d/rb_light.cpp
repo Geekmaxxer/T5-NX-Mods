@@ -420,6 +420,67 @@ void __cdecl R_DecodeLightGridColors(
     R_DecodeLightGridColorsScaled(colors, decodedColors, kScaleY);
 }
 
+static inline void R_SumLightGridColorsWeighted(
+                const GfxCompressedLightGridColors * __restrict__ colors,
+                float weight,
+                float outSum[3])
+{
+    constexpr float kScaleY     = 31.875f / (4095.0f * 4095.0f);
+    constexpr float kFourOver63 = 4.0f / 63.0f;
+    constexpr float kTwoOver63  = 2.0f / 63.0f;
+    const float scaleY = kScaleY * weight;
+#ifdef __aarch64__
+    const float32x4_t vScaleY = vdupq_n_f32(scaleY);
+    const float32x4_t v4o63   = vdupq_n_f32(kFourOver63);
+    const float32x4_t v2o63   = vdupq_n_f32(kTwoOver63);
+    const float32x4_t v63     = vdupq_n_f32(63.0f);
+    float32x4_t accR = vdupq_n_f32(0.0f);
+    float32x4_t accG = vdupq_n_f32(0.0f);
+    float32x4_t accB = vdupq_n_f32(0.0f);
+    for ( int i = 0; i < 56; i += 4 )
+    {
+        uint32_t yArr[4], uArr[4], wArr[4];
+        for ( int k = 0; k < 4; ++k )
+        {
+            const unsigned int c0 = colors->rgb[i + k][0];
+            const unsigned int packed = ((unsigned int)colors->rgb[i + k][2] << 16)
+                                      | ((unsigned int)colors->rgb[i + k][1] << 8)
+                                      | c0;
+            yArr[k] = (packed >> 12) & 0xFFFu;
+            uArr[k] = (packed >> 6) & 0x3Fu;
+            wArr[k] = c0 & 0x3Fu;
+        }
+        const float32x4_t vfY = vcvtq_f32_u32(vld1q_u32(yArr));
+        const float32x4_t vfU = vcvtq_f32_u32(vld1q_u32(uArr));
+        const float32x4_t vfW = vcvtq_f32_u32(vld1q_u32(wArr));
+        const float32x4_t vYa = vmulq_f32(vmulq_f32(vfY, vfY), vScaleY);
+        accR = vfmaq_f32(accR, vmulq_f32(vfU, v4o63), vYa);
+        accG = vfmaq_f32(accG, vmulq_f32(vsubq_f32(vsubq_f32(v63, vfU), vfW), v2o63), vYa);
+        accB = vfmaq_f32(accB, vmulq_f32(vfW, v4o63), vYa);
+    }
+    outSum[0] += vaddvq_f32(accR);
+    outSum[1] += vaddvq_f32(accG);
+    outSum[2] += vaddvq_f32(accB);
+#else
+    float sumR = 0.0f, sumG = 0.0f, sumB = 0.0f;
+    for ( int i = 0; i < 56; ++i )
+    {
+        const unsigned int x = colors->rgb[i][0];
+        const unsigned int packed = ((unsigned int)colors->rgb[i][2] << 16) | x | ((unsigned int)colors->rgb[i][1] << 8);
+        const float Y = (float)((packed >> 12) & 0xFFFu);
+        const float Ya = (Y * Y) * scaleY;
+        const float u = (float)((packed >> 6) & 0x3Fu);
+        const float w = (float)(x & 0x3Fu);
+        sumR += (u * kFourOver63) * Ya;
+        sumG += ((63.0f - u - w) * kTwoOver63) * Ya;
+        sumB += (w * kFourOver63) * Ya;
+    }
+    outSum[0] += sumR;
+    outSum[1] += sumG;
+    outSum[2] += sumB;
+#endif
+}
+
 void __cdecl R_DecodeLightGridColorsWeighted(
                 const GfxCompressedLightGridColors *colors,
                 GfxDecodedLightGridColors *decodedColors,
@@ -488,12 +549,13 @@ unsigned __int8 __cdecl R_LightGridLookup(
     float quadWeight; // [esp+78h] [ebp-10h]
     bool suppressEntryLog[8]; // [esp+7Ch] [ebp-Ch] BYREF
 
-    v8 = floor(*samplePos);
+    v8 = floorf(*samplePos);
     pos[0] = ((int)v8 + 0x20000) >> 5;
-    v7 = floor(samplePos[1]);
+    v7 = floorf(samplePos[1]);
     pos[1] = ((int)v7 + 0x20000) >> 5;
-    v6 = floor(samplePos[2]);
+    v6 = floorf(samplePos[2]);
     pos[2] = ((int)v6 + 0x20000) >> 6;
+#ifndef NDEBUG
     if ((lightGrid->rowAxis || lightGrid->colAxis != 1)
         && (lightGrid->rowAxis != 1 || lightGrid->colAxis)
         && !Assert_MyHandler(
@@ -505,17 +567,21 @@ unsigned __int8 __cdecl R_LightGridLookup(
     {
         __debugbreak();
     }
-    axisLerp[0] = (samplePos[lightGrid->rowAxis] - -131072.0) * 0.03125 - (double)pos[lightGrid->rowAxis];
-    axisLerp[1] = (samplePos[lightGrid->colAxis] - -131072.0) * 0.03125 - (double)pos[lightGrid->colAxis];
-    axisLerp[2] = (samplePos[2] - -131072.0) * 0.015625 - (double)pos[2];
-    quadWeight = (float)(1.0 - axisLerp[1]) * (float)(1.0 - axisLerp[2]);
-    *cornerWeight = (float)(1.0 - axisLerp[0]) * quadWeight;
+#endif
+    axisLerp[0] = (samplePos[lightGrid->rowAxis] + 131072.0f) * 0.03125f - (float)pos[lightGrid->rowAxis];
+    axisLerp[1] = (samplePos[lightGrid->colAxis] + 131072.0f) * 0.03125f - (float)pos[lightGrid->colAxis];
+    axisLerp[2] = (samplePos[2] + 131072.0f) * 0.015625f - (float)pos[2];
+    const float invLerp0 = 1.0f - axisLerp[0];
+    const float invLerp1 = 1.0f - axisLerp[1];
+    const float invLerp2 = 1.0f - axisLerp[2];
+    quadWeight = invLerp1 * invLerp2;
+    *cornerWeight = invLerp0 * quadWeight;
     cornerWeight[4] = quadWeight * axisLerp[0];
-    quadWeight = (float)(1.0 - axisLerp[1]) * axisLerp[2];
-    cornerWeight[1] = (float)(1.0 - axisLerp[0]) * quadWeight;
+    quadWeight = invLerp1 * axisLerp[2];
+    cornerWeight[1] = invLerp0 * quadWeight;
     cornerWeight[5] = quadWeight * axisLerp[0];
-    quadWeight = (float)(1.0 - axisLerp[2]) * axisLerp[1];
-    cornerWeight[2] = (float)(1.0 - axisLerp[0]) * quadWeight;
+    quadWeight = invLerp2 * axisLerp[1];
+    cornerWeight[2] = invLerp0 * quadWeight;
     cornerWeight[6] = quadWeight * axisLerp[0];
     quadWeight = axisLerp[1] * axisLerp[2];
     cornerWeight[3] = (float)(1.0 - axisLerp[0]) * (float)(axisLerp[1] * axisLerp[2]);
@@ -1253,13 +1319,8 @@ void __cdecl R_GetAverageLightingAtPoint(const float *samplePos, float *outColor
     float v2; // [esp+60h] [ebp-7D8h]
     unsigned __int16 colorsIndex; // [esp+66h] [ebp-7D2h]
     unsigned int k; // [esp+68h] [ebp-7D0h]
-    int m; // [esp+6Ch] [ebp-7CCh]
-    int j; // [esp+70h] [ebp-7C8h]
     unsigned int i; // [esp+74h] [ebp-7C4h]
-    GfxDecodedLightGridColors decodedColors; // [esp+78h] [ebp-7C0h] BYREF
-    GfxDecodedLightGridColors accumulatedColors; // [esp+3F8h] [ebp-440h] BYREF
     GfxCompressedLightGridColors *remoteColors; // [esp+77Ch] [ebp-BCh]
-    GfxCompressedLightGridColors *colors; // [esp+780h] [ebp-B8h]
     float average[4]; // [esp+784h] [ebp-B4h] BYREF
     float cornerWeight[8]; // [esp+794h] [ebp-A4h] BYREF
     const GfxLightGridEntry *entry; // [esp+7B4h] [ebp-84h]
@@ -1336,32 +1397,19 @@ LABEL_4:
     }
     if ( sampleCount )
     {
-        weightNormalizeScale = 1.0 / maxWeight;
-        remoteColors = &rgp.world->lightGrid.colors[sampleColors[0]];
-        colors = remoteColors;
-        R_DecodeLightGridColorsWeighted(remoteColors, &accumulatedColors, sampleWeight[0] * (float)(1.0 / maxWeight));
-        for ( i = 1; i < sampleCount; ++i )
+        weightNormalizeScale = 1.0f / maxWeight;
+        average[0] = 0.0f;
+        average[1] = 0.0f;
+        average[2] = 0.0f;
+        for ( i = 0; i < sampleCount; ++i )
         {
             remoteColors = &rgp.world->lightGrid.colors[sampleColors[i]];
-            colors = remoteColors;
-            R_DecodeLightGridColorsWeighted(remoteColors, &decodedColors, sampleWeight[i] * weightNormalizeScale);
-            for ( j = 0; j < 56; ++j )
-            {
-                accumulatedColors.rgb[j][0] = accumulatedColors.rgb[j][0] + decodedColors.rgb[j][0];
-                accumulatedColors.rgb[j][1] = accumulatedColors.rgb[j][1] + decodedColors.rgb[j][1];
-                accumulatedColors.rgb[j][2] = accumulatedColors.rgb[j][2] + decodedColors.rgb[j][2];
-            }
+            R_SumLightGridColorsWeighted(remoteColors, sampleWeight[i] * weightNormalizeScale, average);
         }
-        memset(average, 0, sizeof(average));
-        for ( m = 0; m < 56; ++m )
-        {
-            average[0] = average[0] + accumulatedColors.rgb[m][0];
-            average[1] = average[1] + accumulatedColors.rgb[m][1];
-            average[2] = average[2] + accumulatedColors.rgb[m][2];
-        }
-        colorWithSunAlpha[0] = average[0] / 56.0;
-        colorWithSunAlpha[1] = average[1] / 56.0;
-        colorWithSunAlpha[2] = average[2] / 56.0;
+        constexpr float kInv56 = 1.0f / 56.0f;
+        colorWithSunAlpha[0] = average[0] * kInv56;
+        colorWithSunAlpha[1] = average[1] * kInv56;
+        colorWithSunAlpha[2] = average[2] * kInv56;
         colorWithSunAlpha[3] = primaryWeight;
     }
     else
@@ -1387,21 +1435,14 @@ LABEL_35:
 void __cdecl R_GetAverageSecondaryLightingAtPoint(const float *samplePos, float *outColor)
 {
     float v2; // [esp+8h] [ebp-7ECh]
-    float *v3; // [esp+Ch] [ebp-7E8h]
-    float *v4; // [esp+10h] [ebp-7E4h]
-    float *v5; // [esp+18h] [ebp-7DCh]
     float v6; // [esp+48h] [ebp-7ACh]
     unsigned __int16 colorsIndex; // [esp+4Eh] [ebp-7A6h]
     unsigned int k; // [esp+50h] [ebp-7A4h]
-    int m; // [esp+54h] [ebp-7A0h]
-    int j; // [esp+58h] [ebp-79Ch]
-    GfxDecodedLightGridColors decodedColors; // [esp+5Ch] [ebp-798h] BYREF
     GfxCompressedLightGridColors *colors; // [esp+3DCh] [ebp-418h]
     unsigned int i; // [esp+3E0h] [ebp-414h]
     const GfxLightGridEntry *entry; // [esp+3E4h] [ebp-410h]
     unsigned int cornerIndex; // [esp+3E8h] [ebp-40Ch]
     float cornerWeight[8]; // [esp+3ECh] [ebp-408h] BYREF
-    GfxDecodedLightGridColors accumulatedColors; // [esp+40Ch] [ebp-3E8h] BYREF
     unsigned __int16 sampleColors[8]; // [esp+790h] [ebp-64h]
     float weightNormalizeScale; // [esp+7A4h] [ebp-50h]
     float maxWeight; // [esp+7A8h] [ebp-4Ch]
@@ -1446,38 +1487,22 @@ LABEL_2:
     {
         __debugbreak();
     }
-    memset(&accumulatedColors, 0, sizeof(accumulatedColors));
-    if ( maxWeight <= 0.0 )
+    if ( maxWeight <= 0.0f )
         v2 = 0.0f;
     else
-        v2 = 1.0 / maxWeight;
+        v2 = 1.0f / maxWeight;
     weightNormalizeScale = v2;
+    outColor[0] = 0.0f;
+    outColor[1] = 0.0f;
+    outColor[2] = 0.0f;
     for ( i = 0; i < sampleCount; ++i )
     {
         colors = &rgp.world->lightGrid.colors[sampleColors[i]];
-        R_DecodeLightGridColorsWeighted(colors, &decodedColors, sampleWeight[i] * weightNormalizeScale);
-        for ( j = 0; j < 56; ++j )
-        {
-            v4 = accumulatedColors.rgb[j];
-            v5 = decodedColors.rgb[j];
-            *v4 = *v5 + *v4;
-            v4[1] = v5[1] + v4[1];
-            v4[2] = v5[2] + v4[2];
-        }
+        R_SumLightGridColorsWeighted(colors, sampleWeight[i] * weightNormalizeScale, outColor);
     }
-    *outColor = 0.0f;
-    outColor[1] = 0.0f;
-    outColor[2] = 0.0f;
-    for ( m = 0; m < 56; ++m )
-    {
-        v3 = accumulatedColors.rgb[m];
-        *outColor = *v3 + *outColor;
-        outColor[1] = v3[1] + outColor[1];
-        outColor[2] = v3[2] + outColor[2];
-    }
-    *outColor = 0.017857144 * *outColor;
-    outColor[1] = 0.017857144 * outColor[1];
-    outColor[2] = 0.017857144 * outColor[2];
+    *outColor = 0.017857144f * *outColor;
+    outColor[1] = 0.017857144f * outColor[1];
+    outColor[2] = 0.017857144f * outColor[2];
 }
 
 void __cdecl R_SetLightGridSampleDeltas(int rowStride, int sliceStride)

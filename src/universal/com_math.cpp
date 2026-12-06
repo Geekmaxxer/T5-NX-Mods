@@ -1540,6 +1540,7 @@ void __cdecl UnitQuatToAxis(const float *quat, float (*axis)[3])
     float xx; // [esp+4Ch] [ebp-8h]
     float xw; // [esp+50h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( !Vec4IsNormalized(quat) )
     {
         v2 = va("%g %g %g %g", *quat, quat[1], quat[2], quat[3]);
@@ -1552,6 +1553,7 @@ void __cdecl UnitQuatToAxis(const float *quat, float (*axis)[3])
                         v2) )
             __debugbreak();
     }
+#endif
     scaledX = *quat + *quat;
     xx = scaledX * *quat;
     xy = scaledX * quat[1];
@@ -1564,21 +1566,22 @@ void __cdecl UnitQuatToAxis(const float *quat, float (*axis)[3])
     scaledZ = quat[2] + quat[2];
     zw = scaledZ * quat[3];
     zz = scaledZ * quat[2];
-    (*axis)[0] = 1.0 - (float)(yy + zz);
+    (*axis)[0] = 1.0f - (yy + zz);
     (*axis)[1] = xy + zw;
     (*axis)[2] = xz - yw;
     (*axis)[3] = xy - zw;
-    (*axis)[4] = 1.0 - (float)(xx + zz);
+    (*axis)[4] = 1.0f - (xx + zz);
     (*axis)[5] = yz + xw;
     (*axis)[6] = xz + yw;
     (*axis)[7] = yz - xw;
-    (*axis)[8] = 1.0 - (float)(xx + yy);
+    (*axis)[8] = 1.0f - (xx + yy);
 }
 
 void __cdecl UnitQuatToForward(const float *quat, float *forward)
 {
     const char *v2; // eax
 
+#ifndef NDEBUG
     if ( !Vec4IsNormalized(quat) )
     {
         v2 = va("%g %g %g %g", *quat, quat[1], quat[2], quat[3]);
@@ -1591,9 +1594,10 @@ void __cdecl UnitQuatToForward(const float *quat, float *forward)
                         v2) )
             __debugbreak();
     }
-    *forward = 1.0 - (float)((float)((float)(quat[1] * quat[1]) + (float)(quat[2] * quat[2])) * 2.0);
-    forward[1] = (float)((float)(*quat * quat[1]) + (float)(quat[2] * quat[3])) * 2.0;
-    forward[2] = (float)((float)(*quat * quat[2]) - (float)(quat[1] * quat[3])) * 2.0;
+#endif
+    *forward = 1.0f - ((quat[1] * quat[1] + quat[2] * quat[2]) * 2.0f);
+    forward[1] = (*quat * quat[1] + quat[2] * quat[3]) * 2.0f;
+    forward[2] = (*quat * quat[2] - quat[1] * quat[3]) * 2.0f;
 }
 
 void __cdecl QuatMultiplyInverse(const float *in1, const float *in2, float *out)
@@ -3667,7 +3671,7 @@ float Vec3Normalize(float *v)
         float ilength; // [esp+Ch] [ebp-8h]
         float length; // [esp+10h] [ebp-4h]
 
-        length = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        length = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 
 #ifdef KISAK_SP
         if (!(-length >= 0.0f))
@@ -3695,7 +3699,7 @@ float __cdecl Vec2Normalize(float *v)
         float ilength; // [esp+Ch] [ebp-8h]
         float length; // [esp+10h] [ebp-4h]
 
-        length = sqrt(v[0] * v[0] + v[1] * v[1]);
+        length = sqrtf(v[0] * v[0] + v[1] * v[1]);
 
         if (length > 0.0f)
                 ilength = 1.0f / length;
@@ -3791,12 +3795,8 @@ float __cdecl Vec3NormalizeTo(const vec3r v, vec3r out)
     float length; // [esp+10h] [ebp-4h]
 
     length = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    v4 = sqrt(length);
-    if (-v4 < 0.0)
-        v3 = v4;
-    else
-        v3 = 1.0;
-    ilength = 1.0 / v3;
+    v4 = sqrtf(length);
+    ilength = (v4 > 0.0f) ? (1.0f / v4) : 1.0f;
 
     out[0] = v[0] * ilength;
     out[1] = v[1] * ilength;
@@ -3816,10 +3816,10 @@ float __cdecl Vec4Normalize(float *v)
     float length; // [esp+8h] [ebp-4h]
 
     length = *v * *v + v[1] * v[1] + v[2] * v[2] + v[3] * v[3];
-    v2 = sqrt(length);
-    if (v2 != 0.0)
+    v2 = sqrtf(length);
+    if (v2 != 0.0f)
     {
-        ilength = 1.0 / v2;
+        ilength = 1.0f / v2;
         *v = *v * ilength;
         v[1] = v[1] * ilength;
         v[2] = v[2] * ilength;

@@ -78,6 +78,12 @@ void __cdecl R_ShowTris(GfxCmdBufContext context, const GfxDrawSurfListInfo *inf
 
 void    R_DrawEmissive(const GfxViewInfo *viewInfo, GfxCmdBuf *cmdBuf)
 {
+    if (!viewInfo->drawList[DRAWLIST_EMISSIVE].drawSurfCount && !r_showTris->current.integer)
+    {
+        if ((viewInfo->sceneComposition.renderingMode & 7) == 0 && viewInfo->pointLightCount)
+            R_HW_DisableScissor(cmdBuf->device);
+        return;
+    }
     GfxCmdBufSourceState state; // [sp+50h] [-F00h] BYREF
 
     R_InitCmdBufSourceState(&state, &viewInfo->input, 1);
@@ -148,11 +154,39 @@ bool g_sceneDepthDirtyForIntZ = true;
 static constexpr uint8_t kDrawListUsesFloatZ = 1;
 static constexpr uint8_t kDrawListUsesResolvedPostSun = 2;
 
-static uint8_t R_GetTechSetCodeTexMask(const MaterialTechniqueSet *techSet)
+static uint8_t R_ScanTechCodeTexMask(const MaterialTechnique *tech)
+{
+    if (!tech)
+        return 0;
+    uint8_t mask = 0;
+    if (tech->flags & 1)
+        mask |= kDrawListUsesResolvedPostSun;
+    for (unsigned int p = 0; p < tech->passCount && mask != (kDrawListUsesFloatZ | kDrawListUsesResolvedPostSun); ++p)
+    {
+        const MaterialPass &pass = tech->passArray[p];
+        const unsigned int argCount = pass.perPrimArgCount + pass.perObjArgCount + pass.stableArgCount;
+        const MaterialShaderArgument *args = pass.localArgs;
+        if (!args)
+            continue;
+        for (unsigned int a = 0; a < argCount; ++a)
+        {
+            if (args[a].type == 4)
+            {
+                if (args[a].u.codeSampler == TEXTURE_SRC_CODE_FLOATZ)
+                    mask |= kDrawListUsesFloatZ;
+                else if (args[a].u.codeSampler == TEXTURE_SRC_CODE_RESOLVED_POST_SUN)
+                    mask |= kDrawListUsesResolvedPostSun;
+            }
+        }
+    }
+    return mask;
+}
+
+static uint8_t R_GetTechSetCodeTexMask(const MaterialTechniqueSet *techSet, unsigned __int8 baseTechType)
 {
     if (!techSet)
         return 0;
-    struct CacheEntry { const MaterialTechniqueSet *ts; uint8_t mask; };
+    struct CacheEntry { const MaterialTechniqueSet *ts; unsigned __int8 baseTech; uint8_t mask; };
     static CacheEntry s_cache[1024];
     static const GfxWorld *s_cachedWorld = nullptr;
     if (s_cachedWorld != rgp.world)
@@ -161,39 +195,52 @@ static uint8_t R_GetTechSetCodeTexMask(const MaterialTechniqueSet *techSet)
         s_cachedWorld = rgp.world;
         s_postEffectSrcClearedBlack = false;
     }
-    const uintptr_t h = ((uintptr_t)techSet >> 4) ^ ((uintptr_t)techSet >> 14);
+    const uintptr_t h = ((uintptr_t)techSet >> 4) ^ ((uintptr_t)techSet >> 14) ^ ((uintptr_t)baseTechType * 2654435761u);
     CacheEntry &slot = s_cache[h & 1023];
-    if (slot.ts == techSet)
+    if (slot.ts == techSet && slot.baseTech == baseTechType)
         return slot.mask;
 
+    // Inspect only the techniques actually reachable from baseTechType (matches R_GetTechType + R_GetPossibleTechniqueTypes).
     uint8_t mask = 0;
-    for (int t = 0; t < 130 && mask != (kDrawListUsesFloatZ | kDrawListUsesResolvedPostSun); ++t)
+    const uint8_t fullMask = kDrawListUsesFloatZ | kDrawListUsesResolvedPostSun;
+    switch (baseTechType)
     {
-        const MaterialTechnique *tech = techSet->techniques[t];
-        if (!tech)
-            continue;
-        if (tech->flags & 1)
-            mask |= kDrawListUsesResolvedPostSun;
-        for (unsigned int p = 0; p < tech->passCount && mask != (kDrawListUsesFloatZ | kDrawListUsesResolvedPostSun); ++p)
-        {
-            const MaterialPass &pass = tech->passArray[p];
-            const unsigned int argCount = pass.perPrimArgCount + pass.perObjArgCount + pass.stableArgCount;
-            const MaterialShaderArgument *args = pass.localArgs;
-            if (!args)
-                continue;
-            for (unsigned int a = 0; a < argCount; ++a)
-            {
-                if (args[a].type == 4)
-                {
-                    if (args[a].u.codeSampler == TEXTURE_SRC_CODE_FLOATZ)
-                        mask |= kDrawListUsesFloatZ;
-                    else if (args[a].u.codeSampler == TEXTURE_SRC_CODE_RESOLVED_POST_SUN)
-                        mask |= kDrawListUsesResolvedPostSun;
-                }
-            }
-        }
+        case 5u:
+            mask |= R_ScanTechCodeTexMask(techSet->techniques[5]);
+            if (mask != fullMask)
+                mask |= R_ScanTechCodeTexMask(techSet->techniques[7]);
+            break;
+        case 6u:
+            mask |= R_ScanTechCodeTexMask(techSet->techniques[6]);
+            if (mask != fullMask)
+                mask |= R_ScanTechCodeTexMask(techSet->techniques[8]);
+            break;
+        case 10u:
+            for (int t = 10; t <= 114 && mask != fullMask; ++t)
+                mask |= R_ScanTechCodeTexMask(techSet->techniques[t]);
+            break;
+        case 115u:
+        case 116u:
+        case 117u:
+            mask |= R_ScanTechCodeTexMask(techSet->techniques[baseTechType]);
+            if (mask != fullMask)
+                mask |= R_ScanTechCodeTexMask(techSet->techniques[baseTechType + 3]);
+            break;
+        case 127u:
+            mask |= R_ScanTechCodeTexMask(techSet->techniques[127]);
+            if (mask != fullMask)
+                mask |= R_ScanTechCodeTexMask(techSet->techniques[128]);
+            break;
+        default:
+            if (baseTechType < 130u)
+                mask |= R_ScanTechCodeTexMask(techSet->techniques[baseTechType]);
+            else
+                for (int t = 0; t < 130 && mask != fullMask; ++t)
+                    mask |= R_ScanTechCodeTexMask(techSet->techniques[t]);
+            break;
     }
     slot.ts = techSet;
+    slot.baseTech = baseTechType;
     slot.mask = mask;
     return mask;
 }
@@ -206,6 +253,7 @@ static uint8_t R_ScanDrawListCodeTextures(const GfxDrawSurfListInfo *info)
     unsigned int lastMatIdx = 0xFFFFFFFFu;
     const unsigned int count = info->drawSurfCount;
     const GfxDrawSurf *surfs = info->drawSurfs;
+    const unsigned __int8 baseTechType = info->baseTechType;
     for (unsigned int i = 0; i < count; ++i)
     {
         const unsigned int matIdx = surfs[i].fields.materialSortedIndex;
@@ -215,7 +263,7 @@ static uint8_t R_ScanDrawListCodeTextures(const GfxDrawSurfListInfo *info)
         const Material *mat = rgp.sortedMaterials[matIdx];
         if (mat && mat->techniqueSet)
         {
-            mask |= R_GetTechSetCodeTexMask(mat->techniqueSet);
+            mask |= R_GetTechSetCodeTexMask(mat->techniqueSet, baseTechType);
             if (mask == (kDrawListUsesFloatZ | kDrawListUsesResolvedPostSun))
                 break;
         }
@@ -895,18 +943,25 @@ void __cdecl RB_StandardDrawCommands(GfxViewInfo *viewInfo)
   {
     __debugbreak();
   }
-  R_InitCmdBufSourceState(&gfxCmdBufSourceState, &viewInfo->input, 0);
-  R_InitLocalCmdBufState(&gfxCmdBufState);
-  R_SetRenderTargetSize(&gfxCmdBufSourceState, viewInfo->sceneComposition.mainSceneMSAA);
-  R_SetRenderTarget(gfxCmdBufContext, viewInfo->sceneComposition.mainSceneMSAA);
-  R_BeginView(&gfxCmdBufSourceState, &viewInfo->sceneDef, &viewInfo->cullViewInfo.viewParms);
-  R_SetViewportStruct(&gfxCmdBufSourceState, &viewInfo->cullViewInfo.sceneViewport);
-  RB_DrawSun(viewInfo->localClientNum);
-  if ( RB_ShouldDrawCoronas() )
-    RB_DrawCoronas(viewInfo->localClientNum);
-  if ( !isMissileCam )
-    RB_DrawSuperFlareOccluders(viewInfo);
-  resolvedPostSunValid = false;
+  const bool doSun = r_drawSun && r_drawSun->current.enabled;
+  const bool doCoronas = RB_ShouldDrawCoronas();
+  const bool doSuperFlares = !isMissileCam && r_superFlare_enable && r_superFlare_enable->current.enabled;
+  if ( doSun || doCoronas || doSuperFlares )
+  {
+    R_InitCmdBufSourceState(&gfxCmdBufSourceState, &viewInfo->input, 0);
+    R_InitLocalCmdBufState(&gfxCmdBufState);
+    R_SetRenderTargetSize(&gfxCmdBufSourceState, viewInfo->sceneComposition.mainSceneMSAA);
+    R_SetRenderTarget(gfxCmdBufContext, viewInfo->sceneComposition.mainSceneMSAA);
+    R_BeginView(&gfxCmdBufSourceState, &viewInfo->sceneDef, &viewInfo->cullViewInfo.viewParms);
+    R_SetViewportStruct(&gfxCmdBufSourceState, &viewInfo->cullViewInfo.sceneViewport);
+    if ( doSun )
+      RB_DrawSun(viewInfo->localClientNum);
+    if ( doCoronas )
+      RB_DrawCoronas(viewInfo->localClientNum);
+    if ( doSuperFlares )
+      RB_DrawSuperFlareOccluders(viewInfo);
+    resolvedPostSunValid = false;
+  }
   const uint8_t emissiveUsage = R_ScanDrawListCodeTextures(&viewInfo->drawList[DRAWLIST_EMISSIVE]);
   if ( dx.supportsIntZ && !viewInfo->isMissileCamera && g_sceneDepthDirtyForIntZ )
   {

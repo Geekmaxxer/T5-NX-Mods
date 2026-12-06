@@ -5,6 +5,9 @@
 #include "fx_system.h"
 #include <win32/win_common.h>
 #include <qcommon/common.h>
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
 
 void __cdecl FX_OffsetSpawnOrigin(
     const FxSpatialFrame *effectFrame,
@@ -48,10 +51,8 @@ void __cdecl FX_OffsetSpawnOrigin(
             }
             radius = (float)(fx_randomTable[randomSeed + 11] * elemDef->spawnOffsetRadius.amplitude)
                 + elemDef->spawnOffsetRadius.base;
-            yaw = fx_randomTable[randomSeed + 9] * 6.2831855;
             UnitQuatToAxis(effectFrame->quat, axis);
-            cosYaw = cos(yaw);
-            sinYaw = sin(yaw);
+            FX_RandomCosSin(randomSeed, &cosYaw, &sinYaw);
             v4 = radius * cosYaw;
             v5 = radius * sinYaw;
             *spawnOrigin = (float)((float)((float)(radius * cosYaw) * axis[1][0]) + *spawnOrigin)
@@ -425,7 +426,8 @@ void FX_GetVelocityAtTime(
         __debugbreak();
     }
     sampleTime = msecElapsed / msecLifeSpan;
-    if ((float)(msecElapsed / msecLifeSpan) < 0.0 || sampleTime >= 1.0)
+#ifndef NDEBUG
+    if ((float)(msecElapsed / msecLifeSpan) < 0.0f || sampleTime >= 1.0f)
     {
         v8 = va("%g: %g, %g", sampleTime, msecElapsed, msecLifeSpan);
         if (!Assert_MyHandler(
@@ -437,6 +439,7 @@ void FX_GetVelocityAtTime(
             v8))
             __debugbreak();
     }
+#endif
     v13 = fx_randomTable[randomSeed];
     rangeLerp[0] = v13;
     v12 = fx_randomTable[randomSeed + 1];
@@ -445,10 +448,10 @@ void FX_GetVelocityAtTime(
     rangeLerp[2] = *((float *)&v11 + 1);
     intervalCount = elemDef->velIntervalCount;
     samplePoint = (float)intervalCount * sampleTime;
-    *(float *)&v11 = floor(samplePoint);
-    v9 = (int)*(float *)&v11;
+    v9 = (int)floorf(samplePoint);
     sampleIndex = v9;
     sampleLerp = samplePoint - (float)v9;
+#ifndef NDEBUG
     if (v9 < 0 || sampleIndex >= intervalCount)
     {
         v10 = va("%i for %g on %i intervals", sampleIndex, sampleTime, intervalCount);
@@ -464,6 +467,7 @@ void FX_GetVelocityAtTime(
             v13))
             __debugbreak();
     }
+#endif
     weight[1] = (float)intervalCount * sampleLerp;
     weight[0] = (float)intervalCount - weight[1];
     samples = &elemDef->velSamples[sampleIndex];
@@ -625,11 +629,9 @@ void __cdecl FX_ToggleVisBlockerFrame(FxSystem *system)
 
 char __cdecl FX_CullSphere(const FxCamera *camera, unsigned int frustumPlaneCount, const float *posWorld, float radius)
 {
-    const char *v4; // eax
-    double v5; // st7
-    const char *v6; // eax
-    unsigned int planeIndex; // [esp+30h] [ebp-4h]
+    unsigned int planeIndex;
 
+#ifndef NDEBUG
     if ( !camera->isValid
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update_util.cpp",
@@ -642,7 +644,7 @@ char __cdecl FX_CullSphere(const FxCamera *camera, unsigned int frustumPlaneCoun
     }
     if ( frustumPlaneCount != camera->frustumPlaneCount && frustumPlaneCount != 5 )
     {
-        v4 = va("%i, %i", frustumPlaneCount, camera->frustumPlaneCount);
+        const char *v4 = va("%i, %i", frustumPlaneCount, camera->frustumPlaneCount);
         if ( !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update_util.cpp",
                         469,
@@ -652,13 +654,43 @@ char __cdecl FX_CullSphere(const FxCamera *camera, unsigned int frustumPlaneCoun
                         v4) )
             __debugbreak();
     }
+#endif
+#if defined(__aarch64__) && !defined(_MSC_VER) && defined(NDEBUG)
+    if ( frustumPlaneCount >= 4 )
+    {
+        const float32x4_t p0 = vld1q_f32(camera->frustum[0]);
+        const float32x4_t p1 = vld1q_f32(camera->frustum[1]);
+        const float32x4_t p2 = vld1q_f32(camera->frustum[2]);
+        const float32x4_t p3 = vld1q_f32(camera->frustum[3]);
+        const float32x4x2_t t01 = vzipq_f32(p0, p1);
+        const float32x4x2_t t23 = vzipq_f32(p2, p3);
+        const float32x4_t nx = vcombine_f32(vget_low_f32(t01.val[0]), vget_low_f32(t23.val[0]));
+        const float32x4_t ny = vcombine_f32(vget_high_f32(t01.val[0]), vget_high_f32(t23.val[0]));
+        const float32x4_t nz = vcombine_f32(vget_low_f32(t01.val[1]), vget_low_f32(t23.val[1]));
+        const float32x4_t nd = vcombine_f32(vget_high_f32(t01.val[1]), vget_high_f32(t23.val[1]));
+        const float32x4_t dist = vsubq_f32(
+            vaddq_f32(
+                vaddq_f32(vmulq_n_f32(nx, posWorld[0]), vmulq_n_f32(ny, posWorld[1])),
+                vmulq_n_f32(nz, posWorld[2])),
+            nd);
+        if ( vmaxvq_u32(vcgeq_f32(vdupq_n_f32(-radius), dist)) )
+            return 1;
+        planeIndex = 4;
+    }
+    else
+    {
+        planeIndex = 0;
+    }
+    for ( ; planeIndex < frustumPlaneCount; ++planeIndex )
+#else
     for ( planeIndex = 0; planeIndex < frustumPlaneCount; ++planeIndex )
+#endif
     {
 #ifndef NDEBUG
         if ( !Vec3IsNormalized(camera->frustum[planeIndex]) )
         {
-            v5 = Vec3Length(camera->frustum[planeIndex]);
-            v6 = va(
+            double v5 = Vec3Length(camera->frustum[planeIndex]);
+            const char *v6 = va(
                          "(%g %g %g) len %g",
                          camera->frustum[planeIndex][0],
                          camera->frustum[planeIndex][1],
@@ -674,11 +706,11 @@ char __cdecl FX_CullSphere(const FxCamera *camera, unsigned int frustumPlaneCoun
                 __debugbreak();
         }
 #endif
-        if ((-(radius)) >= 
-            (float)((float)((float)((float)(camera->frustum[planeIndex][0] * *posWorld) 
-            + (float)(camera->frustum[planeIndex][1] * posWorld[1])) 
-            + (float)(camera->frustum[planeIndex][2] * posWorld[2]))
-            - camera->frustum[planeIndex][3]))
+        if ( (-radius) >=
+            (((camera->frustum[planeIndex][0] * posWorld[0])
+            + (camera->frustum[planeIndex][1] * posWorld[1]))
+            + (camera->frustum[planeIndex][2] * posWorld[2]))
+            - camera->frustum[planeIndex][3] )
         {
             return 1;
         }
@@ -688,38 +720,33 @@ char __cdecl FX_CullSphere(const FxCamera *camera, unsigned int frustumPlaneCoun
 
 void __cdecl FX_AnglesToOrientedAxis(float *anglesInRad, const orientation_t *orient, float (*axisOut)[3])
 {
-    float v3; // [esp+8h] [ebp-40h]
-    float v4; // [esp+14h] [ebp-34h]
-    float v5; // [esp+20h] [ebp-28h]
-    float cy; // [esp+24h] [ebp-24h]
-    float sr; // [esp+28h] [ebp-20h]
-    float localDir[3]; // [esp+2Ch] [ebp-1Ch] BYREF
-    float v9; // [esp+38h] [ebp-10h]
-    float cr; // [esp+3Ch] [ebp-Ch]
-    float cp; // [esp+40h] [ebp-8h]
-    float sy; // [esp+44h] [ebp-4h]
-
-    v5 = anglesInRad[1];
-    cy = cos(v5);
-    sy = sin(v5);
-    v4 = *anglesInRad;
-    cp = cos(*anglesInRad);
-    v9 = sin(v4);
-    v3 = anglesInRad[2];
-    cr = cos(v3);
-    sr = sin(v3);
+    const float pitch = anglesInRad[0];
+    const float yaw = anglesInRad[1];
+    const float roll = anglesInRad[2];
+    if ( pitch == 0.0f && yaw == 0.0f && roll == 0.0f )
+    {
+        memcpy(axisOut, orient->axis, sizeof(float) * 9);
+        return;
+    }
+    float cp = 1.0f, sp = 0.0f;
+    float cy = 1.0f, sy = 0.0f;
+    float cr = 1.0f, sr = 0.0f;
+    if ( pitch != 0.0f ) { cp = cosf(pitch); sp = sinf(pitch); }
+    if ( yaw != 0.0f )   { cy = cosf(yaw);   sy = sinf(yaw);   }
+    if ( roll != 0.0f )  { cr = cosf(roll);  sr = sinf(roll);  }
+    float localDir[3];
     localDir[0] = cp * cy;
     localDir[1] = cp * sy;
-    localDir[2] = -v9;
-    FX_OrientationDirToWorldDir(orient, localDir, (float *)axisOut);
-    localDir[0] = (float)((float)(sr * v9) * cy) - (float)(cr * sy);
-    localDir[1] = (float)((float)(sr * v9) * sy) + (float)(cr * cy);
+    localDir[2] = -sp;
+    FX_OrientationDirToWorldDir(orient, localDir, axisOut[0]);
+    localDir[0] = (sr * sp) * cy - cr * sy;
+    localDir[1] = (sr * sp) * sy + cr * cy;
     localDir[2] = sr * cp;
-    FX_OrientationDirToWorldDir(orient, localDir, &(*axisOut)[3]);
-    localDir[0] = (float)((float)(cr * v9) * cy) + (float)(sr * sy);
-    localDir[1] = (float)((float)(cr * v9) * sy) - (float)(sr * cy);
+    FX_OrientationDirToWorldDir(orient, localDir, axisOut[1]);
+    localDir[0] = (cr * sp) * cy + sr * sy;
+    localDir[1] = (cr * sp) * sy - sr * cy;
     localDir[2] = cr * cp;
-    FX_OrientationDirToWorldDir(orient, localDir, &(*axisOut)[6]);
+    FX_OrientationDirToWorldDir(orient, localDir, axisOut[2]);
 }
 
 void __cdecl FX_GetElemAxis(

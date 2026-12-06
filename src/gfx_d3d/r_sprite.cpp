@@ -5,6 +5,14 @@
 #include <EffectsCore/fx_sprite.h>
 #include <universal/com_math_anglevectors.h>
 
+static inline unsigned int R_PackSpriteTexCoordInt(int bits)
+{
+    int v = (int)((2u * (unsigned int)bits) ^ 0x80000000u) >> 14;
+    if (v > 0x3FFF) v = 0x3FFF;
+    else if (v < -16384) v = -16384;
+    return (unsigned int)(v & 0x3FFF) | (((unsigned int)bits >> 16) & 0xC000u);
+}
+
 void __cdecl R_BuildQuadStampCodeMeshVerts(
                 Material *material,
                 const float (*viewAxis)[3],
@@ -49,9 +57,10 @@ void __cdecl R_BuildQuadStampCodeMeshVerts(
 
     if ( R_ReserveCodeMeshVerts(4, &baseVertex) && R_ReserveCodeMeshIndices(6, &indices) )
     {
+#ifndef NDEBUG
         Vec3Cross((const float *)viewAxis, left, testBinormal);
         if ( (float)((float)((float)(*up * testBinormal[0]) + (float)(up[1] * testBinormal[1]))
-                             + (float)(up[2] * testBinormal[2])) <= 0.0
+                             + (float)(up[2] * testBinormal[2])) <= 0.0f
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_sprite.cpp",
                         32,
@@ -63,6 +72,7 @@ void __cdecl R_BuildQuadStampCodeMeshVerts(
         {
             __debugbreak();
         }
+#endif
         index.value[0] = baseVertex;
         index.value[1] = baseVertex + 1;
         *indices = index;
@@ -79,14 +89,18 @@ void __cdecl R_BuildQuadStampCodeMeshVerts(
         leftDown[1] = left[1] - up[1];
         leftDown[2] = left[2] - up[2];
         Byte4CopyRgbaToVertexColor(rgbaColor, (unsigned __int8 *)&nativeColor);
-        v30.array[0] = (int)(float)((float)((-((*viewAxis)[0])) * 127.0) + 127.5);
-        v30.array[1] = (int)(float)((float)((-((*viewAxis)[1])) * 127.0) + 127.5);
-        v30.array[2] = (int)(float)((float)((-((*viewAxis)[2])) * 127.0) + 127.5);
+        v30.array[0] = (unsigned __int8)(int)((-((*viewAxis)[0])) * 127.0f + 127.5f);
+        v30.array[1] = (unsigned __int8)(int)((-((*viewAxis)[1])) * 127.0f + 127.5f);
+        v30.array[2] = (unsigned __int8)(int)((-((*viewAxis)[2])) * 127.0f + 127.5f);
         v30.array[3] = 63;
-        v29.array[0] = (int)(float)((float)((-*(int *)left) * 127.0) + 127.5);
-        v29.array[1] = (int)(float)((float)((-*((int *)left + 1)) * 127.0) + 127.5);
-        v29.array[2] = (int)(float)((float)((-*((int *)left + 2)) * 127.0) + 127.5);
+        v29.array[0] = (unsigned __int8)(int)((-*(int *)left) * 127.0f + 127.5f);
+        v29.array[1] = (unsigned __int8)(int)((-*((int *)left + 1)) * 127.0f + 127.5f);
+        v29.array[2] = (unsigned __int8)(int)((-*((int *)left + 2)) * 127.0f + 127.5f);
         v29.array[3] = 63;
+        const unsigned int pS0 = R_PackSpriteTexCoordInt(s0) << 16;
+        const unsigned int pS1 = R_PackSpriteTexCoordInt(s1) << 16;
+        const unsigned int pT0 = R_PackSpriteTexCoordInt(t0);
+        const unsigned int pT1 = R_PackSpriteTexCoordInt(t1);
         verts = R_GetCodeMeshVerts(baseVertex);
         verts->xyz[0] = *origin + leftUp[0];
         verts->xyz[1] = origin[1] + leftUp[1];
@@ -94,23 +108,7 @@ void __cdecl R_BuildQuadStampCodeMeshVerts(
         verts->binormalSign = 1.0f;
         verts->normal = v30;
         verts->color = nativeColor;
-        if ( (int)((2 * s0) ^ 0x80000000) >> 14 < 0x3FFF )
-            v28 = (int)((2 * s0) ^ 0x80000000) >> 14;
-        else
-            v28 = 0x3FFF;
-        if ( v28 > -16384 )
-            v17 = v28;
-        else
-            v17 = -16384;
-        if ( (int)((2 * t0) ^ 0x80000000) >> 14 < 0x3FFF )
-            v27 = (int)((2 * t0) ^ 0x80000000) >> 14;
-        else
-            v27 = 0x3FFF;
-        if ( v27 > -16384 )
-            v16 = v27;
-        else
-            v16 = -16384;
-        verts->texCoord.packed = (v16 & 0x3FFF | (t0 >> 16) & 0xC000) + ((v17 & 0x3FFF | (s0 >> 16) & 0xC000) << 16);
+        verts->texCoord.packed = pT0 | pS0;
         verts->tangent = v29;
         v26 = verts + 1;
         verts[1].xyz[0] = *origin - leftDown[0];
@@ -119,23 +117,7 @@ void __cdecl R_BuildQuadStampCodeMeshVerts(
         verts[1].binormalSign = 1.0f;
         verts[1].normal = v30;
         verts[1].color = nativeColor;
-        if ( (int)((2 * s1) ^ 0x80000000) >> 14 < 0x3FFF )
-            v25 = (int)((2 * s1) ^ 0x80000000) >> 14;
-        else
-            v25 = 0x3FFF;
-        if ( v25 > -16384 )
-            v15 = v25;
-        else
-            v15 = -16384;
-        if ( (int)((2 * t0) ^ 0x80000000) >> 14 < 0x3FFF )
-            v24 = (int)((2 * t0) ^ 0x80000000) >> 14;
-        else
-            v24 = 0x3FFF;
-        if ( v24 > -16384 )
-            v14 = v24;
-        else
-            v14 = -16384;
-        verts[1].texCoord.packed = (v14 & 0x3FFF | (t0 >> 16) & 0xC000) + ((v15 & 0x3FFF | (s1 >> 16) & 0xC000) << 16);
+        verts[1].texCoord.packed = pT0 | pS1;
         verts[1].tangent = v29;
         v23 = verts + 2;
         verts[2].xyz[0] = *origin - leftUp[0];
@@ -144,23 +126,7 @@ void __cdecl R_BuildQuadStampCodeMeshVerts(
         verts[2].binormalSign = 1.0f;
         verts[2].normal = v30;
         verts[2].color = nativeColor;
-        if ( (int)((2 * s1) ^ 0x80000000) >> 14 < 0x3FFF )
-            v22 = (int)((2 * s1) ^ 0x80000000) >> 14;
-        else
-            v22 = 0x3FFF;
-        if ( v22 > -16384 )
-            v13 = v22;
-        else
-            v13 = -16384;
-        if ( (int)((2 * t1) ^ 0x80000000) >> 14 < 0x3FFF )
-            v21 = (int)((2 * t1) ^ 0x80000000) >> 14;
-        else
-            v21 = 0x3FFF;
-        if ( v21 > -16384 )
-            v12 = v21;
-        else
-            v12 = -16384;
-        verts[2].texCoord.packed = (v12 & 0x3FFF | (t1 >> 16) & 0xC000) + ((v13 & 0x3FFF | (s1 >> 16) & 0xC000) << 16);
+        verts[2].texCoord.packed = pT1 | pS1;
         verts[2].tangent = v29;
         v20 = verts + 3;
         verts[3].xyz[0] = *origin + leftDown[0];
@@ -169,23 +135,7 @@ void __cdecl R_BuildQuadStampCodeMeshVerts(
         verts[3].binormalSign = 1.0f;
         verts[3].normal = v30;
         verts[3].color = nativeColor;
-        if ( (int)((2 * s0) ^ 0x80000000) >> 14 < 0x3FFF )
-            v19 = (int)((2 * s0) ^ 0x80000000) >> 14;
-        else
-            v19 = 0x3FFF;
-        if ( v19 > -16384 )
-            v11 = v19;
-        else
-            v11 = -16384;
-        if ( (int)((2 * t1) ^ 0x80000000) >> 14 < 0x3FFF )
-            v18 = (int)((2 * t1) ^ 0x80000000) >> 14;
-        else
-            v18 = 0x3FFF;
-        if ( v18 > -16384 )
-            v10 = v18;
-        else
-            v10 = -16384;
-        verts[3].texCoord.packed = (v10 & 0x3FFF | (t1 >> 16) & 0xC000) + ((v11 & 0x3FFF | (s0 >> 16) & 0xC000) << 16);
+        verts[3].texCoord.packed = pT1 | pS0;
         verts[3].tangent = v29;
         R_AddCodeMeshDrawSurf(material, indices, 6u, 0, 0, "R_BuildQuadStampCodeMeshVerts", 0xDu);
     }
@@ -338,14 +288,14 @@ void __cdecl R_GenerateQuadStampCodeMeshVertsArray(
         }
         while ( count );
         Byte4CopyRgbaToVertexColor(rgbaColor, (unsigned __int8 *)&prototypeVert.color);
-        v24.array[0] = (int)(float)((float)((-((*viewAxis)[0])) * 127.0) + 127.5);
-        v24.array[1] = (int)(float)((float)((-((*viewAxis)[1])) * 127.0) + 127.5);
-        v24.array[2] = (int)(float)((float)((-((*viewAxis)[2])) * 127.0) + 127.5);
+        v24.array[0] = (unsigned __int8)(int)((-((*viewAxis)[0])) * 127.0f + 127.5f);
+        v24.array[1] = (unsigned __int8)(int)((-((*viewAxis)[1])) * 127.0f + 127.5f);
+        v24.array[2] = (unsigned __int8)(int)((-((*viewAxis)[2])) * 127.0f + 127.5f);
         v24.array[3] = 63;
         prototypeVert.normal = v24;
-        v23.array[0] = (int)(float)((float)((-((*viewAxis)[3])) * 127.0) + 127.5);
-        v23.array[1] = (int)(float)((float)((-((*viewAxis)[4])) * 127.0) + 127.5);
-        v23.array[2] = (int)(float)((float)((-((*viewAxis)[5])) * 127.0) + 127.5);
+        v23.array[0] = (unsigned __int8)(int)((-((*viewAxis)[3])) * 127.0f + 127.5f);
+        v23.array[1] = (unsigned __int8)(int)((-((*viewAxis)[4])) * 127.0f + 127.5f);
+        v23.array[2] = (unsigned __int8)(int)((-((*viewAxis)[5])) * 127.0f + 127.5f);
         v23.array[3] = 63;
         prototypeVert.tangent = v23;
         *(_QWORD *)prototype.v = *(_QWORD *)&prototypeVert.color.packed;
@@ -417,74 +367,14 @@ void __cdecl R_GenerateQuadStampCodeMeshVertsArray(
             pos3.v[1] = (float)(*((float *)&vcenter + 1) + vleft.v[1]) - vup.v[1];
             pos3.v[2] = (float)(*(float *)&vcenter_8 + vleft.v[2]) - vup.v[2];
             pos3.v[3] = (float)(*((float *)&vcenter_8 + 1) + vleft.v[3]) - vup.v[3];
-            if ( (int)((2 * s0) ^ 0x80000000) >> 14 < 0x3FFF )
-                v22 = (int)((2 * s0) ^ 0x80000000) >> 14;
-            else
-                v22 = 0x3FFF;
-            if ( v22 > -16384 )
-                v13 = v22;
-            else
-                v13 = -16384;
-            if ( (int)((2 * LODWORD(t0)) ^ 0x80000000) >> 14 < 0x3FFF )
-                v21 = (int)((2 * LODWORD(t0)) ^ 0x80000000) >> 14;
-            else
-                v21 = 0x3FFF;
-            if ( v21 > -16384 )
-                v12 = v21;
-            else
-                v12 = -16384;
-            tex0.packed = (v12 & 0x3FFF | (SLODWORD(t0) >> 16) & 0xC000) + ((v13 & 0x3FFF | (s0 >> 16) & 0xC000) << 16);
-            if ( (int)((2 * s1) ^ 0x80000000) >> 14 < 0x3FFF )
-                v20 = (int)((2 * s1) ^ 0x80000000) >> 14;
-            else
-                v20 = 0x3FFF;
-            if ( v20 > -16384 )
-                v11 = v20;
-            else
-                v11 = -16384;
-            if ( (int)((2 * LODWORD(t0)) ^ 0x80000000) >> 14 < 0x3FFF )
-                v19 = (int)((2 * LODWORD(t0)) ^ 0x80000000) >> 14;
-            else
-                v19 = 0x3FFF;
-            if ( v19 > -16384 )
-                v10 = v19;
-            else
-                v10 = -16384;
-            tex1.packed = (v10 & 0x3FFF | (SLODWORD(t0) >> 16) & 0xC000) + ((v11 & 0x3FFF | (s1 >> 16) & 0xC000) << 16);
-            if ( (int)((2 * s1) ^ 0x80000000) >> 14 < 0x3FFF )
-                v18 = (int)((2 * s1) ^ 0x80000000) >> 14;
-            else
-                v18 = 0x3FFF;
-            if ( v18 > -16384 )
-                v9 = v18;
-            else
-                v9 = -16384;
-            if ( (int)((2 * t1) ^ 0x80000000) >> 14 < 0x3FFF )
-                v17 = (int)((2 * t1) ^ 0x80000000) >> 14;
-            else
-                v17 = 0x3FFF;
-            if ( v17 > -16384 )
-                v8 = v17;
-            else
-                v8 = -16384;
-            tex2.packed = (v8 & 0x3FFF | (t1 >> 16) & 0xC000) + ((v9 & 0x3FFF | (s1 >> 16) & 0xC000) << 16);
-            if ( (int)((2 * s0) ^ 0x80000000) >> 14 < 0x3FFF )
-                v16 = (int)((2 * s0) ^ 0x80000000) >> 14;
-            else
-                v16 = 0x3FFF;
-            if ( v16 > -16384 )
-                v7 = v16;
-            else
-                v7 = -16384;
-            if ( (int)((2 * t1) ^ 0x80000000) >> 14 < 0x3FFF )
-                v15 = (int)((2 * t1) ^ 0x80000000) >> 14;
-            else
-                v15 = 0x3FFF;
-            if ( v15 > -16384 )
-                v6 = v15;
-            else
-                v6 = -16384;
-            tex3.packed = (v6 & 0x3FFF | (t1 >> 16) & 0xC000) + ((v7 & 0x3FFF | (s0 >> 16) & 0xC000) << 16);
+            const unsigned int pS0 = R_PackSpriteTexCoordInt(s0) << 16;
+            const unsigned int pS1 = R_PackSpriteTexCoordInt(s1) << 16;
+            const unsigned int pT0 = R_PackSpriteTexCoordInt(SLODWORD(t0));
+            const unsigned int pT1 = R_PackSpriteTexCoordInt(t1);
+            tex0.packed = pT0 | pS0;
+            tex1.packed = pT0 | pS1;
+            tex2.packed = pT1 | pS1;
+            tex3.packed = pT1 | pS0;
             out = verts;
             v5 = verts;
             *(_QWORD *)verts->xyz = *(_QWORD *)pos0.v;
@@ -517,21 +407,12 @@ void __cdecl R_GenerateQuadStampCodeMeshVertsArray(
 // KISAKTODO: investigate this claim
 void __cdecl really_fast_sincos(float in, float *s, float *c)
 {
-    double v3; // st7
-    float v4; // xmm0_4
-    double v5; // st7
-    float v6; // xmm0_4
-    double x; // [esp+20h] [ebp-10h]
-    double xa; // [esp+20h] [ebp-10h]
-
-    x = in * 0.1591549386630057 + 100000.0;
-    v3 = fast_round(x);
-    v4 = ((abs(x - v3 - 0.5)) * 16.0 - 8.0) * (x - v3 - 0.5);
-    *s = v4;
-    xa = x + 0.25;
-    v5 = fast_round(xa);
-    v6 = ((abs(xa - v5 - 0.5)) * 16.0 - 8.0) * (xa - v5 - 0.5);
-    *c = v6;
+    const float x = in * 0.15915494f;
+    const float fs = x - floorf(x) - 0.5f;
+    *s = (fabsf(fs) * 16.0f - 8.0f) * fs;
+    const float xa = x + 0.25f;
+    const float fc = xa - floorf(xa) - 0.5f;
+    *c = (fabsf(fc) * 16.0f - 8.0f) * fc;
 }
 
 double __cdecl fast_round(double x)

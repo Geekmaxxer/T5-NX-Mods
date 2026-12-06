@@ -12,13 +12,13 @@ namespace {
 struct GfxConstShadowCache {
     float vs[256][4];
     float ps[256][4];
-    uint8_t vsValid[256];
-    uint8_t psValid[256];
+    uint64_t vsValid[4];
+    uint64_t psValid[4];
     IDirect3DDevice9 *device;
 };
 GfxConstShadowCache g_constShadow;
 
-static inline bool R_ConstShadowHit(float (*regs)[4], uint8_t *valid, IDirect3DDevice9 *device,
+static inline bool R_ConstShadowHit(float (*regs)[4], uint64_t *valid, IDirect3DDevice9 *device,
                                     unsigned int dest, const float *data, unsigned int rowCount)
 {
     if (g_constShadow.device != device)
@@ -27,12 +27,32 @@ static inline bool R_ConstShadowHit(float (*regs)[4], uint8_t *valid, IDirect3DD
         memset(g_constShadow.psValid, 0, sizeof(g_constShadow.psValid));
         g_constShadow.device = device;
     }
-    if (dest + rowCount > 256u)
+    if (dest + rowCount > 256u || rowCount == 0u)
         return false;
-    bool allValid = true;
-    for (unsigned int i = 0; i < rowCount; ++i)
+    if (rowCount == 1u)
     {
-        if (!valid[dest + i])
+        const uint64_t bit = 1ull << (dest & 63u);
+        uint64_t &word = valid[dest >> 6];
+        const uint64_t *src64 = reinterpret_cast<const uint64_t *>(data);
+        uint64_t *dst64 = reinterpret_cast<uint64_t *>(regs[dest]);
+        if ((word & bit) && dst64[0] == src64[0] && dst64[1] == src64[1])
+            return true;
+        dst64[0] = src64[0];
+        dst64[1] = src64[1];
+        word |= bit;
+        return false;
+    }
+    const unsigned int firstWord = dest >> 6;
+    const unsigned int lastBit = dest + rowCount - 1u;
+    const unsigned int lastWord = lastBit >> 6;
+    bool allValid = true;
+    for (unsigned int w = firstWord; w <= lastWord; ++w)
+    {
+        const unsigned int lo = (w == firstWord) ? (dest & 63u) : 0u;
+        const unsigned int hi = (w == lastWord) ? (lastBit & 63u) : 63u;
+        const unsigned int span = hi - lo + 1u;
+        const uint64_t mask = (span == 64u) ? ~0ull : (((1ull << span) - 1ull) << lo);
+        if ((valid[w] & mask) != mask)
         {
             allValid = false;
             break;
@@ -41,8 +61,14 @@ static inline bool R_ConstShadowHit(float (*regs)[4], uint8_t *valid, IDirect3DD
     if (allValid && memcmp(regs[dest], data, rowCount * 16u) == 0)
         return true;
     memcpy(regs[dest], data, rowCount * 16u);
-    for (unsigned int i = 0; i < rowCount; ++i)
-        valid[dest + i] = 1;
+    for (unsigned int w = firstWord; w <= lastWord; ++w)
+    {
+        const unsigned int lo = (w == firstWord) ? (dest & 63u) : 0u;
+        const unsigned int hi = (w == lastWord) ? (lastBit & 63u) : 63u;
+        const unsigned int span = hi - lo + 1u;
+        const uint64_t mask = (span == 64u) ? ~0ull : (((1ull << span) - 1ull) << lo);
+        valid[w] |= mask;
+    }
     return false;
 }
 } // namespace

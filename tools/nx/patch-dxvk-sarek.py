@@ -572,11 +572,25 @@ replace('src/dxso/dxso_options.cpp',
 replace('src/d3d9/d3d9_fixed_function.cpp',
     '    enableClipDistance = device->features().core.features.shaderClipDistance;\n',
     '    enableClipDistance = device->features().core.features.shaderClipDistance\n                      && !device->adapter()->matchesDriver(VK_DRIVER_ID_MESA_NVK);\n')
-# 3) Raise UBO multi-slice buffer cap from 256 KiB (~56 VS UBO slices) to 2 MiB
-#    (~455 slices) to reduce GpDirtyResources + descriptor-template churn.
-replace('src/dxvk/dxvk_buffer.cpp',
+# 3) Raise UBO multi-slice buffer cap from 256 KiB (~56 VS UBO slices) to 8 MiB
+#    (~1,820 slices) to eliminate mid-frame VkBuffer rotation -> GpDirtyResources
+#    -> descriptor set re-allocation spikes during heavy FX/particle frames.
+def replace_any(path, befores, after):
+    file = source / path
+    content = file.read_text()
+    if after in content:
+        return
+    for before in befores:
+        if content.count(before) == 1:
+            file.write_text(content.replace(before, after))
+            return
+    raise AssertionError(f'Unexpected pinned source in {path}: {befores[0][:80]}')
+
+replace_any('src/dxvk/dxvk_buffer.cpp', [
     '    constexpr VkDeviceSize MaxBufferSize = 256 << 10;\n',
-    '    const VkDeviceSize MaxBufferSize = (createInfo.usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)\n      ? (2048 << 10)\n      : (256 << 10);\n')
+    '    const VkDeviceSize MaxBufferSize = (createInfo.usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)\n      ? (2048 << 10)\n      : (256 << 10);\n',
+],
+    '    const VkDeviceSize MaxBufferSize = (createInfo.usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)\n      ? (8192 << 10)\n      : (256 << 10);\n')
 # 4) Enlarge combined image sampler and UBO descriptor pools to cut pool rotation.
 replace('src/dxvk/dxvk_descriptor.cpp',
     '''      { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         MaxSets * 3 },
@@ -599,4 +613,171 @@ replace('src/d3d9/d3d9_device.cpp',
 replace('src/d3d9/d3d9_device.h',
     '    constexpr static uint32_t MinFlushIntervalUs = 750;\n',
     '#ifdef __SWITCH__\n    constexpr static uint32_t MinFlushIntervalUs = 4000;\n#else\n    constexpr static uint32_t MinFlushIntervalUs = 750;\n#endif\n')
+# Wave 3 Horizon FX/particle/resolve patches (zero visual compromise):
+# 6) Skip spurious DirtyFramebuffer on D3DRS_ZWRITEENABLE toggles when ZENABLE is
+#    already active and no DS feedback hazard exists (DetermineDepthStencilLayout
+#    ignores depthWrite when !hazardous, so BindFramebuffer is a complete no-op on
+#    opaque <-> particle/FX depth-write transitions).
+replace('src/d3d9/d3d9_device.cpp',
+    '''        case D3DRS_STENCILENABLE:
+        case D3DRS_ZWRITEENABLE:
+        case D3DRS_ZENABLE:
+          if (likely(m_state.depthStencil != nullptr))
+            m_flags.set(D3D9DeviceFlag::DirtyFramebuffer);
+
+          m_flags.set(D3D9DeviceFlag::DirtyDepthStencilState);
+          break;''',
+    '''        case D3DRS_ZWRITEENABLE:
+          if (likely(m_state.depthStencil != nullptr)
+           && (m_activeHazardsDS != 0 || !m_state.renderStates[D3DRS_ZENABLE]))
+            m_flags.set(D3D9DeviceFlag::DirtyFramebuffer);
+
+          m_flags.set(D3D9DeviceFlag::DirtyDepthStencilState);
+          break;
+
+        case D3DRS_STENCILENABLE:
+        case D3DRS_ZENABLE:
+          if (likely(m_state.depthStencil != nullptr))
+            m_flags.set(D3D9DeviceFlag::DirtyFramebuffer);
+
+          m_flags.set(D3D9DeviceFlag::DirtyDepthStencilState);
+          break;''')
+# 7) Cache DxvkMetaCopyRenderPass + image views for persistent RT-usage pairs
+#    (e.g., sceneDepth -> floatZ on RESZ soft-particle resolves and sceneColor ->
+#    resolvedScene/resolvedPostSun) to eliminate per-frame vkCreateImageView x2 +
+#    vkCreateRenderPass + vkCreateFramebuffer + 4x vkDestroy* churn.
+replace('src/dxvk/dxvk_meta_copy.h',
+    '''    VkFramebuffer framebuffer() const {
+      return m_framebuffer;
+    }
+
+  private:''',
+    '''    VkFramebuffer framebuffer() const {
+      return m_framebuffer;
+    }
+
+    const Rc<DxvkImageView>& srcImageView() const {
+      return m_srcImageView;
+    }
+
+    const Rc<DxvkImageView>& srcStencilView() const {
+      return m_srcStencilView;
+    }
+
+  private:''')
+replace('src/dxvk/dxvk_meta_copy.h',
+    '''    DxvkMetaCopyPipeline getCopyBufferImagePipeline();
+
+  private:''',
+    '''    DxvkMetaCopyPipeline getCopyBufferImagePipeline();
+
+    Rc<DxvkMetaCopyRenderPass> getMetaCopyRenderPass(
+            DxvkDevice*               device,
+      const Rc<DxvkImage>&            tgtImage,
+      const DxvkImageViewCreateInfo&  tgtViewInfo,
+      const Rc<DxvkImage>&            srcImage,
+      const DxvkImageViewCreateInfo&  srcViewInfo,
+            bool                      hasStencil,
+            bool                      discardDst);
+
+  private:
+
+    struct MetaCopyPassEntry {
+      VkImage                 tgtHandle;
+      VkImage                 srcHandle;
+      DxvkImageViewCreateInfo tgtViewInfo;
+      DxvkImageViewCreateInfo srcViewInfo;
+      VkImageLayout           tgtLayout;
+      VkPipelineStageFlags    extStages;
+      VkAccessFlags           extAccess;
+      bool                    hasStencil;
+      bool                    discardDst;
+      Rc<DxvkMetaCopyRenderPass> pass;
+    };
+    std::vector<MetaCopyPassEntry> m_renderPasses;''')
+replace('src/dxvk/dxvk_meta_copy.cpp',
+    '''  DxvkMetaCopyObjects::~DxvkMetaCopyObjects() {
+    m_vkd->vkDestroyPipeline(m_vkd->device(), m_copyBufferImagePipeline.pipeHandle, nullptr);''',
+    '''  DxvkMetaCopyObjects::~DxvkMetaCopyObjects() {
+    m_renderPasses.clear();
+    m_vkd->vkDestroyPipeline(m_vkd->device(), m_copyBufferImagePipeline.pipeHandle, nullptr);''')
+replace('src/dxvk/dxvk_meta_copy.cpp',
+    '''  DxvkMetaCopyPipeline DxvkMetaCopyObjects::getCopyBufferImagePipeline() {''',
+    '''  Rc<DxvkMetaCopyRenderPass> DxvkMetaCopyObjects::getMetaCopyRenderPass(
+          DxvkDevice*               device,
+    const Rc<DxvkImage>&            tgtImage,
+    const DxvkImageViewCreateInfo&  tgtViewInfo,
+    const Rc<DxvkImage>&            srcImage,
+    const DxvkImageViewCreateInfo&  srcViewInfo,
+          bool                      hasStencil,
+          bool                      discardDst) {
+    constexpr VkImageUsageFlags kRtUsage =
+      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    const bool cacheable = (tgtImage->info().usage & kRtUsage) != 0
+                        && (srcImage->info().usage & kRtUsage) != 0;
+    const VkImage tgtHandle = tgtImage->handle();
+    const VkImage srcHandle = srcImage->handle();
+    const VkImageLayout tgtLayout = tgtImage->info().layout;
+    const VkPipelineStageFlags extStages = tgtImage->info().stages | srcImage->info().stages;
+    const VkAccessFlags extAccess = tgtImage->info().access;
+    if (cacheable) {
+      std::lock_guard<dxvk::mutex> lock(m_mutex);
+      for (auto& e : m_renderPasses) {
+        if (e.tgtHandle == tgtHandle && e.srcHandle == srcHandle
+         && e.tgtLayout == tgtLayout && e.extStages == extStages && e.extAccess == extAccess
+         && e.hasStencil == hasStencil && e.discardDst == discardDst
+         && e.tgtViewInfo.type == tgtViewInfo.type && e.tgtViewInfo.format == tgtViewInfo.format
+         && e.tgtViewInfo.usage == tgtViewInfo.usage && e.tgtViewInfo.aspect == tgtViewInfo.aspect
+         && e.tgtViewInfo.minLevel == tgtViewInfo.minLevel && e.tgtViewInfo.numLevels == tgtViewInfo.numLevels
+         && e.tgtViewInfo.minLayer == tgtViewInfo.minLayer && e.tgtViewInfo.numLayers == tgtViewInfo.numLayers
+         && e.srcViewInfo.type == srcViewInfo.type && e.srcViewInfo.format == srcViewInfo.format
+         && e.srcViewInfo.usage == srcViewInfo.usage && e.srcViewInfo.aspect == srcViewInfo.aspect
+         && e.srcViewInfo.minLevel == srcViewInfo.minLevel && e.srcViewInfo.numLevels == srcViewInfo.numLevels
+         && e.srcViewInfo.minLayer == srcViewInfo.minLayer && e.srcViewInfo.numLayers == srcViewInfo.numLayers) {
+          return e.pass;
+        }
+      }
+    }
+    Rc<DxvkImageView> tgtView = device->createImageView(tgtImage, tgtViewInfo);
+    Rc<DxvkImageView> srcView = device->createImageView(srcImage, srcViewInfo);
+    Rc<DxvkImageView> stencilView;
+    if (hasStencil) {
+      DxvkImageViewCreateInfo stInfo = srcViewInfo;
+      stInfo.aspect = VK_IMAGE_ASPECT_STENCIL_BIT;
+      stencilView = device->createImageView(srcImage, stInfo);
+    }
+    Rc<DxvkMetaCopyRenderPass> pass = new DxvkMetaCopyRenderPass(
+      m_vkd, tgtView, srcView, stencilView, discardDst);
+    if (cacheable) {
+      std::lock_guard<dxvk::mutex> lock(m_mutex);
+      if (m_renderPasses.size() >= 8)
+        m_renderPasses.erase(m_renderPasses.begin());
+      m_renderPasses.push_back({
+        tgtHandle, srcHandle, tgtViewInfo, srcViewInfo,
+        tgtLayout, extStages, extAccess, hasStencil, discardDst, pass });
+    }
+    return pass;
+  }
+
+  DxvkMetaCopyPipeline DxvkMetaCopyObjects::getCopyBufferImagePipeline() {''')
+replace('src/dxvk/dxvk_context.cpp',
+    '''    Rc<DxvkImageView> tgtImageView = m_device->createImageView(tgtImage, tgtViewInfo);
+    Rc<DxvkImageView> srcImageView = m_device->createImageView(srcImage, srcViewInfo);
+    Rc<DxvkImageView> srcStencilView;
+
+    if (srcSubresource.aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT) {
+      srcViewInfo.aspect = VK_IMAGE_ASPECT_STENCIL_BIT;
+      srcStencilView = m_device->createImageView(srcImage, srcViewInfo);
+    }
+
+    // Create framebuffer and pipeline for the copy
+    Rc<DxvkMetaCopyRenderPass> fb = new DxvkMetaCopyRenderPass(
+      m_device->vkd(), tgtImageView, srcImageView, srcStencilView,
+      tgtImage->isFullSubresource(tgtSubresource, extent));''',
+    '''    const bool hasStencil = (srcSubresource.aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    Rc<DxvkMetaCopyRenderPass> fb = m_common->metaCopy().getMetaCopyRenderPass(
+      m_device.ptr(), tgtImage, tgtViewInfo, srcImage, srcViewInfo, hasStencil,
+      tgtImage->isFullSubresource(tgtSubresource, extent));
+    Rc<DxvkImageView> srcImageView = fb->srcImageView();
+    Rc<DxvkImageView> srcStencilView = fb->srcStencilView();''')
 print('DXVK Sarek Horizon patches ready')

@@ -367,7 +367,11 @@ int __cdecl fx_update_remainingCallback(jqBatch *batch)
     data = (FxCmd *)jqLockData(batch);
     if ( R_FXUpdateRemainingWait() )
         return 1;
+#ifndef KISAK_NX
     PROF_SCOPED_RUNTIME_NAME(va("fx_update_remaining cl=%d", data->localClientNum));
+#else
+    PROF_SCOPED("fx_update_remaining");
+#endif
 
     FX_UpdateRemaining(data);
     jqUnlockData(batch);
@@ -391,7 +395,11 @@ int __cdecl fx_update_remaining_ppuCallback(jqBatch *batch)
     data = (FxCmd *)jqLockData(batch);
     if ( R_FXUpdateRemainingPPUWait() )
         return 1;
+#ifndef KISAK_NX
     PROF_SCOPED_RUNTIME_NAME(va("fx_update_remaining_ppu cl=%d", data->localClientNum));
+#else
+    PROF_SCOPED("fx_update_remaining_ppu");
+#endif
     R_ProcessCmd_UpdateFxRemaining(data);
     jqUnlockData(batch);
     return 0;
@@ -399,7 +407,7 @@ int __cdecl fx_update_remaining_ppuCallback(jqBatch *batch)
 
 bool __cdecl R_FXUpdateRemainingPPUWait()
 {
-    return R_FXDependentPending();
+    return R_FXDependentPending() || jqPoll(&fx_updateModule.Group);
 }
 
 bool __cdecl R_FXDependentPending()
