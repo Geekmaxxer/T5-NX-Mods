@@ -177,6 +177,7 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
     if (!R_SetVertexDeclTypeNormal_Safe(context.state, VERTDECL_PACKED))
         return 1;
     R_SetupPassCriticalPixelShaderArgs(context);
+#ifndef NDEBUG
     if (prepassContext.state
         && context.source != prepassContext.source
         && !Assert_MyHandler(
@@ -188,6 +189,7 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
     {
         __debugbreak();
     }
+#endif
     R_SetObjectIdentityPlacement(context.source);
     R_ChangeDepthHackNearClip(context.source, 0);
     depthRangeType = (GfxDepthRangeType)((context.source->cameraView != 0) - 1);
@@ -203,9 +205,13 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
     R_TrackPrims(&context.state->prim, GFX_PRIM_STATS_FX);
     argCount = 0;
     drawSurfIndex = 0;
-    do
+    const unsigned __int16 *const baseCodePtr = data->codeMeshPtr->indices;
+    static unsigned __int16 s_compactCodeIndices[61440];
+    bool noArgPassReady = false;
+    while (drawSurfIndex < drawSurfCount)
     {
         codeMesh = &data->codeMeshes[LOWORD(drawSurf.packed)];
+#ifndef NDEBUG
         if (!codeMesh->triCount
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_tess.cpp",
@@ -217,56 +223,140 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
         {
             __debugbreak();
         }
-        if (argCount
-            || data->codeMeshes[LOWORD(drawSurf.packed)].argCount
-            || &indices[6 * args.triCount] != (unsigned __int8 *)data->codeMeshes[LOWORD(drawSurf.packed)].indices)
+#endif
+        if (codeMesh->argCount == 0)
         {
-            if (args.triCount)
+            // Coalesce consecutive matching drawsurfs that have argCount == 0.
+            // Contiguous runs use g_codeMeshIb zero-copy; non-contiguous runs (common after
+            // R_SortDrawSurfs sorts Region 13) compact into one dynamic IB draw in exact order.
+            unsigned int runEnd = drawSurfIndex;
+            unsigned int runTris = 0;
+            bool contiguous = true;
+            const unsigned __int16 *runStartPtr = (const unsigned __int16 *)codeMesh->indices;
+            const unsigned __int16 *expectedPtr = runStartPtr;
+            while (runEnd < drawSurfCount)
             {
-                const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
-                const unsigned __int16 *basePtr = data->codeMeshPtr->indices;
-                if (g_codeMeshIb && srcIdx >= basePtr
-                    && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_codeMeshIbCount)
+                const GfxDrawSurf ds = drawSurfList[runEnd];
+                if ((ds.packed & 0xFFFFFFFFF00F0000uLL) != drawSurfKey)
+                    break;
+                const FxCodeMeshData *cm = &data->codeMeshes[LOWORD(ds.packed)];
+                if (cm->argCount != 0)
+                    break;
+                if ((const unsigned __int16 *)cm->indices != expectedPtr)
+                    contiguous = false;
+                expectedPtr = (const unsigned __int16 *)cm->indices + 3u * (unsigned int)cm->triCount;
+                runTris += cm->triCount;
+                context.state->prim.frameStats.fxIndexCount += 3 * cm->triCount;
+                ++runEnd;
+            }
+            if (!noArgPassReady)
+            {
+                R_SetupPassPerObjectArgs(context);
+                R_SetupPassPerPrimArgs(context);
+                noArgPassReady = true;
+            }
+            if (contiguous)
+            {
+                args.triCount = runTris;
+                if (g_codeMeshIb && runStartPtr >= baseCodePtr
+                    && (unsigned int)(runStartPtr - baseCodePtr) + 3u * runTris <= g_codeMeshIbCount)
                 {
                     if (context.state->prim.indexBuffer != g_codeMeshIb)
                         R_ChangeIndices(&context.state->prim, g_codeMeshIb);
-                    args.baseIndex = (int)(srcIdx - basePtr);
+                    args.baseIndex = (int)(runStartPtr - baseCodePtr);
                 }
                 else
                 {
-                    args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+                    args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)runStartPtr, args.triCount);
                 }
                 R_DrawIndexedPrimitive(&context.state->prim, &args);
-                args.triCount = 0;
             }
-            indices = (unsigned __int8 *)data->codeMeshes[LOWORD(drawSurf.packed)].indices;
-            R_TessCodeMeshList_AddCodeMeshArgs(context.source, data, codeMesh);
-            R_SetupPassPerObjectArgs(context);
-            R_SetupPassPerPrimArgs(context);
+            else
+            {
+                unsigned int maxChunkTris = 20480u;
+                if (gfxBuf.dynamicIndexBuffer && gfxBuf.dynamicIndexBuffer->total >= 3)
+                {
+                    const unsigned int dynMaxTris = (unsigned int)gfxBuf.dynamicIndexBuffer->total / 3u;
+                    if (dynMaxTris < maxChunkTris)
+                        maxChunkTris = dynMaxTris;
+                }
+                unsigned int packedTris = 0;
+                for (unsigned int i = drawSurfIndex; i < runEnd; ++i)
+                {
+                    const FxCodeMeshData *cm = &data->codeMeshes[LOWORD(drawSurfList[i].packed)];
+                    const unsigned int tris = cm->triCount;
+                    if (packedTris && packedTris + tris > maxChunkTris)
+                    {
+                        args.triCount = packedTris;
+                        args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)s_compactCodeIndices, packedTris);
+                        R_DrawIndexedPrimitive(&context.state->prim, &args);
+                        packedTris = 0;
+                    }
+                    if (tris > maxChunkTris)
+                    {
+                        args.triCount = tris;
+                        const unsigned __int16 *srcIdx = (const unsigned __int16 *)cm->indices;
+                        if (g_codeMeshIb && srcIdx >= baseCodePtr
+                            && (unsigned int)(srcIdx - baseCodePtr) + 3u * tris <= g_codeMeshIbCount)
+                        {
+                            if (context.state->prim.indexBuffer != g_codeMeshIb)
+                                R_ChangeIndices(&context.state->prim, g_codeMeshIb);
+                            args.baseIndex = (int)(srcIdx - baseCodePtr);
+                        }
+                        else
+                        {
+                            args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)srcIdx, tris);
+                        }
+                        R_DrawIndexedPrimitive(&context.state->prim, &args);
+                    }
+                    else
+                    {
+                        memcpy(s_compactCodeIndices + 3u * packedTris, cm->indices, 6u * tris);
+                        packedTris += tris;
+                    }
+                }
+                if (packedTris)
+                {
+                    args.triCount = packedTris;
+                    args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)s_compactCodeIndices, packedTris);
+                    R_DrawIndexedPrimitive(&context.state->prim, &args);
+                }
+            }
+            args.triCount = 0;
+            drawSurfIndex = runEnd;
+            if (drawSurfIndex == drawSurfCount)
+                break;
+            drawSurf = drawSurfList[drawSurfIndex];
+            if ((drawSurf.packed & 0xFFFFFFFFF00F0000uLL) != drawSurfKey)
+                break;
+            continue;
         }
-        argCount = data->codeMeshes[LOWORD(drawSurf.packed)].argCount;
-        args.triCount += codeMesh->triCount;
+        noArgPassReady = false;
+        indices = (unsigned __int8 *)codeMesh->indices;
+        R_TessCodeMeshList_AddCodeMeshArgs(context.source, data, codeMesh);
+        R_SetupPassPerObjectArgs(context);
+        R_SetupPassPerPrimArgs(context);
+        args.triCount = codeMesh->triCount;
         context.state->prim.frameStats.fxIndexCount += 3 * codeMesh->triCount;
-        if (++drawSurfIndex == drawSurfCount)
-            break;
-        drawSurf = drawSurfList[drawSurfIndex];
-    } while ((drawSurf.packed & 0xFFFFFFFFF00F0000uLL) == drawSurfKey);
-    if (args.triCount)
-    {
         const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
-        const unsigned __int16 *basePtr = data->codeMeshPtr->indices;
-        if (g_codeMeshIb && srcIdx >= basePtr
-            && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_codeMeshIbCount)
+        if (g_codeMeshIb && srcIdx >= baseCodePtr
+            && (unsigned int)(srcIdx - baseCodePtr) + 3u * (unsigned int)args.triCount <= g_codeMeshIbCount)
         {
             if (context.state->prim.indexBuffer != g_codeMeshIb)
                 R_ChangeIndices(&context.state->prim, g_codeMeshIb);
-            args.baseIndex = (int)(srcIdx - basePtr);
+            args.baseIndex = (int)(srcIdx - baseCodePtr);
         }
         else
         {
             args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
         }
         R_DrawIndexedPrimitive(&context.state->prim, &args);
+        args.triCount = 0;
+        if (++drawSurfIndex == drawSurfCount)
+            break;
+        drawSurf = drawSurfList[drawSurfIndex];
+        if ((drawSurf.packed & 0xFFFFFFFFF00F0000uLL) != drawSurfKey)
+            break;
     }
     context.state->prim.primStats = 0;
     return drawSurfIndex;
@@ -303,7 +393,7 @@ void __cdecl R_TessCodeMeshList_AddCodeMeshArgs(
 
         iassert(argGlobalIndex < static_cast<uint>(data->codeMeshArgsCount));
 
-        R_SetCodeConstant(
+        R_UpdateCodeConstant(
             source,
             (CodeConstant)constantId,
             data->codeMeshArgs[argGlobalIndex][0],
@@ -526,7 +616,19 @@ unsigned int __cdecl R_TessGlassMeshList(const GfxDrawSurfListArgs *listArgs, Gf
         {
             if (args.triCount)
             {
-                args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+                const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
+                const unsigned __int16 *basePtr = data->codeMeshPtr->indices;
+                if (g_codeMeshIb && srcIdx >= basePtr
+                    && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_codeMeshIbCount)
+                {
+                    if (context.state->prim.indexBuffer != g_codeMeshIb)
+                        R_ChangeIndices(&context.state->prim, g_codeMeshIb);
+                    args.baseIndex = (int)(srcIdx - basePtr);
+                }
+                else
+                {
+                    args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+                }
                 R_DrawIndexedPrimitive(&context.state->prim, &args);
                 args.triCount = 0;
             }
@@ -545,7 +647,19 @@ unsigned int __cdecl R_TessGlassMeshList(const GfxDrawSurfListArgs *listArgs, Gf
     } while ((drawSurf.packed & 0xFFFFFFFFF00F0000uLL) == drawSurfKey);
     if (args.triCount)
     {
-        args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+        const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
+        const unsigned __int16 *basePtr = data->codeMeshPtr->indices;
+        if (g_codeMeshIb && srcIdx >= basePtr
+            && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_codeMeshIbCount)
+        {
+            if (context.state->prim.indexBuffer != g_codeMeshIb)
+                R_ChangeIndices(&context.state->prim, g_codeMeshIb);
+            args.baseIndex = (int)(srcIdx - basePtr);
+        }
+        else
+        {
+            args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+        }
         R_DrawIndexedPrimitive(&context.state->prim, &args);
     }
     context.state->prim.primStats = 0;
@@ -658,12 +772,34 @@ unsigned int __cdecl R_TessMarkMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
             if (args.triCount)
             {
                 R_SetupPassPerPrimArgs(context);
-                args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+                const unsigned __int16 *srcIdx = (const unsigned __int16 *)indices;
+                const unsigned __int16 *basePtr = data->markMesh.indices;
+                const bool useMarkIb = g_markMeshIb && srcIdx >= basePtr
+                    && (unsigned int)(srcIdx - basePtr) + 3u * (unsigned int)args.triCount <= g_markMeshIbCount;
+                if (useMarkIb)
+                {
+                    if (context.state->prim.indexBuffer != g_markMeshIb)
+                        R_ChangeIndices(&context.state->prim, g_markMeshIb);
+                    args.baseIndex = (int)(srcIdx - basePtr);
+                }
+                else
+                {
+                    args.baseIndex = R_SetIndexData(&context.state->prim, indices, args.triCount);
+                }
                 R_DrawIndexedPrimitive(&context.state->prim, &args);
                 if (prepassContext.state)
                 {
                     R_SetupPassPerPrimArgs(prepassContext);
-                    args.baseIndex = R_SetIndexData(&prepassContext.state->prim, indices, args.triCount);
+                    if (useMarkIb)
+                    {
+                        if (prepassContext.state->prim.indexBuffer != g_markMeshIb)
+                            R_ChangeIndices(&prepassContext.state->prim, g_markMeshIb);
+                        args.baseIndex = (int)(srcIdx - basePtr);
+                    }
+                    else
+                    {
+                        args.baseIndex = R_SetIndexData(&prepassContext.state->prim, indices, args.triCount);
+                    }
                     R_DrawIndexedPrimitive(&prepassContext.state->prim, &args);
                 }
                 indices = 0;
@@ -885,6 +1021,7 @@ unsigned int __cdecl R_TessParticleCloudList(const GfxDrawSurfListArgs *listArgs
 
     context = listArgs->context;
     commonSource = listArgs->context.source;
+#ifndef NDEBUG
     if (prepassContext.state
         && commonSource != prepassContext.source
         && !Assert_MyHandler(
@@ -896,91 +1033,88 @@ unsigned int __cdecl R_TessParticleCloudList(const GfxDrawSurfListArgs *listArgs
     {
         __debugbreak();
     }
+#endif
     info = listArgs->info;
     if (r_logFile->current.integer)
     {
         v2 = va("--- RB_TessParticleCloud( %s ) ---\n", context.state->material->info.name);
         RB_LogPrint(v2);
     }
-    drawSurf.fields = info->drawSurfs[listArgs->firstDrawSurfIndex].fields;
+    const unsigned int drawSurfCount = info->drawSurfCount - listArgs->firstDrawSurfIndex;
+    const GfxDrawSurf *const drawSurfList = &info->drawSurfs[listArgs->firstDrawSurfIndex];
+    drawSurf.fields = drawSurfList[0].fields;
+    const unsigned __int64 drawSurfKey = drawSurf.packed & 0xFFFFFFFFF00F0000uLL;
     data = commonSource->input.data;
-    if ((unsigned int)LOWORD(drawSurf.packed) >= data->cloudCount
-        && !Assert_MyHandler(
-            "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_tess.cpp",
-            1247,
-            0,
-            "drawSurf.fields.objectId doesn't index data->cloudCount\n\t%i not in [0, %i)",
-            LOWORD(drawSurf.packed),
-            data->cloudCount))
-    {
-        __debugbreak();
-    }
-    cloud = &data->clouds[LOWORD(drawSurf.packed)];
-    R_SetParticleCloudConstants(commonSource, cloud);
+
+    // Hoist state, decl, depth range, static VB/IB, and critical PS args across consecutive
+    // clouds sharing the same material/technique/surf key.
     R_SetupPassCriticalPixelShaderArgs(context);
     R_ChangeDepthHackNearClip(commonSource, 0);
     R_SetVertexDeclTypeNormal(context.state, VERTDECL_PARTICLECLOUD);
     depthRangeType = (GfxDepthRangeType)((commonSource->cameraView != 0) - 1);
     if (depthRangeType != context.state->depthRangeType)
         R_ChangeDepthRange(context.state, depthRangeType);
-    offset = data->clouds[LOWORD(drawSurf.packed)].offset;
-    count = data->clouds[LOWORD(drawSurf.packed)].count;
-    if ((!count || count + offset > 0x400)
-        && !Assert_MyHandler(
-            "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_tess.cpp",
-            1267,
-            0,
-            "%s",
-            "count && ((offset+count) <= PARTICLE_CLOUD_QUADS)"))
-    {
-        __debugbreak();
-    }
-    if (data->clouds[LOWORD(drawSurf.packed)].gaussian)
-        offset += 1024;
     if (context.state->prim.indexBuffer != gfxBuf.particleCloudIndexBuffer)
         R_ChangeIndices(&context.state->prim, gfxBuf.particleCloudIndexBuffer);
     R_SetStreamSource(&context.state->prim, gfxBuf.particleCloudVertexBuffer, 0, 8u);
-    if ((const GfxParticleCloud *)commonSource->objectPlacement != cloud)
-    {
-        commonSource->objectPlacement = &cloud->placement;
-        R_ChangeObjectPlacementRemote(commonSource, &cloud->placement);
-    }
-    R_SetupPassPerObjectArgs(context);
-    R_SetupPassPerPrimArgs(context);
-    args.baseIndex = 6 * offset;
-    args.vertexCount = 4 * count;
-    if (data->clouds[LOWORD(drawSurf.packed)].gaussian)
-        args.vertexCount += 4096;
-    else
-        args.vertexCount = 4096;
-    args.triCount = 2 * count;
-    context.state->prim.frameStats.fxIndexCount += 6 * count;
     RB_TrackImmediatePrims(&context.state->prim, GFX_PRIM_STATS_FX);
-    if (!context.state->prim.primStats
-        && !Assert_MyHandler(
-            "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_tess.cpp",
-            1332,
-            0,
-            "%s",
-            "context.state->prim.primStats"))
+
+    unsigned int drawSurfIndex = 0;
+    do
     {
-        __debugbreak();
-    }
-    R_DrawIndexedPrimitive(&context.state->prim, &args);
-    if (!context.state->prim.primStats
-        && !Assert_MyHandler(
-            "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_tess.cpp",
-            1344,
-            0,
-            "%s",
-            "context.state->prim.primStats"))
-    {
-        __debugbreak();
-    }
-    context.state->prim.primStats->staticVertexCount += args.vertexCount;
-    context.state->prim.primStats->staticIndexCount += 3 * args.triCount;
+        const unsigned int cloudIdx = LOWORD(drawSurf.packed);
+#ifndef NDEBUG
+        if (cloudIdx >= data->cloudCount
+            && !Assert_MyHandler(
+                "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_tess.cpp",
+                1247,
+                0,
+                "drawSurf.fields.objectId doesn't index data->cloudCount\n\t%i not in [0, %i)",
+                cloudIdx,
+                data->cloudCount))
+        {
+            __debugbreak();
+        }
+#endif
+        cloud = &data->clouds[cloudIdx];
+        R_SetParticleCloudConstants(commonSource, cloud);
+        offset = cloud->offset;
+        count = cloud->count;
+#ifndef NDEBUG
+        if ((!count || count + offset > 0x400)
+            && !Assert_MyHandler(
+                "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_tess.cpp",
+                1267,
+                0,
+                "%s",
+                "count && ((offset+count) <= PARTICLE_CLOUD_QUADS)"))
+        {
+            __debugbreak();
+        }
+#endif
+        if (cloud->gaussian)
+            offset += 1024;
+        if ((const GfxParticleCloud *)commonSource->objectPlacement != cloud)
+        {
+            commonSource->objectPlacement = &cloud->placement;
+            R_ChangeObjectPlacementRemote(commonSource, &cloud->placement);
+        }
+        R_SetupPassPerObjectArgs(context);
+        R_SetupPassPerPrimArgs(context);
+        args.baseIndex = 6 * offset;
+        args.vertexCount = cloud->gaussian ? (4 * count + 4096) : 4096;
+        args.triCount = 2 * count;
+        context.state->prim.frameStats.fxIndexCount += 6 * count;
+        R_DrawIndexedPrimitive(&context.state->prim, &args);
+        context.state->prim.primStats->staticVertexCount += args.vertexCount;
+        context.state->prim.primStats->staticIndexCount += 3 * args.triCount;
+        if (++drawSurfIndex == drawSurfCount)
+            break;
+        drawSurf = drawSurfList[drawSurfIndex];
+    } while ((drawSurf.packed & 0xFFFFFFFFF00F0000uLL) == drawSurfKey);
+
     RB_EndTrackImmediatePrims(&context.state->prim);
-    return 1;
+    return drawSurfIndex;
 }
 
 void __cdecl R_SetParticleCloudConstants(GfxCmdBufSourceState *source, const GfxParticleCloud *cloud)
@@ -995,7 +1129,7 @@ void __cdecl R_SetParticleCloudConstants(GfxCmdBufSourceState *source, const Gfx
 
     iassert(cloud);
 
-    if (cloud->radius[0] == cloud->radius[1] || VecNCompareCustomEpsilon(cloud->placement.base.origin, cloud->endpos, 0.001, 3))
+    if (cloud->radius[0] == cloud->radius[1] || VecNCompareCustomEpsilon(cloud->placement.base.origin, cloud->endpos, 0.001f, 3))
     {
         viewAxis[0][0] = cloud->radius[0];
         viewAxis[0][1] = 0.0f;
@@ -1020,17 +1154,17 @@ void __cdecl R_SetParticleCloudConstants(GfxCmdBufSourceState *source, const Gfx
     particleCloudMatrix[2] = viewAxis[1][0];
     particleCloudMatrix[3] = viewAxis[1][1];
 
-    R_SetCodeConstantFromVec4(source, CONST_SRC_CODE_PARTICLE_CLOUD_MATRIX, particleCloudMatrix);
+    R_UpdateCodeConstantFromVec4(source, CONST_SRC_CODE_PARTICLE_CLOUD_MATRIX, particleCloudMatrix);
     Byte4UnpackVertexColor((const unsigned __int8 *)&cloud->color, particleColor);
-    R_SetCodeConstantFromVec4(source, CONST_SRC_CODE_PARTICLE_CLOUD_COLOR, particleColor);
+    R_UpdateCodeConstantFromVec4(source, CONST_SRC_CODE_PARTICLE_CLOUD_COLOR, particleColor);
 }
 
 void __cdecl Byte4UnpackVertexColor(const unsigned __int8 *from, float *to)
 {
-    *to = (float)from[2] * 0.0039215689;
-    to[1] = (float)from[1] * 0.0039215689;
-    to[2] = (float)*from * 0.0039215689;
-    to[3] = (float)from[3] * 0.0039215689;
+    *to = (float)from[2] * 0.0039215689f;
+    to[1] = (float)from[1] * 0.0039215689f;
+    to[2] = (float)*from * 0.0039215689f;
+    to[3] = (float)from[3] * 0.0039215689f;
 }
 
 void __cdecl RB_Vec3DirWorldToView(const GfxCmdBufSourceState *source, const float *worldDir, float *viewDir)
@@ -1063,19 +1197,18 @@ void __cdecl RB_CreateParticleCloud2dAxis(const GfxParticleCloud *cloud, const f
     float viewAxisLength; // [esp+3Ch] [ebp-18h]
     float viewRight_4; // [esp+44h] [ebp-10h]
 
-    if ( !cloud && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_tess.cpp", 1146, 0, "%s", "cloud") )
-        __debugbreak();
-    if ( *viewUp >= 0.001 || viewUp[1] >= 0.001 )
+    iassert(cloud);
+    if ( *viewUp >= 0.001f || viewUp[1] >= 0.001f )
     {
-        viewRight_4 = -1.0 * *viewUp;
-        //(*viewAxis)[0] = COERCE_FLOAT(LODWORD(-1.0f) ^ _mask__NegFloat_) * viewUp[1];
-        (*viewAxis)[0] = (-(-1.0f) ) * viewUp[1];
+        viewRight_4 = -(*viewUp);
+        (*viewAxis)[0] = viewUp[1];
         (*viewAxis)[1] = viewRight_4;
         v6 = viewUp[1];
         (*viewAxis)[2] = *viewUp;
         (*viewAxis)[3] = v6;
         viewAxisLength = Vec2Length((const float *)viewAxis);
-        if ( viewAxisLength <= 0.0
+#ifndef NDEBUG
+        if ( viewAxisLength <= 0.0f
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_tess.cpp",
                         1165,
@@ -1097,14 +1230,14 @@ void __cdecl RB_CreateParticleCloud2dAxis(const GfxParticleCloud *cloud, const f
         {
             __debugbreak();
         }
+#endif
         v4 = cloud->radius[0] / viewAxisLength;
         (*viewAxis)[0] = v4 * (*viewAxis)[0];
         (*viewAxis)[1] = v4 * (*viewAxis)[1];
         if ( cloud->radius[0] > viewAxisLength )
         {
-            v3 = cloud->radius[0] / viewAxisLength;
-            (*viewAxis)[2] = v3 * (*viewAxis)[2];
-            (*viewAxis)[3] = v3 * (*viewAxis)[3];
+            (*viewAxis)[2] = v4 * (*viewAxis)[2];
+            (*viewAxis)[3] = v4 * (*viewAxis)[3];
         }
     }
     else

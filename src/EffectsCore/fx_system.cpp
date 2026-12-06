@@ -1052,7 +1052,9 @@ unsigned int __cdecl FX_SpawnEffect(
                     _InterlockedExchangeAdd(&remoteEffect->atomics.status, 0x20000000u) >= 0x20000000;
                     _InterlockedExchangeAdd(&remoteEffect->atomics.status, 0xE0000000) )
         {
-            ;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+            __asm__ volatile("yield");
+#endif
         }
         UniqueHandleRelease(system, &remoteEffect->effect);
         UniqueHandleAssignHandle(system, remoteEffect, remoteEffect);
@@ -1338,7 +1340,11 @@ unsigned int __cdecl FX_SpawnEffect(
         do
         {
             while ( *p_firstNewEffect != allocIndex )
-                ;
+            {
+#if defined(__aarch64__) && !defined(_MSC_VER)
+                __asm__ volatile("yield");
+#endif
+            }
         }
         while ( _InterlockedCompareExchange(p_firstNewEffect, allocIndex + 1, allocIndex) != allocIndex );
         FX_StartNewEffect(system, &remoteEffect->effect, remoteEffect);
@@ -2045,7 +2051,7 @@ void __cdecl FX_StopEffect(FxSystem *system, FxEffectContainer *effect)
                 if ( effectHandle != stoppedEffectHandle )
                 {
                     otherEffect = FX_EffectFromHandle(system, effectHandle);
-                    if ( *(unsigned int *)&otherEffect->effect.owner == stoppedEffectHandle )
+                    if ( otherEffect->effect.owner == stoppedEffectHandle )
                         FX_StopEffect(system, (FxEffectContainer*)&otherEffect->effect);
                 }
             }
@@ -2781,6 +2787,7 @@ void __cdecl FX_SpawnElem(
                                 {
                                     remoteElem->item.elem.windInterp = 0;
                                 }
+#ifndef NDEBUG
                                 if ( randomSeed != (remoteElem->item.elem.msecBegin
                                                                     + effect->randomSeed
                                                                     + 296 * (unsigned int)remoteElem->item.elem.sequence)
@@ -2794,6 +2801,7 @@ void __cdecl FX_SpawnElem(
                                 {
                                     __debugbreak();
                                 }
+#endif
                                 if ( elemDef->elemType != 7 || (elemDef->flags & 0x8000000) == 0 )
                                     FX_GetOriginForElem(effect, elemDef, effectFrameWhenPlayed, randomSeed, remoteElem->item.elem.origin);
                                 remoteElem->item.elem.baseVel[0] = 0.0f;
@@ -3374,20 +3382,20 @@ void __cdecl FX_GetOriginForElem(
     }
     else
     {
-        UnitQuatToAxis(effectFrame->quat, effectFrameAxis);
         FX_GetSpawnOrigin(effectFrame, elemDef, randomSeed, outOrigin);
         FX_OffsetSpawnOrigin(effectFrame, elemDef, randomSeed, outOrigin);
         if ( runFlags == 128 || runFlags == 64 )
         {
+            UnitQuatToAxis(effectFrame->quat, effectFrameAxis);
             delta[0] = *outOrigin - effectFrame->origin[0];
             delta[1] = outOrigin[1] - effectFrame->origin[1];
             delta[2] = outOrigin[2] - effectFrame->origin[2];
-            *outOrigin = (float)((float)(delta[0] * effectFrameAxis[0][0]) + (float)(delta[1] * effectFrameAxis[0][1]))
-                                 + (float)(delta[2] * effectFrameAxis[0][2]);
-            outOrigin[1] = (float)((float)(delta[0] * effectFrameAxis[1][0]) + (float)(delta[1] * effectFrameAxis[1][1]))
-                                     + (float)(delta[2] * effectFrameAxis[1][2]);
-            outOrigin[2] = (float)((float)(delta[0] * effectFrameAxis[2][0]) + (float)(delta[1] * effectFrameAxis[2][1]))
-                                     + (float)(delta[2] * effectFrameAxis[2][2]);
+            *outOrigin = (delta[0] * effectFrameAxis[0][0] + delta[1] * effectFrameAxis[0][1])
+                                 + delta[2] * effectFrameAxis[0][2];
+            outOrigin[1] = (delta[0] * effectFrameAxis[1][0] + delta[1] * effectFrameAxis[1][1])
+                                     + delta[2] * effectFrameAxis[1][2];
+            outOrigin[2] = (delta[0] * effectFrameAxis[2][0] + delta[1] * effectFrameAxis[2][1])
+                                     + delta[2] * effectFrameAxis[2][2];
         }
     }
 }

@@ -358,6 +358,7 @@ void __cdecl R_ChangeObjectPlacement_Core(GfxCmdBufSourceState *source, const Gf
         __debugbreak();
     }
     UnitQuatToAxis(placement->base.quat, axis);
+#ifndef NDEBUG
     if (!Vec3IsNormalized(axis[0]))
     {
         v3 = Vec3Length(axis[0]);
@@ -397,6 +398,7 @@ void __cdecl R_ChangeObjectPlacement_Core(GfxCmdBufSourceState *source, const Gf
             v8))
             __debugbreak();
     }
+#endif
     matrix = R_GetActiveWorldMatrix(source);
     origin[0] = placement->base.origin[0] - source->eyeOffset[0];
     origin[1] = placement->base.origin[1] - source->eyeOffset[1];
@@ -3273,7 +3275,6 @@ void R_DrawCall(
     GfxCmdBuf *cmdBufEA,
     GfxCmdBuf *prepassCmdBufEA)
 {
-    GfxCmdBufState prepassCmdBuf; // [esp-27D0h] [ebp-27DCh] BYREF
     GfxCmdBufState cmdBuf; // [esp-1400h] [ebp-140Ch] BYREF
     GfxCmdBufContext prepassContext; // [esp-14h] [ebp-20h]
     GfxCmdBufContext context;
@@ -3302,6 +3303,7 @@ void R_DrawCall(
 
     if (prepassCmdBufEA)
     {
+        GfxCmdBufState prepassCmdBuf;
         prepassContext.source = source;
         prepassContext.state = &prepassCmdBuf;
 

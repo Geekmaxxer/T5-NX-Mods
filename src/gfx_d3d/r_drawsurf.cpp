@@ -777,20 +777,44 @@ char __cdecl R_ReserveCodeMeshIndices(int indexCount, r_double_index_t **indices
 
 char __cdecl R_ReserveCodeMeshVerts(int vertCount, unsigned __int16 *baseVertex)
 {
-    if ( !g_processCodeMesh
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_drawsurf.cpp",
-                    1211,
-                    0,
-                    "%s",
-                    "g_processCodeMesh") )
-    {
-        __debugbreak();
-    }
+    iassert(g_processCodeMesh);
     if ( R_ReserveMeshVerts(frontEndDataOut->codeMeshPtr, vertCount, baseVertex) )
         return 1;
     R_WarnOncePerFrame(R_WARN_MAX_CODE_VERTS);
     return 0;
+}
+
+bool __cdecl R_ReserveCodeMeshQuad(GfxPackedVertex **outVerts, r_double_index_t **outIndices, unsigned __int16 *outBaseVertex)
+{
+    iassert(g_processCodeMesh);
+    GfxMeshData *mesh = frontEndDataOut->codeMeshPtr;
+    if ( !mesh->vb.verts )
+    {
+        R_WarnOncePerFrame(R_WARN_MAX_CODE_VERTS);
+        return false;
+    }
+    const unsigned int usedBytes = (unsigned int)mesh->vb.used;
+    const unsigned int nextBytes = usedBytes + 128u;
+    if ( nextBytes > (unsigned int)mesh->vb.total )
+    {
+        mesh->vb.used = nextBytes;
+        R_WarnOncePerFrame(R_WARN_MAX_CODE_VERTS);
+        return false;
+    }
+    const unsigned int usedIdx = (unsigned int)mesh->indexCount;
+    const unsigned int nextIdx = usedIdx + 6u;
+    if ( nextIdx > (unsigned int)mesh->totalIndexCount )
+    {
+        mesh->vb.used = nextBytes;
+        R_WarnOncePerFrame(R_WARN_MAX_CODE_INDS);
+        return false;
+    }
+    mesh->vb.used = nextBytes;
+    mesh->indexCount = nextIdx;
+    *outBaseVertex = (unsigned __int16)(usedBytes >> 5);
+    *outVerts = (GfxPackedVertex *)(mesh->vb.verts + usedBytes);
+    *outIndices = (r_double_index_t *)&mesh->indices[usedIdx];
+    return true;
 }
 
 char __cdecl R_ReserveCodeMeshArgs(int argCount, unsigned int *argOffsetOut)

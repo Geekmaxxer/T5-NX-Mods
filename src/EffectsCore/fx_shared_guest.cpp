@@ -24,6 +24,7 @@
 // primary effect workers and this synchronous lower-view draw use different
 // threads. Private muzzle ownership is modified only after their worker wait.
 static thread_local bool s_drawingGuestFx;
+bool g_nxHasGuestMuzzles = false;
 struct GuestMuzzleHandle { unsigned short owner = 0xFFFF; unsigned int unique = 0; };
 static GuestMuzzleHandle s_guestMuzzles[64];
 static unsigned int s_nextGuestMuzzle;
@@ -42,6 +43,8 @@ bool FX_SplitGuestEffectVisible(const FxSystem *system, const FxEffect *effect)
     // The upper gun's bolted flash belongs only to the upper view.
     if (s_drawingGuestFx && effect->boltAndSortOrder.dobjHandle == 1536)
         return false;
+    if (!g_nxHasGuestMuzzles)
+        return true;
     for (const GuestMuzzleHandle &entry : s_guestMuzzles)
     {
         if (entry.unique && effect->owner == entry.owner)
@@ -68,6 +71,7 @@ void FX_SplitGuestReset()
     }
     s_nextGuestMuzzle = 0;
     s_haveGuestFireSequence = false;
+    g_nxHasGuestMuzzles = false;
 }
 
 void FX_SplitGuestMuzzleFlash(const refdef_s *view)
@@ -115,6 +119,7 @@ void FX_SplitGuestMuzzleFlash(const refdef_s *view)
                     FX_KillEffect(system, old);
             entry.owner = effect->effect.owner;
             entry.unique = handle;
+            g_nxHasGuestMuzzles = true;
         }
     }
 }

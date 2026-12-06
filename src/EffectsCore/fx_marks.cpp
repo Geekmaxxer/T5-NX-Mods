@@ -2136,12 +2136,24 @@ void __cdecl FX_ExpandMarkVerts_Transform_GfxWorldVertex_(
     {
         __debugbreak();
     }
-    texCoordScale = 0.5 / mark->radius;
+    texCoordScale = 0.5f / mark->radius;
+    GfxColor markColor;
+    markColor.packed = *(const unsigned int *)mark->nativeColor;
+    if (mark->alphaFade.ageLimitMsec > 0)
+        markColor.array[3] = FX_MarkGetFadedAlpha(mark);
+    float transformedOrigin[3];
+    MatrixTransformVector43(mark->origin, matrixTransform, transformedOrigin);
+    MatrixTransformVector(mark->texCoordAxis, matrixTransform, transformedTexCoordAxis);
+    v5.array[0] = (unsigned __int8)(int)(transformedTexCoordAxis[0] * 127.0f + 127.5f);
+    v5.array[1] = (unsigned __int8)(int)(transformedTexCoordAxis[1] * 127.0f + 127.5f);
+    v5.array[2] = (unsigned __int8)(int)(transformedTexCoordAxis[2] * 127.0f + 127.5f);
+    v5.array[3] = 63;
     groupHandle = mark->points;
     pointCount = mark->pointCount;
     outVert = verts;
     do
     {
+#ifndef NDEBUG
         if (groupHandle == 0xFFFF
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_marks.cpp",
@@ -2152,64 +2164,36 @@ void __cdecl FX_ExpandMarkVerts_Transform_GfxWorldVertex_(
         {
             __debugbreak();
         }
+#endif
         group = (const FxPointGroup *)FX_PointGroupFromHandle(marksSystem, groupHandle);
         groupHandle = group->next;
-        if (pointCount > 2)
-            v4 = 2;
-        else
-            v4 = pointCount;
-        loopCount = v4;
-        if (v4 <= 0
-            && !Assert_MyHandler(
-                "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_marks.cpp",
-                1588,
-                0,
-                "%s\n\t(loopCount) = %i",
-                "(loopCount > 0)",
-                loopCount))
-        {
-            __debugbreak();
-        }
+        loopCount = (pointCount > 2) ? 2 : pointCount;
         pointCount -= loopCount;
         markPoint = (const FxMarkPoint *)group;
         do
         {
             castOutVert = outVert;
-            delta[0] = markPoint->xyz[0] - mark->origin[0];
-            delta[1] = markPoint->xyz[1] - mark->origin[1];
-            delta[2] = markPoint->xyz[2] - mark->origin[2];
-            MatrixTransformVector(delta, matrixTransform, transformedDelta);
-            MatrixTransformVector(mark->texCoordAxis, matrixTransform, transformedTexCoordAxis);
+            MatrixTransformVector43(markPoint->xyz, matrixTransform, castOutVert->xyz);
+            transformedDelta[0] = castOutVert->xyz[0] - transformedOrigin[0];
+            transformedDelta[1] = castOutVert->xyz[1] - transformedOrigin[1];
+            transformedDelta[2] = castOutVert->xyz[2] - transformedOrigin[2];
             MatrixTransformVector(markPoint->normal, matrixTransform, transformedNormal);
             Vec3Cross(transformedTexCoordAxis, transformedNormal, binormal);
-            MatrixTransformVector43(markPoint->xyz, matrixTransform, castOutVert->xyz);
             castOutVert->binormalSign = -1.0f;
-            castOutVert->color.packed = *(_DWORD *)mark->nativeColor;
-            if (mark->alphaFade.ageLimitMsec > 0)
-                castOutVert->color.array[3] = FX_MarkGetFadedAlpha(mark);
-            texCoord[0] = (float)((float)((float)((float)(transformedDelta[0] * transformedTexCoordAxis[0])
-                + (float)(transformedDelta[1] * transformedTexCoordAxis[1]))
-                + (float)(transformedDelta[2] * transformedTexCoordAxis[2]))
-                * texCoordScale)
-                + 0.5;
-            texCoord[1] = (float)((float)((float)((float)(transformedDelta[0] * binormal[0])
-                + (float)(transformedDelta[1] * binormal[1]))
-                + (float)(transformedDelta[2] * binormal[2]))
-                * texCoordScale)
-                + 0.5;
-            lmapCoord = markPoint->lmapCoord;
-            castOutVert->texCoord[0] = texCoord[0];
-            castOutVert->texCoord[1] = texCoord[1];
-            *(double *)castOutVert->lmapCoord = *(double *)lmapCoord;
-            v6.array[0] = (int)(float)((float)(transformedNormal[0] * 127.0) + 127.5);
-            v6.array[1] = (int)(float)((float)(transformedNormal[1] * 127.0) + 127.5);
-            v6.array[2] = (int)(float)((float)(transformedNormal[2] * 127.0) + 127.5);
+            castOutVert->color = markColor;
+            castOutVert->texCoord[0] = ((transformedDelta[0] * transformedTexCoordAxis[0]
+                + transformedDelta[1] * transformedTexCoordAxis[1]
+                + transformedDelta[2] * transformedTexCoordAxis[2]) * texCoordScale) + 0.5f;
+            castOutVert->texCoord[1] = ((transformedDelta[0] * binormal[0]
+                + transformedDelta[1] * binormal[1]
+                + transformedDelta[2] * binormal[2]) * texCoordScale) + 0.5f;
+            castOutVert->lmapCoord[0] = markPoint->lmapCoord[0];
+            castOutVert->lmapCoord[1] = markPoint->lmapCoord[1];
+            v6.array[0] = (unsigned __int8)(int)(transformedNormal[0] * 127.0f + 127.5f);
+            v6.array[1] = (unsigned __int8)(int)(transformedNormal[1] * 127.0f + 127.5f);
+            v6.array[2] = (unsigned __int8)(int)(transformedNormal[2] * 127.0f + 127.5f);
             v6.array[3] = 63;
             castOutVert->normal = v6;
-            v5.array[0] = (int)(float)((float)(transformedTexCoordAxis[0] * 127.0) + 127.5);
-            v5.array[1] = (int)(float)((float)(transformedTexCoordAxis[1] * 127.0) + 127.5);
-            v5.array[2] = (int)(float)((float)(transformedTexCoordAxis[2] * 127.0) + 127.5);
-            v5.array[3] = 63;
             castOutVert->tangent = v5;
             ++markPoint;
             ++outVert;
@@ -2297,12 +2281,24 @@ void __cdecl FX_ExpandMarkVerts_Transform_GfxPackedVertex_(
     {
         __debugbreak();
     }
-    texCoordScale = 0.5 / mark->radius;
+    texCoordScale = 0.5f / mark->radius;
+    GfxColor markColor;
+    markColor.packed = *(const unsigned int *)mark->nativeColor;
+    if (mark->alphaFade.ageLimitMsec > 0)
+        markColor.array[3] = FX_MarkGetFadedAlpha(mark);
+    float transformedOrigin[3];
+    MatrixTransformVector43(mark->origin, matrixTransform, transformedOrigin);
+    MatrixTransformVector(mark->texCoordAxis, matrixTransform, transformedTexCoordAxis);
+    v5.array[0] = (unsigned __int8)(int)(transformedTexCoordAxis[0] * 127.0f + 127.5f);
+    v5.array[1] = (unsigned __int8)(int)(transformedTexCoordAxis[1] * 127.0f + 127.5f);
+    v5.array[2] = (unsigned __int8)(int)(transformedTexCoordAxis[2] * 127.0f + 127.5f);
+    v5.array[3] = 63;
     groupHandle = mark->points;
     pointCount = mark->pointCount;
     outVert = verts;
     do
     {
+#ifndef NDEBUG
         if (groupHandle == 0xFFFF
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_marks.cpp",
@@ -2313,61 +2309,35 @@ void __cdecl FX_ExpandMarkVerts_Transform_GfxPackedVertex_(
         {
             __debugbreak();
         }
+#endif
         group = (const FxPointGroup *)FX_PointGroupFromHandle(marksSystem, groupHandle);
         groupHandle = group->next;
-        if (pointCount > 2)
-            v4 = 2;
-        else
-            v4 = pointCount;
-        loopCount = v4;
-        if (v4 <= 0
-            && !Assert_MyHandler(
-                "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_marks.cpp",
-                1588,
-                0,
-                "%s\n\t(loopCount) = %i",
-                "(loopCount > 0)",
-                loopCount))
-        {
-            __debugbreak();
-        }
+        loopCount = (pointCount > 2) ? 2 : pointCount;
         pointCount -= loopCount;
         markPoint = (const FxMarkPoint *)group;
         do
         {
             castOutVert = (GfxPackedVertex *)outVert;
-            delta[0] = markPoint->xyz[0] - mark->origin[0];
-            delta[1] = markPoint->xyz[1] - mark->origin[1];
-            delta[2] = markPoint->xyz[2] - mark->origin[2];
-            MatrixTransformVector(delta, matrixTransform, transformedDelta);
-            MatrixTransformVector(mark->texCoordAxis, matrixTransform, transformedTexCoordAxis);
+            MatrixTransformVector43(markPoint->xyz, matrixTransform, castOutVert->xyz);
+            transformedDelta[0] = castOutVert->xyz[0] - transformedOrigin[0];
+            transformedDelta[1] = castOutVert->xyz[1] - transformedOrigin[1];
+            transformedDelta[2] = castOutVert->xyz[2] - transformedOrigin[2];
             MatrixTransformVector(markPoint->normal, matrixTransform, transformedNormal);
             Vec3Cross(transformedTexCoordAxis, transformedNormal, binormal);
-            MatrixTransformVector43(markPoint->xyz, matrixTransform, castOutVert->xyz);
             castOutVert->binormalSign = -1.0f;
-            castOutVert->color.packed = *(_DWORD *)mark->nativeColor;
-            if (mark->alphaFade.ageLimitMsec > 0)
-                castOutVert->color.array[3] = FX_MarkGetFadedAlpha(mark);
-            texCoord[0] = (float)((float)((float)((float)(transformedDelta[0] * transformedTexCoordAxis[0])
-                + (float)(transformedDelta[1] * transformedTexCoordAxis[1]))
-                + (float)(transformedDelta[2] * transformedTexCoordAxis[2]))
-                * texCoordScale)
-                + 0.5;
-            texCoord[1] = (float)((float)((float)((float)(transformedDelta[0] * binormal[0])
-                + (float)(transformedDelta[1] * binormal[1]))
-                + (float)(transformedDelta[2] * binormal[2]))
-                * texCoordScale)
-                + 0.5;
+            castOutVert->color = markColor;
+            texCoord[0] = ((transformedDelta[0] * transformedTexCoordAxis[0]
+                + transformedDelta[1] * transformedTexCoordAxis[1]
+                + transformedDelta[2] * transformedTexCoordAxis[2]) * texCoordScale) + 0.5f;
+            texCoord[1] = ((transformedDelta[0] * binormal[0]
+                + transformedDelta[1] * binormal[1]
+                + transformedDelta[2] * binormal[2]) * texCoordScale) + 0.5f;
             setTexCoordAndLMap_GfxPackedVertex_(castOutVert, texCoord);
-            v6.array[0] = (int)(float)((float)(transformedNormal[0] * 127.0) + 127.5);
-            v6.array[1] = (int)(float)((float)(transformedNormal[1] * 127.0) + 127.5);
-            v6.array[2] = (int)(float)((float)(transformedNormal[2] * 127.0) + 127.5);
+            v6.array[0] = (unsigned __int8)(int)(transformedNormal[0] * 127.0f + 127.5f);
+            v6.array[1] = (unsigned __int8)(int)(transformedNormal[1] * 127.0f + 127.5f);
+            v6.array[2] = (unsigned __int8)(int)(transformedNormal[2] * 127.0f + 127.5f);
             v6.array[3] = 63;
             castOutVert->normal = v6;
-            v5.array[0] = (int)(float)((float)(transformedTexCoordAxis[0] * 127.0) + 127.5);
-            v5.array[1] = (int)(float)((float)(transformedTexCoordAxis[1] * 127.0) + 127.5);
-            v5.array[2] = (int)(float)((float)(transformedTexCoordAxis[2] * 127.0) + 127.5);
-            v5.array[3] = 63;
             castOutVert->tangent = v5;
             ++markPoint;
             ++outVert;
@@ -2749,6 +2719,7 @@ void __cdecl ConvertQuatToInverseSkelMat(const DObjAnimMat *mat, DObjSkelMat *sk
     float xx; // [esp+40h] [ebp-8h]
     float xw; // [esp+44h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( ((LODWORD(mat->quat[0]) & 0x7F800000) == 0x7F800000
          || (LODWORD(mat->quat[1]) & 0x7F800000) == 0x7F800000
          || (LODWORD(mat->quat[2]) & 0x7F800000) == 0x7F800000
@@ -2772,6 +2743,7 @@ void __cdecl ConvertQuatToInverseSkelMat(const DObjAnimMat *mat, DObjSkelMat *sk
     {
         __debugbreak();
     }
+#endif
     transWeight = mat->transWeight;
     scaledQuat = transWeight * mat->quat[0];
     scaledQuat_4 = transWeight * mat->quat[1];
@@ -2785,17 +2757,17 @@ void __cdecl ConvertQuatToInverseSkelMat(const DObjAnimMat *mat, DObjSkelMat *sk
     yw = scaledQuat_4 * mat->quat[3];
     zz = scaledQuat_8 * mat->quat[2];
     zw = scaledQuat_8 * mat->quat[3];
-    skelMat->axis[0][0] = 1.0 - (float)(yy + zz);
+    skelMat->axis[0][0] = 1.0f - (yy + zz);
     skelMat->axis[0][1] = xy - zw;
     skelMat->axis[0][2] = xz + yw;
     skelMat->axis[0][3] = 0.0f;
     skelMat->axis[1][0] = xy + zw;
-    skelMat->axis[1][1] = 1.0 - (float)(xx + zz);
+    skelMat->axis[1][1] = 1.0f - (xx + zz);
     skelMat->axis[1][2] = yz - xw;
     skelMat->axis[1][3] = 0.0f;
     skelMat->axis[2][0] = xz - yw;
     skelMat->axis[2][1] = yz + xw;
-    skelMat->axis[2][2] = 1.0 - (float)(xx + yy);
+    skelMat->axis[2][2] = 1.0f - (xx + yy);
     skelMat->axis[2][3] = 0.0f;
     (skelMat->origin[0]) = -((float)((float)(mat->trans[0] * skelMat->axis[0][0]) + (float)(mat->trans[1] * skelMat->axis[1][0])) + (float)(mat->trans[2] * skelMat->axis[2][0]));
     (skelMat->origin[1]) = -((float)((float)(mat->trans[0] * skelMat->axis[0][1]) + (float)(mat->trans[1] * skelMat->axis[1][1])) + (float)(mat->trans[2] * skelMat->axis[2][1]));
@@ -2950,6 +2922,9 @@ void __cdecl FX_GenerateMarkVertsForStaticModels(
     {
         __debugbreak();
     }
+    marksSystem = FX_GetMarksSystem(localClientNum);
+    if ( marksSystem->allocedMarkCount == marksSystem->freedMarkCount )
+        return;
     R_BeginMarkMeshVerts();
     if (_InterlockedIncrement(&g_markThread[localClientNum]) != 1
         && !Assert_MyHandler(
@@ -2961,12 +2936,11 @@ void __cdecl FX_GenerateMarkVertsForStaticModels(
     {
         __debugbreak();
     }
-    marksSystem = FX_GetMarksSystem(localClientNum);
     system = (FxSystem *)FX_GetSystem(localClientNum);
     camera = system;
     marksSystem->hasCarryIndex = 0;
     indexCount = 0;
-    markEnd = (FxMark *)marksSystem->triGroups;
+    markEnd = marksSystem->marks + ARRAY_COUNT(marksSystem->marks);
     for ( mark = marksSystem->marks; mark != markEnd; ++mark )
     {
         if ( mark->prevMark == 0xFFFF && mark->frameCountDrawn != -1 && (mark->context.modelTypeAndSurf & 0xC0) == 0x40 )
@@ -3072,11 +3046,20 @@ void __cdecl FX_ExpandMarkVerts_NoTransform_GfxPackedVertex_(
     {
         __debugbreak();
     }
-    texCoordScale = 0.5 / mark->radius;
+    texCoordScale = 0.5f / mark->radius;
+    GfxColor markColor;
+    markColor.packed = *(const unsigned int *)mark->nativeColor;
+    if (mark->alphaFade.ageLimitMsec > 0)
+        markColor.array[3] = FX_MarkGetFadedAlpha(mark);
+    v4.array[0] = (unsigned __int8)(int)(mark->texCoordAxis[0] * 127.0f + 127.5f);
+    v4.array[1] = (unsigned __int8)(int)(mark->texCoordAxis[1] * 127.0f + 127.5f);
+    v4.array[2] = (unsigned __int8)(int)(mark->texCoordAxis[2] * 127.0f + 127.5f);
+    v4.array[3] = 63;
     groupHandle = mark->points;
     outVert = verts;
     do
     {
+#ifndef NDEBUG
         if (groupHandle == 0xFFFF
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_marks.cpp",
@@ -3087,30 +3070,14 @@ void __cdecl FX_ExpandMarkVerts_NoTransform_GfxPackedVertex_(
         {
             __debugbreak();
         }
+#endif
         group = (const FxPointGroup *)FX_PointGroupFromHandle(marksSystem, groupHandle);
         groupHandle = group->next;
-        if (pointCount > 2)
-            v3 = 2;
-        else
-            v3 = pointCount;
-        loopCount = v3;
-        if (v3 <= 0
-            && !Assert_MyHandler(
-                "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_marks.cpp",
-                1511,
-                0,
-                "%s\n\t(loopCount) = %i",
-                "(loopCount > 0)",
-                loopCount))
-        {
-            __debugbreak();
-        }
+        loopCount = (pointCount > 2) ? 2 : pointCount;
         pointCount -= loopCount;
         markPoint = (const FxMarkPoint *)group;
         do
         {
-            _mm_prefetch((const char *)&markPoint[5], 1);
-            _mm_prefetch((const char *)&outVert[2], 1);
             castOutVert = (GfxPackedVertex *)outVert;
             delta = markPoint->xyz[0] - mark->origin[0];
             delta_4 = markPoint->xyz[1] - mark->origin[1];
@@ -3120,28 +3087,19 @@ void __cdecl FX_ExpandMarkVerts_NoTransform_GfxPackedVertex_(
             castOutVert->xyz[1] = markPoint->xyz[1];
             castOutVert->xyz[2] = markPoint->xyz[2];
             castOutVert->binormalSign = -1.0f;
-            castOutVert->color.packed = *(_DWORD *)mark->nativeColor;
-            if (mark->alphaFade.ageLimitMsec > 0)
-                castOutVert->color.array[3] = FX_MarkGetFadedAlpha(mark);
-            texCoord[0] = (float)((float)((float)((float)(delta * mark->texCoordAxis[0])
-                + (float)(delta_4 * mark->texCoordAxis[1]))
-                + (float)(delta_8 * mark->texCoordAxis[2]))
-                * texCoordScale)
-                + 0.5;
-            texCoord[1] = (float)((float)((float)((float)(delta * binormal[0]) + (float)(delta_4 * binormal[1]))
-                + (float)(delta_8 * binormal[2]))
-                * texCoordScale)
-                + 0.5;
+            castOutVert->color = markColor;
+            texCoord[0] = ((delta * mark->texCoordAxis[0]
+                + delta_4 * mark->texCoordAxis[1]
+                + delta_8 * mark->texCoordAxis[2]) * texCoordScale) + 0.5f;
+            texCoord[1] = ((delta * binormal[0]
+                + delta_4 * binormal[1]
+                + delta_8 * binormal[2]) * texCoordScale) + 0.5f;
             setTexCoordAndLMap_GfxPackedVertex_(castOutVert, texCoord);
-            v5.array[0] = (int)(float)((float)(markPoint->normal[0] * 127.0) + 127.5);
-            v5.array[1] = (int)(float)((float)(markPoint->normal[1] * 127.0) + 127.5);
-            v5.array[2] = (int)(float)((float)(markPoint->normal[2] * 127.0) + 127.5);
+            v5.array[0] = (unsigned __int8)(int)(markPoint->normal[0] * 127.0f + 127.5f);
+            v5.array[1] = (unsigned __int8)(int)(markPoint->normal[1] * 127.0f + 127.5f);
+            v5.array[2] = (unsigned __int8)(int)(markPoint->normal[2] * 127.0f + 127.5f);
             v5.array[3] = 63;
             castOutVert->normal = v5;
-            v4.array[0] = (int)(float)((float)(mark->texCoordAxis[0] * 127.0) + 127.5);
-            v4.array[1] = (int)(float)((float)(mark->texCoordAxis[1] * 127.0) + 127.5);
-            v4.array[2] = (int)(float)((float)(mark->texCoordAxis[2] * 127.0) + 127.5);
-            v4.array[3] = 63;
             castOutVert->tangent = v4;
             ++markPoint;
             ++outVert;
@@ -3201,11 +3159,20 @@ void __cdecl FX_ExpandMarkVerts_NoTransform_GfxWorldVertex_(
     {
         __debugbreak();
     }
-    texCoordScale = 0.5 / mark->radius;
+    texCoordScale = 0.5f / mark->radius;
+    GfxColor markColor;
+    markColor.packed = *(const unsigned int *)mark->nativeColor;
+    if (mark->alphaFade.ageLimitMsec > 0)
+        markColor.array[3] = FX_MarkGetFadedAlpha(mark);
+    v4.array[0] = (unsigned __int8)(int)(mark->texCoordAxis[0] * 127.0f + 127.5f);
+    v4.array[1] = (unsigned __int8)(int)(mark->texCoordAxis[1] * 127.0f + 127.5f);
+    v4.array[2] = (unsigned __int8)(int)(mark->texCoordAxis[2] * 127.0f + 127.5f);
+    v4.array[3] = 63;
     groupHandle = mark->points;
     outVert = verts;
     do
     {
+#ifndef NDEBUG
         if (groupHandle == 0xFFFF
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_marks.cpp",
@@ -3216,30 +3183,14 @@ void __cdecl FX_ExpandMarkVerts_NoTransform_GfxWorldVertex_(
         {
             __debugbreak();
         }
+#endif
         group = (const FxPointGroup *)FX_PointGroupFromHandle(marksSystem, groupHandle);
         groupHandle = group->next;
-        if (pointCount > 2)
-            v3 = 2;
-        else
-            v3 = pointCount;
-        loopCount = v3;
-        if (v3 <= 0
-            && !Assert_MyHandler(
-                "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_marks.cpp",
-                1511,
-                0,
-                "%s\n\t(loopCount) = %i",
-                "(loopCount > 0)",
-                loopCount))
-        {
-            __debugbreak();
-        }
+        loopCount = (pointCount > 2) ? 2 : pointCount;
         pointCount -= loopCount;
         markPoint = (const FxMarkPoint *)group;
         do
         {
-            _mm_prefetch((const char *)&markPoint[5], 1);
-            _mm_prefetch((const char *)&outVert[2], 1);
             castOutVert = outVert;
             delta = markPoint->xyz[0] - mark->origin[0];
             delta_4 = markPoint->xyz[1] - mark->origin[1];
@@ -3249,31 +3200,20 @@ void __cdecl FX_ExpandMarkVerts_NoTransform_GfxWorldVertex_(
             castOutVert->xyz[1] = markPoint->xyz[1];
             castOutVert->xyz[2] = markPoint->xyz[2];
             castOutVert->binormalSign = -1.0f;
-            castOutVert->color.packed = *(_DWORD *)mark->nativeColor;
-            if (mark->alphaFade.ageLimitMsec > 0)
-                castOutVert->color.array[3] = FX_MarkGetFadedAlpha(mark);
-            texCoord[0] = (float)((float)((float)((float)(delta * mark->texCoordAxis[0])
-                + (float)(delta_4 * mark->texCoordAxis[1]))
-                + (float)(delta_8 * mark->texCoordAxis[2]))
-                * texCoordScale)
-                + 0.5;
-            texCoord[1] = (float)((float)((float)((float)(delta * binormal[0]) + (float)(delta_4 * binormal[1]))
-                + (float)(delta_8 * binormal[2]))
-                * texCoordScale)
-                + 0.5;
-            lmapCoord = markPoint->lmapCoord;
-            castOutVert->texCoord[0] = texCoord[0];
-            castOutVert->texCoord[1] = texCoord[1];
-            *(double *)castOutVert->lmapCoord = *(double *)lmapCoord;
-            v5.array[0] = (int)(float)((float)(markPoint->normal[0] * 127.0) + 127.5);
-            v5.array[1] = (int)(float)((float)(markPoint->normal[1] * 127.0) + 127.5);
-            v5.array[2] = (int)(float)((float)(markPoint->normal[2] * 127.0) + 127.5);
+            castOutVert->color = markColor;
+            castOutVert->texCoord[0] = ((delta * mark->texCoordAxis[0]
+                + delta_4 * mark->texCoordAxis[1]
+                + delta_8 * mark->texCoordAxis[2]) * texCoordScale) + 0.5f;
+            castOutVert->texCoord[1] = ((delta * binormal[0]
+                + delta_4 * binormal[1]
+                + delta_8 * binormal[2]) * texCoordScale) + 0.5f;
+            castOutVert->lmapCoord[0] = markPoint->lmapCoord[0];
+            castOutVert->lmapCoord[1] = markPoint->lmapCoord[1];
+            v5.array[0] = (unsigned __int8)(int)(markPoint->normal[0] * 127.0f + 127.5f);
+            v5.array[1] = (unsigned __int8)(int)(markPoint->normal[1] * 127.0f + 127.5f);
+            v5.array[2] = (unsigned __int8)(int)(markPoint->normal[2] * 127.0f + 127.5f);
             v5.array[3] = 63;
             castOutVert->normal = v5;
-            v4.array[0] = (int)(float)((float)(mark->texCoordAxis[0] * 127.0) + 127.5);
-            v4.array[1] = (int)(float)((float)(mark->texCoordAxis[1] * 127.0) + 127.5);
-            v4.array[2] = (int)(float)((float)(mark->texCoordAxis[2] * 127.0) + 127.5);
-            v4.array[3] = 63;
             castOutVert->tangent = v4;
             ++markPoint;
             ++outVert;
