@@ -12,11 +12,18 @@
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
 #include <gfx_d3d/r_init.h>
 #endif
+#ifdef KISAK_NX
+extern "C" {
+#include <switch/kernel/svc.h>
+}
+#endif
 
 DObjAnimMat *__cdecl DObjGetRotTransArray(const DObj *obj)
 {
+#ifndef NDEBUG
     if ( !obj && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_utils.cpp", 37, 0, "%s", "obj") )
         __debugbreak();
+#endif
     return obj->skel.mat;
 }
 
@@ -429,15 +436,15 @@ void __cdecl DObjSetAngles(DObjAnimMat *rotTrans, const float *angles)
     float pitchQuat_4; // [esp+38h] [ebp-14h]
     float tempQuat; // [esp+3Ch] [ebp-10h]
 
-    v4 = angles[1] * 0.0087266462;
-    yawQuat_4 = cos(v4);
-    yawQuat = sin(v4);
-    v3 = *angles * 0.0087266462;
-    pitchQuat_4 = cos(v3);
-    pitchQuat = sin(v3);
-    v2 = angles[2] * 0.0087266462;
-    rollQuat_4 = cos(v2);
-    rollQuat = sin(v2);
+    v4 = angles[1] * 0.0087266462f;
+    yawQuat_4 = cosf(v4);
+    yawQuat = sinf(v4);
+    v3 = *angles * 0.0087266462f;
+    pitchQuat_4 = cosf(v3);
+    pitchQuat = sinf(v3);
+    v2 = angles[2] * 0.0087266462f;
+    rollQuat_4 = cosf(v2);
+    rollQuat = sinf(v2);
     tempQuat = (-(pitchQuat)) * yawQuat;
     rotTrans->quat[0] = (float)(rollQuat * (float)(pitchQuat_4 * yawQuat_4)) + (float)(rollQuat_4 * tempQuat);
     rotTrans->quat[1] = (float)(rollQuat_4 * (float)(pitchQuat * yawQuat_4)) + (float)(rollQuat * (float)(pitchQuat_4 * yawQuat));
@@ -886,13 +893,37 @@ int __cdecl DObjGetChildBones(const DObj *obj, unsigned __int8 parentBone, unsig
 
 void __cdecl DObjLock(const DObj *obj)
 {
-    volatile unsigned int *p_locked; // [esp+0h] [ebp-4h]
-
-    p_locked = &(((DObj*)obj)->locked);
+    volatile unsigned int *p_locked = &(((DObj*)obj)->locked);
+    unsigned int spins = 0;
     do
     {
-        while ( *p_locked )
-            ;
+        while ( __atomic_load_n(p_locked, __ATOMIC_RELAXED) )
+        {
+#ifdef KISAK_NX
+            if ( spins < 16u )
+            {
+                ++spins;
+                __asm__ __volatile__("yield" ::: "memory");
+            }
+            else if ( spins < 32u )
+            {
+                ++spins;
+                svcSleepThread(YieldType_WithCoreMigration);
+            }
+            else if ( spins < 48u )
+            {
+                ++spins;
+                svcSleepThread(YieldType_ToAnyThread);
+            }
+            else
+            {
+                svcSleepThread(50000ll);
+            }
+#elif defined(__aarch64__) && !defined(_MSC_VER)
+            ++spins;
+            __asm__ __volatile__("yield" ::: "memory");
+#endif
+        }
     }
     while ( _InterlockedCompareExchange(p_locked, 1, 0) );
 }
@@ -901,8 +932,7 @@ void __cdecl DObjUnlock(const DObj *obj)
 {
     iassert(obj->locked);
 
-    //obj->locked = 0;
-    ((DObj *)obj)->locked = 0;
+    __atomic_store_n(&((DObj *)obj)->locked, 0u, __ATOMIC_RELEASE);
 }
 
 bool __cdecl DObjIsRecorded(const DObj *obj)

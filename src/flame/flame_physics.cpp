@@ -48,12 +48,11 @@ void __cdecl Flame_ClipVelocity(const float *in, const float *normal, float *out
     float v3; // xmm2_4
     float v4; // [esp+0h] [ebp-Ch]
 
-    v3 = (float)((float)(*in * *normal) + (float)(in[1] * normal[1])) + (float)(in[2] * normal[2]);
-    //LODWORD(v4) = COERCE_UNSIGNED_INT(v3 - (float)(FLAME_OVERCLIP * fabs(v3))) ^ _mask__NegFloat_;
-    v4 = -(v3 - (float)(FLAME_OVERCLIP * fabs(v3)));
-    *out = (float)(v4 * *normal) + *in;
-    out[1] = (float)(v4 * normal[1]) + in[1];
-    out[2] = (float)(v4 * normal[2]) + in[2];
+    v3 = (*in * *normal) + (in[1] * normal[1]) + (in[2] * normal[2]);
+    v4 = -(v3 - (FLAME_OVERCLIP * fabsf(v3)));
+    *out = (v4 * *normal) + *in;
+    out[1] = (v4 * normal[1]) + in[1];
+    out[2] = (v4 * normal[2]) + in[2];
 }
 
 void __cdecl trace_sphere(trace_t *trace, const float *start, const float *end, float radius, col_context_t *context)
@@ -141,29 +140,19 @@ void __cdecl trace_sphere(trace_t *trace, const float *start, const float *end, 
         }
         ++prim;
     }
-    if ( trace->fraction == 1.0 )
+    if ( trace->fraction == 1.0f )
     {
-        if ( !trace
-            && !Assert_MyHandler("c:\\projects_pc\\cod\\codsrc\\src\\physics\\../qcommon/cm_public.h", 175, 0, "%s", "trace") )
-        {
-            __debugbreak();
-        }
         trace->hitType = TRACE_HITTYPE_NONE;
         trace->hitId = 0;
     }
     else
     {
-        if ( !trace
-            && !Assert_MyHandler("c:\\projects_pc\\cod\\codsrc\\src\\physics\\../qcommon/cm_public.h", 175, 0, "%s", "trace") )
-        {
-            __debugbreak();
-        }
         trace->hitType = TRACE_HITTYPE_ENTITY;
         trace->hitId = 1022;
     }
-    if ( trace->fraction > 0.0 )
+    if ( trace->fraction > 0.0f )
     {
-        if ( trace->fraction > 1.0 )
+        if ( trace->fraction > 1.0f )
             trace->fraction = 1.0f;
     }
     else
@@ -195,6 +184,7 @@ void __cdecl Flame_Phys_Collision(
     endPos[0] = gen->phys.newPos[0];
     endPos[1] = gen->phys.newPos[1];
     endPos[2] = gen->phys.newPos[2];
+#ifndef NDEBUG
     if ( ((LODWORD(startPos[0]) & 0x7F800000) == 0x7F800000
          || (LODWORD(startPos[1]) & 0x7F800000) == 0x7F800000
          || (LODWORD(startPos[2]) & 0x7F800000) == 0x7F800000)
@@ -207,6 +197,7 @@ void __cdecl Flame_Phys_Collision(
     {
         __debugbreak();
     }
+#endif
     if ( is_server )
     {
         sv_flame_proftimer.stamp = tlPcGetTick().QuadPart;

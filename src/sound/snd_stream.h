@@ -119,6 +119,7 @@ void __cdecl Snd_StreamOpen(
                 bool looping,
                 unsigned int prime_size,
                 char *prime_data);
+void __cdecl Snd_StreamSeek(unsigned int index, unsigned int dataOffset);
 void __cdecl Snd_StreamClose(unsigned int index);
 snd_stream_status __cdecl Snd_StreamStatus(unsigned int index);
 const snd_asset *__cdecl Snd_StreamGetHeader(unsigned int index);

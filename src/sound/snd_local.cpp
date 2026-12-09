@@ -26,7 +26,8 @@ int __cdecl SNDL_Play(
                 float *position,
                 const float *direction,
                 bool notify,
-                snd_playback *playback)
+                snd_playback *playback,
+                int timeshiftMs)
 {
     snd_alias_list_t *list; // [esp+2Ch] [ebp-28h]
     float temp[3]; // [esp+30h] [ebp-24h] BYREF
@@ -47,7 +48,7 @@ int __cdecl SNDL_Play(
     {
         nanassertvec3(position);
         
-        pId = SND_PlaySoundAlias(list, attenuation, entHandle, position, 0, fadeTimeMs, direction, playback, &ocache);
+        pId = SND_PlaySoundAlias(list, attenuation, entHandle, position, timeshiftMs, fadeTimeMs, direction, playback, &ocache);
         if ( notify )
             SND_AddLengthNotify(pId, (const char*)entHandle.field.entIndex, SND_LENGTH_NOTIFY_SCRIPT);
     }

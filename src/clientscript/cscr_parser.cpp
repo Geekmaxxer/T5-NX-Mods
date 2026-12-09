@@ -6,6 +6,9 @@
 #include "cscr_checkpoint_identity.h"
 #include "cscr_campaign_scenes.h"
 #endif
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <game_mp/g_zmsaver_sp.h>
+#endif
 #if defined(KISAK_SP) && defined(OPENBLOPS_NO_STEAM_AUTH)
 #include "cscr_direct_coop.h"
 #endif
@@ -977,17 +980,19 @@ char *__cdecl Scr_AddSourceBuffer(
     return sourceBuf;
 }
 
-void __cdecl Scr_AddSourceBufferInternal(
+static void Scr_AddSourceBuffer(
                 scriptInstance_t inst,
                 const char *extFilename,
                 const char *codePos,
                 char *sourceBuf,
                 int len,
                 bool doEolFixup,
-                bool archive)
+                bool archive,
+                const char *original = nullptr,
+                int originalSize = 0)
 {
 #ifdef KISAK_SP
-    Scr_RecordCheckpointSource_SP(inst, extFilename, sourceBuf, len);
+    Scr_RecordCheckpointSource_SP(inst, extFilename, sourceBuf, len, original, originalSize);
 #endif
     SourceBufferInfo *NewSourceBuffer; // eax
     const char *v8; // [esp+0h] [ebp-48h]
@@ -1056,6 +1061,12 @@ void __cdecl Scr_AddSourceBufferInternal(
     {
         gScrParserPub[inst].sourceBuf = 0;
     }
+}
+
+void __cdecl Scr_AddSourceBufferInternal(scriptInstance_t inst, const char *filename, const char *position,
+    char *source, int length, bool fixEol, bool archive)
+{
+    Scr_AddSourceBuffer(inst, filename, position, source, length, fixEol, archive);
 }
 
 SourceBufferInfo *__cdecl Scr_GetNewSourceBuffer(scriptInstance_t inst)
@@ -1193,6 +1204,141 @@ static char *Scr_AdjustCustomMatchBots(scriptInstance_t inst, const char *filena
 
 
 
+#if defined(KISAK_NX) && defined(KISAK_SP)
+// Add a second entry into the retail note loop. The ordinary call still owns
+// all its normal setup, including selection, callbacks, and attack sounds.
+static char *Scr_AdjustZMSaverActorActions(scriptInstance_t inst, const char *filename, char *source, int *length)
+{
+    const bool melee = !I_stricmp(filename, "animscripts/zombie_melee.gsc");
+    const bool pain = !I_stricmp(filename, "animscripts/zombie_pain.gsc");
+    const bool theaterTp = !I_stricmp(filename, "maps/zombie_theater_teleporter.gsc");
+    const bool thiefAi = !I_stricmp(filename, "maps/_zombiemode_ai_thief.gsc");
+    if (inst != SCRIPTINSTANCE_SERVER || !zombiemode || !zombiemode->current.enabled
+        || (!((melee || pain) && G_ZMSaverNeedsActorActionScripts_SP())
+            && !(theaterTp && G_ZMSaverNeedsKinoTeleportScript_SP())
+            && !(thiefAi && G_ZMSaverNeedsFiveThiefScript_SP())))
+        return source;
+
+    std::string adjusted(source, *length);
+    if (thiefAi)
+    {
+        constexpr std::string_view portalInit = "portal_count = level.max_thief_portals - 1;\n\tportal_current = 0;";
+        constexpr std::string_view portalInitCr = "portal_count = level.max_thief_portals - 1;\r\n\tportal_current = 0;";
+        constexpr std::string_view lightOn = "thief_light( 4, 1 );";
+        auto initPos = adjusted.find(portalInit);
+        auto initLen = portalInit.size();
+        if (initPos == adjusted.npos)
+        {
+            initPos = adjusted.find(portalInitCr);
+            initLen = portalInitCr.size();
+        }
+        const auto lightPos = adjusted.find(lightOn);
+        if (initPos == adjusted.npos || lightPos == adjusted.npos || initPos + initLen > lightPos)
+            return source;
+        adjusted.replace(lightPos, lightOn.size(), "thief_light( portal_count, 1 );");
+        adjusted.replace(initPos, initLen,
+            "portal_count = level.max_thief_portals - 1;\n\tportal_current = 0;\n\t"
+            "if ( IsDefined( self._zms_thief_portal_count ) )\n\t{\n\t\t"
+            "portal_count = self._zms_thief_portal_count;\n\t\t"
+            "portal_current = (level.max_thief_portals - 1) - portal_count;\n\t}");
+    }
+    else if (theaterTp)
+    {
+        constexpr std::string_view roll = "if ( randomint( 100 ) > 24 && !IsDefined( level.eeroomsinuse ) )";
+        constexpr std::string_view drop = "if( RandomInt( 100 ) > 65  )";
+        const auto rollPos = adjusted.find(roll);
+        const auto dropPos = adjusted.find(drop);
+        if (rollPos == adjusted.npos || dropPos == adjusted.npos || rollPos + roll.size() > dropPos)
+            return source;
+        adjusted.replace(dropPos, drop.size(), "if ( !IsDefined( level._zms_ee_room ) && RandomInt( 100 ) > 65 )");
+        adjusted.replace(rollPos, roll.size(),
+            "if ( ( ( IsDefined( level._zms_ee_room ) && level._zms_ee_room ) || ( !IsDefined( level._zms_ee_room ) && randomint( 100 ) > 24 ) ) && !IsDefined( level.eeroomsinuse ) )");
+    }
+    else if (melee)
+    {
+        constexpr std::string_view signature = "MeleeCombat()";
+        constexpr std::string_view setup = "assert( CanMeleeAnyRange() );";
+        constexpr std::string_view timer = "resetGiveUpTime();";
+        constexpr std::string_view clip = R"(self SetFlaggedAnimKnobAllRestart("meleeanim", zombie_attack, %body, 1, .2, 1);)";
+        const auto function = adjusted.find(signature);
+        const auto startup = adjusted.find(setup);
+        const auto deadline = adjusted.find(timer);
+        const auto animation = adjusted.find(clip);
+        if (!(function < startup && startup < deadline && deadline < animation && animation != adjusted.npos)
+            || adjusted.find(clip, animation + clip.size()) != adjusted.npos)
+            return source;
+        const auto loop = adjusted.find('{', adjusted.find("for ( ;; )", deadline + timer.size()));
+        if (!(deadline < loop && loop < animation))
+            return source;
+
+        adjusted.insert(animation + clip.size(), "\n\t\t}\n");
+        adjusted.insert(loop + 1, R"(
+        if (IsDefined(zmsClip))
+        {
+            self thread EyesAtEnemy();
+            self SetFlaggedAnimKnobAllRestart("meleeanim", zmsClip, %body, 1, 0, 1);
+            zmsClip = undefined;
+        }
+        else
+        {
+)");
+        adjusted.insert(deadline + timer.size(), R"(
+    }
+    else
+    {
+        realMelee = zmsClaim;
+        if (realMelee)
+            animscripts\zombie_utility::IAmMeleeing(self.enemy);
+        self AnimMode("zonly_physics");
+    }
+)");
+        adjusted.insert(startup, "if (!IsDefined(zmsClip))\n\t{\n\t");
+        adjusted.replace(function, signature.size(), "MeleeCombat(zmsClip, zmsClaim)");
+        adjusted.insert(adjusted.find_last_not_of('\0') + 1, "\n\nzmsaver_melee_patch_present()\n{\n}\n");
+    }
+    else
+    {
+        if (adjusted.find("playPainAnim( painAnim )") == adjusted.npos)
+            return source;
+        adjusted.insert(adjusted.find_last_not_of('\0') + 1, R"(
+
+zmsaver_resume_pain(zmsClip, zmsRate, zmsPainTime, zmsFollowupClip)
+{
+    self endon("killanimscript");
+    self.a.script = "zombie_pain";
+    self.a.special = "none";
+    self.a.painTime = zmsPainTime;
+    self AnimMode("gravity");
+    self SetFlaggedAnimKnobAllRestart("painanim", zmsClip, %body, 1, 0, zmsRate);
+    self animscripts\zombie_shared::DoNoteTracks("painanim");
+    if (!IsDefined(zmsFollowupClip) || !IsDefined(self) || !IsAlive(self) || !self.has_legs
+        || (IsDefined(self.marked_for_death) && self.marked_for_death))
+        return;
+    if (zmsFollowupClip == %ai_zombie_thundergun_getup_quick_a && (self.a.gib_ref == "left_arm" || self.a.gib_ref == "right_arm"))
+        return;
+    self SetFlaggedAnimKnobAllRestart("painanim", zmsFollowupClip, %body, 1, .2, self.animPlayBackRate);
+    self animscripts\zombie_shared::DoNoteTracks("painanim");
+}
+)");
+    }
+    *length = static_cast<int>(adjusted.size());
+    auto *result = static_cast<char *>(Hunk_AllocateTempMemoryHigh(*length + 1, "ZMSaverActorActionScript"));
+    memcpy(result, adjusted.data(), *length);
+    result[*length] = 0;
+    return result;
+}
+
+static char *Scr_AddZMSaverSource(scriptInstance_t inst, const char *filename, const char *position,
+    char *source, int length, bool archive)
+{
+    auto adjustedLength = length;
+    auto *adjusted = Scr_AdjustZMSaverActorActions(inst, filename, source, &adjustedLength);
+    Scr_AddSourceBuffer(inst, filename, position, adjusted, adjustedLength, true, archive,
+        adjusted != source ? source : nullptr, length);
+    return adjusted;
+}
+#endif
+
 #ifdef KISAK_SP
 static char *Scr_AdjustCampaignScenes(scriptInstance_t inst, const char *filename, char *source, int *length)
 {
@@ -1266,8 +1412,12 @@ char *__cdecl Scr_ReadFile_LoadObj(
 #ifdef KISAK_SP
         sourceBuf = Scr_AdjustCampaignScenes(inst, extFilename, sourceBuf, &len);
 #endif
+#if defined(KISAK_NX) && defined(KISAK_SP)
+        return Scr_AddZMSaverSource(inst, extFilename, codePos, sourceBuf, len, archive);
+#else
         Scr_AddSourceBufferInternal(inst, extFilename, codePos, sourceBuf, len, 1, archive);
         return sourceBuf;
+#endif
     }
     else
     {
@@ -1357,8 +1507,12 @@ char *__cdecl Scr_ReadFile_FastFile(
 #ifdef KISAK_SP
         sourceBuf = Scr_AdjustCampaignScenes(inst, extFilename, sourceBuf, &len);
 #endif
+#if defined(KISAK_NX) && defined(KISAK_SP)
+        return Scr_AddZMSaverSource(inst, extFilename, codePos, sourceBuf, len, archive);
+#else
         Scr_AddSourceBufferInternal(inst, extFilename, codePos, sourceBuf, len, 1, archive);
         return sourceBuf;
+#endif
     }
     else
     {

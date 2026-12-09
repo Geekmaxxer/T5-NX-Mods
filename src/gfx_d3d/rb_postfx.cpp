@@ -7,6 +7,9 @@
 #include "rb_backend.h"
 #include "rb_pixelcost.h"
 #include "r_scene.h"
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include "r_screenshot.h"
+#endif
 
 static void RB_BlurScreen(const GfxViewInfo *viewInfo, float blurRadius, bool sceneAlreadyResolved);
 
@@ -435,18 +438,29 @@ void __cdecl RB_BloomStreak(const GfxViewInfo *viewInfo, GfxRenderTargetId *srcR
   float ow; // [esp+3C0h] [ebp-8h]
   float db; // [esp+3C4h] [ebp-4h]
 
-  for ( i = 0; i < 0x20; ++i )
+  static bool s_bloomStreakLutInit = false;
+  static float s_bloomStreakTaps[16];
+  static float s_bloomStreakWeight[16];
+  if ( !s_bloomStreakLutInit )
   {
-    v5 = pow(0.89999998, (double)i);
-    sampleWeight[i] = v5;
+    float rawW[32];
+    float w = 1.0f;
+    for ( unsigned int k = 0; k < 32; ++k )
+    {
+      rawW[k] = w;
+      w *= 0.89999998f;
+    }
+    for ( unsigned int k = 0; k < 16; ++k )
+    {
+      const unsigned int j2 = k * 2;
+      const float sumW = rawW[j2] + rawW[j2 + 1];
+      s_bloomStreakTaps[k] = (float)j2 + rawW[j2 + 1] / sumW;
+      s_bloomStreakWeight[k] = sumW;
+    }
+    s_bloomStreakLutInit = true;
   }
-  j = 0;
-  for ( i = 0; i < 0x10; ++i )
-  {
-    sampleTaps[i] = (double)j + sampleWeight[j + 1] / (sampleWeight[j] + sampleWeight[j + 1]);
-    sampleWeight[i] = sampleWeight[j] + sampleWeight[j + 1];
-    j += 2;
-  }
+  memcpy(sampleTaps, s_bloomStreakTaps, sizeof(s_bloomStreakTaps));
+  memcpy(sampleWeight, s_bloomStreakWeight, sizeof(s_bloomStreakWeight));
   if ( (float)((float)(viewInfo->bloom.bloomStreakXTint[0] + viewInfo->bloom.bloomStreakXTint[1])
              + viewInfo->bloom.bloomStreakXTint[2]) != 0.0 )
   {
@@ -1330,25 +1344,44 @@ static bool RB_CanRenderBloomToTexture(const GfxViewInfo *viewInfo)
         return false;
 
     const Material *material = rgp.bloomApplyLDR;
-    constexpr unsigned int unlitTechnique = 4;
-    constexpr unsigned int bloomColorState = 0x18128812;
-    constexpr unsigned int bloomDepthState = 0xe00e0002;
-    if (!material || !material->stateBitsTable || !rgp.postFxColorMaterial)
+    const Material *postFxMat = rgp.postFxColorMaterial;
+    if (!material || !material->stateBitsTable || !postFxMat)
         return false;
-    const MaterialTechnique *technique = Material_GetTechnique(material, unlitTechnique);
-    const MaterialTechnique *colorCorrection = Material_GetTechnique(rgp.postFxColorMaterial, unlitTechnique);
-    const unsigned int state = material->stateBitsEntry[unlitTechnique];
-    return technique && technique->passCount == 1 && state < material->stateBitsCount
-        && technique->passArray[0].pixelShader
-        && !strcmp(technique->passArray[0].pixelShader->name, "pimp_shader_hdr_f611902e.hlsl")
-        && material->stateBitsTable[state].loadBits[0] == bloomColorState
-        && material->stateBitsTable[state].loadBits[1] == bloomDepthState
-        && colorCorrection && colorCorrection->passCount == 1 && colorCorrection->passArray[0].pixelShader
-        && !strcmp(colorCorrection->passArray[0].pixelShader->name, "pimp_shader_postfx_45a4d549.hlsl");
+    static const Material *s_cachedBloomMat = nullptr;
+    static const Material *s_cachedPostFxMat = nullptr;
+    static const MaterialTechniqueSet *s_cachedBloomTechSet = nullptr;
+    static const GfxStateBits *s_cachedBloomStateBits = nullptr;
+    static const MaterialTechniqueSet *s_cachedPostFxTechSet = nullptr;
+    static bool s_cachedBloomShaderOk = false;
+    if (s_cachedBloomMat != material || s_cachedPostFxMat != postFxMat
+        || s_cachedBloomTechSet != material->techniqueSet
+        || s_cachedBloomStateBits != material->stateBitsTable
+        || s_cachedPostFxTechSet != postFxMat->techniqueSet)
+    {
+        constexpr unsigned int unlitTechnique = 4;
+        constexpr unsigned int bloomColorState = 0x18128812;
+        constexpr unsigned int bloomDepthState = 0xe00e0002;
+        const MaterialTechnique *technique = Material_GetTechnique(material, unlitTechnique);
+        const MaterialTechnique *colorCorrection = Material_GetTechnique(postFxMat, unlitTechnique);
+        const unsigned int state = material->stateBitsEntry[unlitTechnique];
+        s_cachedBloomShaderOk = technique && technique->passCount == 1 && state < material->stateBitsCount
+            && technique->passArray[0].pixelShader
+            && !strcmp(technique->passArray[0].pixelShader->name, "pimp_shader_hdr_f611902e.hlsl")
+            && material->stateBitsTable[state].loadBits[0] == bloomColorState
+            && material->stateBitsTable[state].loadBits[1] == bloomDepthState
+            && colorCorrection && colorCorrection->passCount == 1 && colorCorrection->passArray[0].pixelShader
+            && !strcmp(colorCorrection->passArray[0].pixelShader->name, "pimp_shader_postfx_45a4d549.hlsl");
+        s_cachedBloomMat = material;
+        s_cachedPostFxMat = postFxMat;
+        s_cachedBloomTechSet = material->techniqueSet;
+        s_cachedBloomStateBits = material->stateBitsTable;
+        s_cachedPostFxTechSet = postFxMat->techniqueSet;
+    }
+    return s_cachedBloomShaderOk;
 }
 #endif
 
-static void RB_BloomLDR(const GfxViewInfo *viewInfo, bool renderBloomToTexture)
+static void RB_BloomLDR(const GfxViewInfo *viewInfo, bool renderBloomToTexture, bool renderColorCorrectionToResolved = false)
 {
     float v1; // [esp+14h] [ebp-50h]
     float v2; // [esp+18h] [ebp-4Ch]
@@ -1472,7 +1505,15 @@ apply:
     RB_SetVisionSetColorCorrection(viewInfo);
     if (renderBloomToTexture)
     {
-        R_SetResolvedScene(gfxCmdBufContext);
+        if (renderColorCorrectionToResolved)
+        {
+            R_SetRenderTargetSize(&gfxCmdBufSourceState, R_RENDERTARGET_RESOLVED_SCENE);
+            R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_RESOLVED_SCENE);
+        }
+        else
+        {
+            R_SetResolvedScene(gfxCmdBufContext);
+        }
         R_SetCodeImageTexture(&gfxCmdBufSourceState, TEXTURE_SRC_CODE_RESOLVED_SCENE,
             gfxRenderTargets[R_RENDERTARGET_BLOOM_APPLIED].image);
     }
@@ -1483,6 +1524,11 @@ apply:
             gfxRenderTargets[R_RENDERTARGET_RESOLVED_SCENE].image);
     }
     RB_Filter(rgp.postFxColorMaterial, viewInfo);
+    if (renderBloomToTexture && renderColorCorrectionToResolved)
+    {
+        R_SetCodeImageTexture(&gfxCmdBufSourceState, TEXTURE_SRC_CODE_RESOLVED_SCENE,
+            gfxRenderTargets[R_RENDERTARGET_RESOLVED_SCENE].image);
+    }
 }
 
 bool __cdecl R_UsingDoubleVision(const GfxViewInfo *viewInfo)
@@ -1729,7 +1775,7 @@ void RB_PoisonFX(const GfxViewInfo *viewInfo)
 }
 
 // local variable allocation has failed, the output may be wrong!
-void    RB_GenericFilterFX(const GfxViewInfo *viewInfo)
+static void RB_GenericFilterFX_Internal(const GfxViewInfo *viewInfo, bool *resolvedSceneValid)
 {
   const char *v2; // eax
   const char *v3; // eax
@@ -1931,67 +1977,66 @@ LABEL_18:
               default:
                 break;
             }
-            if ( v108 == 12 || HIBYTE(semaphore) == 12 )
-            {
-              R_SetRenderTargetSize(&gfxCmdBufSourceState, R_RENDERTARGET_POST_EFFECT_0);
-              R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_POST_EFFECT_0);
-              R_Resolve(gfxCmdBufContext, gfxRenderTargets[R_RENDERTARGET_POST_EFFECT_0].image);
-            }
-            if ( v108 == 13 || HIBYTE(semaphore) == 13 )
-            {
-              R_SetRenderTargetSize(&gfxCmdBufSourceState, R_RENDERTARGET_POST_EFFECT_1);
-              R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_POST_EFFECT_1);
-              R_Resolve(gfxCmdBufContext, gfxRenderTargets[R_RENDERTARGET_POST_EFFECT_1].image);
-            }
+            // POST_EFFECT_0 / POST_EFFECT_1 are already texture-backed render targets;
+            // self-resolving a render target onto itself is an EDRAM relic.
             if ( v108 == 3 || HIBYTE(semaphore) == 3 )
             {
-              R_SetRenderTargetSize(&gfxCmdBufSourceState, R_RENDERTARGET_SCENE);
-              R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_SCENE);
-              Surface = Image_GetSurface(gfxRenderTargets[R_RENDERTARGET_RESOLVED_SCENE].image);
-              if ( !Surface
-                && !Assert_MyHandler(
-                      "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_postfx.cpp",
-                      3174,
-                      0,
-                      "%s",
-                      "imageSurface") )
+              if ( !resolvedSceneValid || !*resolvedSceneValid )
               {
-                __debugbreak();
-              }
-              if ( r_logFile && r_logFile->current.integer )
-                RB_LogPrint(
-                  "gfxCmdBufContext.state->prim.device->StretchRect( gfxRenderTargets[gfxCmdBufContext.state->renderTarge"
-                  "tId].surface.color, 0, imageSurface, 0, D3DTEXF_LINEAR )\n");
-              LODWORD(Param0to4[3]) = gfxCmdBufContext.state->prim.device->StretchRect(
-                                        gfxRenderTargets[gfxCmdBufContext.state->renderTargetId].surface.color,
-                                        0,
-                                        Surface,
-                                        0,
-                                        D3DTEXF_LINEAR);
-              if ( Param0to4[3] < 0.0 )
-              {
-                ++g_disableRendering;
-                v2 = R_ErrorDescription(SLODWORD(Param0to4[3]));
-                Com_Error(
-                  ERR_FATAL,
-                  "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_postfx.cpp (%i) gfxCmdBufContext.state->prim.device->St"
-                  "retchRect( gfxRenderTargets[gfxCmdBufContext.state->renderTargetId].surface.color, 0, imageSurface, 0,"
-                  " D3DTEXF_LINEAR ) failed: %s\n",
-                  3175,
-                  v2);
-              }
-              if ( r_logFile && r_logFile->current.integer )
-                RB_LogPrint("imageSurface->Release()\n");
-              LODWORD(Param0to4[1]) = Surface->Release();
-              if ( Param0to4[1] < 0.0 )
-              {
-                ++g_disableRendering;
-                v3 = R_ErrorDescription(SLODWORD(Param0to4[1]));
-                Com_Error(
-                  ERR_FATAL,
-                  "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_postfx.cpp (%i) imageSurface->Release() failed: %s\n",
-                  3176,
-                  v3);
+                R_SetRenderTargetSize(&gfxCmdBufSourceState, R_RENDERTARGET_SCENE);
+                R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_SCENE);
+                IDirect3DSurface9 *cachedDst = gfxRenderTargets[R_RENDERTARGET_RESOLVED_SCENE].surface.color;
+                Surface = cachedDst ? cachedDst : Image_GetSurface(gfxRenderTargets[R_RENDERTARGET_RESOLVED_SCENE].image);
+                if ( !Surface
+                  && !Assert_MyHandler(
+                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_postfx.cpp",
+                        3174,
+                        0,
+                        "%s",
+                        "imageSurface") )
+                {
+                  __debugbreak();
+                }
+                if ( r_logFile && r_logFile->current.integer )
+                  RB_LogPrint(
+                    "gfxCmdBufContext.state->prim.device->StretchRect( gfxRenderTargets[gfxCmdBufContext.state->renderTarge"
+                    "tId].surface.color, 0, imageSurface, 0, D3DTEXF_LINEAR )\n");
+                LODWORD(Param0to4[3]) = gfxCmdBufContext.state->prim.device->StretchRect(
+                                          gfxRenderTargets[gfxCmdBufContext.state->renderTargetId].surface.color,
+                                          0,
+                                          Surface,
+                                          0,
+                                          D3DTEXF_LINEAR);
+                if ( Param0to4[3] < 0.0 )
+                {
+                  ++g_disableRendering;
+                  v2 = R_ErrorDescription(SLODWORD(Param0to4[3]));
+                  Com_Error(
+                    ERR_FATAL,
+                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_postfx.cpp (%i) gfxCmdBufContext.state->prim.device->St"
+                    "retchRect( gfxRenderTargets[gfxCmdBufContext.state->renderTargetId].surface.color, 0, imageSurface, 0,"
+                    " D3DTEXF_LINEAR ) failed: %s\n",
+                    3175,
+                    v2);
+                }
+                if ( !cachedDst )
+                {
+                  if ( r_logFile && r_logFile->current.integer )
+                    RB_LogPrint("imageSurface->Release()\n");
+                  LODWORD(Param0to4[1]) = Surface->Release();
+                  if ( Param0to4[1] < 0.0 )
+                  {
+                    ++g_disableRendering;
+                    v3 = R_ErrorDescription(SLODWORD(Param0to4[1]));
+                    Com_Error(
+                      ERR_FATAL,
+                      "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_postfx.cpp (%i) imageSurface->Release() failed: %s\n",
+                      3176,
+                      v3);
+                  }
+                }
+                if ( resolvedSceneValid )
+                  *resolvedSceneValid = true;
               }
             }
             if ( v107 )
@@ -2243,6 +2288,8 @@ LABEL_18:
                 RB_DrawSW4Quads(p_genericFilter->passMaterial[i][j], p_genericFilter->passQuads[i][j]);
                 v113 = 1;
               }
+              if ( resolvedSceneValid && v110 == 3 )
+                *resolvedSceneValid = false;
             }
             break;
           case 3:
@@ -2280,8 +2327,15 @@ LABEL_18:
             1.0,
             GFX_PRIM_STATS_CODE);
         RB_EndTessSurface();
+        if ( resolvedSceneValid && viewInfo->sceneComposition.mainScene == R_RENDERTARGET_SCENE )
+          *resolvedSceneValid = false;
     }
   }
+}
+
+void RB_GenericFilterFX(const GfxViewInfo *viewInfo)
+{
+  RB_GenericFilterFX_Internal(viewInfo, nullptr);
 }
 
 void __cdecl RB_FlameFX(const GfxViewInfo *viewInfo)
@@ -2604,6 +2658,24 @@ void __cdecl RB_ReviveFX(const GfxViewInfo *viewInfo)
   RB_Filter(rgp.reviveFXMaterial, viewInfo);
 }
 
+static bool RB_HasPostBloomEffects(const GfxViewInfo *viewInfo)
+{
+  return r_showFbColorDebug->current.integer == 2
+      || r_reflectionProbeGenerate->current.enabled
+      || RB_UsingBlur(viewInfo)
+      || RB_UsingReviveFX(viewInfo)
+      || RB_UsingFlameFX(viewInfo)
+      || RB_UsingElectrifiedFX(viewInfo)
+      || RB_UsingTransportedFX(viewInfo)
+      || RB_UsingWaterSheetingFX(viewInfo)
+      || (RB_UsingGenericFilter(viewInfo) && !rg.renderHiResShot)
+      || RB_UsingPoison(viewInfo)
+      || RB_UsingDepthOfFieldFX(viewInfo)
+      || viewInfo->saveScreenFx.saveScreenParam.mode
+      || viewInfo->saveScreenFx.blendFlashedParam.enabled
+      || viewInfo->saveScreenFx.blendBlurredParam.enabled;
+}
+
 void __cdecl RB_ProcessPostEffects(const GfxViewInfo *viewInfo)
 {
   float blurRadius; // [esp+58h] [ebp-8h]
@@ -2616,41 +2688,90 @@ void __cdecl RB_ProcessPostEffects(const GfxViewInfo *viewInfo)
   }
   RB_GetResolvedScene();
   bool renderBloomToTexture = false;
+  bool renderColorCorrectionToResolved = false;
 #ifdef KISAK_NX
   renderBloomToTexture = RB_CanRenderBloomToTexture(viewInfo);
-#endif
-  RB_BloomLDR(viewInfo, renderBloomToTexture);
-  if ( RB_UsingPostEffects(viewInfo) )
+  if ( renderBloomToTexture )
   {
-    RB_GetResolvedScene();
-    bool sceneChanged = true;
+    bool thumbPending = false;
+#ifdef KISAK_SP
+    thumbPending = (viewInfo->localClientNum == 0 && !viewInfo->isMissileCamera && R_ZMSaverThumbnailPending());
+#endif
+    if ( !thumbPending && !r_reflectionProbeGenerate->current.enabled )
+    {
+      const bool opaqueCompositeNext = RB_UsingFlameFX(viewInfo)
+          || RB_UsingReviveFX(viewInfo)
+          || RB_UsingElectrifiedFX(viewInfo)
+          || RB_UsingTransportedFX(viewInfo)
+          || RB_UsingWaterSheetingFX(viewInfo)
+          || RB_UsingPoison(viewInfo);
+      if ( opaqueCompositeNext )
+      {
+        renderColorCorrectionToResolved = true;
+      }
+      else if ( !RB_UsingDepthOfFieldFX(viewInfo)
+          && !(RB_UsingGenericFilter(viewInfo) && !rg.renderHiResShot)
+          && RB_UsingBlur(viewInfo) )
+      {
+        const float blurMin = 1440.0f / (float)gfxCmdBufSourceState.sceneViewport.height;
+        if ( RB_GetBlurRadius(viewInfo->blurRadius) >= blurMin )
+          renderColorCorrectionToResolved = true;
+      }
+    }
+  }
+#endif
+  RB_BloomLDR(viewInfo, renderBloomToTexture, renderColorCorrectionToResolved);
+  if ( RB_HasPostBloomEffects(viewInfo) )
+  {
+    bool resolvedSceneValid = renderColorCorrectionToResolved;
+    bool sceneChanged = false;
     if ( RB_UsingFlameFX(viewInfo) )
     {
+        if ( !resolvedSceneValid )
+            RB_GetResolvedScene();
         PROF_SCOPED("RB_ApplyFlameFX");
         RB_FlameFX(viewInfo);
+        resolvedSceneValid = false;
+        sceneChanged = true;
     }
     else
     {
       if ( RB_UsingReviveFX(viewInfo) )
       {
+        if ( !resolvedSceneValid )
+            RB_GetResolvedScene();
         PROF_SCOPED("RB_ApplyReviveFX");
         RB_ReviveFX(viewInfo);
+        resolvedSceneValid = false;
+        sceneChanged = true;
         goto LABEL_29;
       }
       if ( RB_UsingElectrifiedFX(viewInfo) )
       {
+        if ( !resolvedSceneValid )
+            RB_GetResolvedScene();
         PROF_SCOPED("RB_ApplyElectrifiedFX");
         RB_ElectrifiedFX(viewInfo);
+        resolvedSceneValid = false;
+        sceneChanged = true;
       }
       else if ( RB_UsingTransportedFX(viewInfo) )
       {
+        if ( !resolvedSceneValid )
+            RB_GetResolvedScene();
         PROF_SCOPED("RB_ApplyTransportedFX");
         RB_TransportedFX(viewInfo);
+        resolvedSceneValid = false;
+        sceneChanged = true;
       }
       else if ( RB_UsingWaterSheetingFX(viewInfo) )
       {
+        if ( !resolvedSceneValid )
+            RB_GetResolvedScene();
         PROF_SCOPED("RB_WaterSheetingFX");
         RB_WaterSheetingFX(viewInfo);
+        resolvedSceneValid = false;
+        sceneChanged = true;
       }
       else
       {
@@ -2658,22 +2779,29 @@ void __cdecl RB_ProcessPostEffects(const GfxViewInfo *viewInfo)
         {
           if (!RB_UsingDepthOfFieldFX(viewInfo))
           {
-            sceneChanged = false;
             goto LABEL_29;
           }
+          if ( !resolvedSceneValid )
+              RB_GetResolvedScene();
           PROF_SCOPED("RB_ApplyDepthOfField");
           RB_ApplyDepthOfField(viewInfo);
+          resolvedSceneValid = false;
+          sceneChanged = true;
           goto LABEL_29;
         }
+        if ( !resolvedSceneValid )
+            RB_GetResolvedScene();
         PROF_SCOPED("RB_PoisonFX");
         RB_PoisonFX(viewInfo);
+        resolvedSceneValid = false;
+        sceneChanged = true;
       }
     }
 LABEL_29:
     if ( RB_UsingGenericFilter(viewInfo) && !rg.renderHiResShot )
     {
       PROF_SCOPED("genericFilter effect");
-      RB_GenericFilterFX(viewInfo);
+      RB_GenericFilterFX_Internal(viewInfo, &resolvedSceneValid);
       sceneChanged = true;
     }
     if ( RB_UsingBlur(viewInfo) )
@@ -2690,9 +2818,13 @@ LABEL_29:
       {
         __debugbreak();
       }
-      
+#if defined(KISAK_NX) && defined(KISAK_SP)
+      if (viewInfo->localClientNum == 0 && !viewInfo->isMissileCamera && R_ZMSaverThumbnailPending())
+        RB_CaptureZMSaverThumbnail(gfxRenderTargets[R_RENDERTARGET_SCENE].surface.color, viewInfo->cullViewInfo.sceneViewport);
+#endif
       PROF_SCOPED("RB_BlurScreen()");
-      RB_BlurScreen(viewInfo, blurRadius, !sceneChanged && !r_reflectionProbeGenerate->current.enabled);
+      RB_BlurScreen(viewInfo, blurRadius, resolvedSceneValid && !r_reflectionProbeGenerate->current.enabled);
+      resolvedSceneValid = false;
       sceneChanged = true;
     }
     if ( viewInfo->saveScreenFx.blendBlurredParam.enabled
@@ -2703,9 +2835,11 @@ LABEL_29:
       RB_SaveScreen_BlendBlurred(&viewInfo->saveScreenFx.blendBlurredParam, viewInfo);
       RB_SaveScreen_BlendFlashed(&viewInfo->saveScreenFx.blendFlashedParam, viewInfo);
       RB_SaveScreen(&viewInfo->saveScreenFx.saveScreenParam, viewInfo);
+      resolvedSceneValid = false;
       sceneChanged = true;
     }
-    if (sceneChanged || r_reflectionProbeGenerate->current.enabled)
+    if ( (r_showFbColorDebug->current.integer == 2 || r_reflectionProbeGenerate->current.enabled)
+      && (!resolvedSceneValid || sceneChanged) )
     {
       R_Resolve(gfxCmdBufContext, gfxRenderTargets[R_RENDERTARGET_RESOLVED_SCENE].image);
       R_SetCodeImageTexture(&gfxCmdBufSourceState, TEXTURE_SRC_CODE_RESOLVED_SCENE,
@@ -3006,7 +3140,8 @@ static void RB_BlurScreen(const GfxViewInfo *viewInfo, float blurRadius, bool sc
   }
   if (!sceneAlreadyResolved)
   {
-    imageSurface = Image_GetSurface(gfxRenderTargets[R_RENDERTARGET_RESOLVED_SCENE].image);
+    IDirect3DSurface9 *cachedDst = gfxRenderTargets[R_RENDERTARGET_RESOLVED_SCENE].surface.color;
+    imageSurface = cachedDst ? cachedDst : Image_GetSurface(gfxRenderTargets[R_RENDERTARGET_RESOLVED_SCENE].image);
     iassert(imageSurface);
     if ( r_logFile && r_logFile->current.integer )
       RB_LogPrint("gfxCmdBufContext.state->prim.device->StretchRect( gfxRenderTargets[R_RENDERTARGET_SCENE].surface.color, 0, imageSurface, 0, D3DTEXF_LINEAR )\n");
@@ -3017,14 +3152,17 @@ static void RB_BlurScreen(const GfxViewInfo *viewInfo, float blurRadius, bool sc
       v2 = R_ErrorDescription(hr);
       Com_Error(ERR_FATAL, "RB_BlurScreen: StretchRect failed: %s\n", v2);
     }
-    if ( r_logFile && r_logFile->current.integer )
-      RB_LogPrint("imageSurface->Release()\n");
-    v5 = imageSurface->Release();
-    if ( v5 < 0 )
+    if ( !cachedDst )
     {
-      ++g_disableRendering;
-      v3 = R_ErrorDescription(v5);
-      Com_Error(ERR_FATAL, "RB_BlurScreen: imageSurface->Release() failed: %s\n", v3);
+      if ( r_logFile && r_logFile->current.integer )
+        RB_LogPrint("imageSurface->Release()\n");
+      v5 = imageSurface->Release();
+      if ( v5 < 0 )
+      {
+        ++g_disableRendering;
+        v3 = R_ErrorDescription(v5);
+        Com_Error(ERR_FATAL, "RB_BlurScreen: imageSurface->Release() failed: %s\n", v3);
+      }
     }
   }
   RB_GaussianFilterImage(blurRadius, R_RENDERTARGET_RESOLVED_SCENE, R_RENDERTARGET_POST_EFFECT_0);

@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <cmath>
+#include <string.h>
 
 //======================= WIN32 DEFINES =================================
 #ifdef WIN32
@@ -360,8 +361,8 @@ inline uint64 __ROR8__(uint64 value, int count) { return __ROL__((uint64)value, 
 
 
 //=============================================
-void Com_Memset(void *dest, const int val, const size_t count);
-void Com_Memcpy(void *dest, const void *src, const size_t count);
+inline void __cdecl Com_Memset(void *dest, const int val, const size_t count) { if (count) memset(dest, val, count); }
+inline void __cdecl Com_Memcpy(void *dest, const void *src, const size_t count) { if (count) memcpy(dest, src, count); }
 
 char *QDECL va(const char *format, ...);
 

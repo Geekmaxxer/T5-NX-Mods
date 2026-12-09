@@ -1,5 +1,11 @@
 #include "snd_stream.h"
 #include <atomic>
+#ifdef KISAK_NX
+extern "C" {
+#include <switch/kernel/mutex.h>
+}
+static Mutex s_nxStreamIoMutex;
+#endif
 #include <qcommon/threads.h>
 #include <universal/physicalmemory.h>
 #include <tl/tl_system.h>
@@ -150,6 +156,9 @@ void __cdecl SND_StreamCloseFiles()
 
     if ( SND_Active() )
     {
+#ifdef KISAK_NX
+        mutexLock(&s_nxStreamIoMutex);
+#endif
         for (i = 0; i < 10; ++i)
         {
             //tlAtomicMutex::Lock(&g_snd_streams[i].mutex);
@@ -174,6 +183,9 @@ void __cdecl SND_StreamCloseFiles()
             //    HIDWORD(p_mutex->ThreadId) = 0;
             //}
         }
+#ifdef KISAK_NX
+        mutexUnlock(&s_nxStreamIoMutex);
+#endif
     }
 }
 
@@ -290,6 +302,69 @@ void __cdecl Snd_StreamOpen(
     //}
     //scoped_performance_error::test(&pe, "");
     pe.test("");
+}
+
+void __cdecl Snd_StreamSeek(unsigned int index, unsigned int dataOffset)
+{
+    if ( index >= 0xA || !dataOffset )
+        return;
+
+    snd_stream *s = &g_snd_streams[index];
+    s->mutex.Lock();
+    Snd_StreamReleaseProcess(index);
+    if ( s->in_use && s->have_header && !s->error && !s->windows_in_use )
+    {
+        unsigned int dataSize = s->header.data_size;
+        if ( !dataSize )
+        {
+            s->mutex.Unlock();
+            return;
+        }
+        if ( dataOffset >= dataSize )
+        {
+            if ( !s->looping )
+            {
+                s->head = s->stream_length;
+                s->head_at_eof = 1;
+                s->mutex.Unlock();
+                return;
+            }
+            dataOffset %= dataSize;
+        }
+
+        const unsigned int target = 2096u + dataOffset;
+        for ( unsigned int i = 0; i < 2; ++i )
+        {
+            if ( s->buffers[i]
+                && !s->buffer_references[i]
+                && !Snd_StreamIsInBufferStrict(s->buffers[i], target) )
+            {
+                _InterlockedExchangeAdd(&s->buffers[i]->reference_count, 0xFFFFFFFFu);
+                s->buffers[i] = 0;
+            }
+        }
+        if ( !s->buffers[0] && s->buffers[1] )
+        {
+            s->buffers[0] = s->buffers[1];
+            s->buffer_references[0] = s->buffer_references[1];
+            s->buffers[1] = 0;
+            s->buffer_references[1] = 0;
+        }
+
+        s->head = target;
+        s->head_at_eof = 0;
+        if ( s->buffers[0] && Snd_StreamIsInBufferStrict(s->buffers[0], target) )
+        {
+            snd_buffer *tail = s->buffers[1] ? s->buffers[1] : s->buffers[0];
+            s->read = tail->offset_in_file + tail->data_size;
+        }
+        else
+        {
+            s->read = (target / 0x83000u) * 0x83000u;
+        }
+        Sys_WakeStream();
+    }
+    s->mutex.Unlock();
 }
 
 void scoped_performance_error::test(const char *__formal)
@@ -1258,11 +1333,22 @@ void __cdecl Snd_StreamUpdate()
 
         iassert(greatest_need_index >= 0);
 
+#ifdef KISAK_NX
+        mutexLock(&s_nxStreamIoMutex);
+        const char loaded = Snd_LoadBuffer(
+                        greatest_need_index,
+                        requests[greatest_need_index].filename,
+                        requests[greatest_need_index].start_of_read);
+        mutexUnlock(&s_nxStreamIoMutex);
+        if ( !loaded )
+            Snd_StreamSetError(&g_snd_streams[greatest_need_index], &requests[greatest_need_index]);
+#else
         if ( !Snd_LoadBuffer(
                         greatest_need_index,
                         requests[greatest_need_index].filename,
                         requests[greatest_need_index].start_of_read) )
             Snd_StreamSetError(&g_snd_streams[greatest_need_index], &requests[greatest_need_index]);
+#endif
     }
 }
 

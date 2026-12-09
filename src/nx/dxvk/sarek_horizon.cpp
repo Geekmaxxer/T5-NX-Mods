@@ -6,7 +6,7 @@
 #include <iterator>
 
 extern "C" PFN_vkVoidFunction nvk_loaderless_GetInstanceProcAddr(VkInstance,const char*);
-extern "C" VkResult NX_SarekCreateSurface(VkInstance instance,VkSurfaceKHR *surface) {
+extern "C" __attribute__((noinline, used)) VkResult NX_SarekCreateSurface(VkInstance instance,VkSurfaceKHR *surface) {
     auto create=reinterpret_cast<PFN_vkCreateViSurfaceNN>(nvk_loaderless_GetInstanceProcAddr(instance,"vkCreateViSurfaceNN"));
     if (!create) return VK_ERROR_EXTENSION_NOT_PRESENT;
     VkViSurfaceCreateInfoNN info{VK_STRUCTURE_TYPE_VI_SURFACE_CREATE_INFO_NN};

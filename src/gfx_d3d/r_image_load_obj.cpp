@@ -905,7 +905,7 @@ struct NxImageWorkerReader final : NxImageReader {
 void Image_Kbz_FreeFileData(KbzImageFileData *file)
 {
     if (file->buffer)
-        Z_VirtualFreeInternal(file->buffer);
+        free(file->buffer);
     file->buffer = nullptr;
     file->data = nullptr;
 }
@@ -962,9 +962,18 @@ static bool Image_Kbz_ReadFileWith(GfxImage *image, KbzImageFileData *out, NxIma
         return false;
     }
     int picmip = image->picmip.platform[!useFastFile->current.enabled];
-    const int bufferSize = fileHeader.fileSizeForPicmip[picmip > 0];
+    int picmipIdx = picmip > 0 ? 1 : 0;
+    const bool isWavelet = (fileHeader.format >= 6u && fileHeader.format <= 10u);
+    if ( picmip > 1 && picmip < 8 && fileHeader.format != 0 && !isWavelet )
+    {
+        const int sz = fileHeader.fileSizeForPicmip[picmip];
+        if ( sz > static_cast<int>(sizeof(GfxImageFileHeader)) && sz <= fileHeader.fileSizeForPicmip[1] && sz <= fileSize )
+            picmipIdx = picmip;
+    }
+    const int bufferSize = fileHeader.fileSizeForPicmip[picmipIdx];
     int readSize = bufferSize - static_cast<int>(sizeof(GfxImageFileHeader));
-    unsigned __int8 *imageBuffer = (unsigned __int8 *)Z_TryVirtualAllocInternal(bufferSize);
+    // Non-zeroing malloc avoids full-texture memset(0) before immediately overwriting via fread.
+    unsigned __int8 *imageBuffer = (unsigned __int8 *)malloc(static_cast<size_t>(bufferSize));
     out->buffer = imageBuffer;
     unsigned __int8 *imageData = nullptr;
     if (imageBuffer)

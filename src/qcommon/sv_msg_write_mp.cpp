@@ -223,6 +223,7 @@ int __cdecl MSG_WriteEntityDelta(
     const unsigned __int8 *to; // [esp+2Ch] [ebp-4h]
 
     lc = -1;
+#ifndef NDEBUG
     if ( maxStateFieldCount / 32 != 2 )
     {
         v9 = va("The fieldsChanged array needs to be changed to %i\n", numEntityStateFields / 32 + 1);
@@ -235,10 +236,11 @@ int __cdecl MSG_WriteEntityDelta(
                         v9) )
             __debugbreak();
     }
+#endif
     ++g_entsDeltaCompared;
     to = (const unsigned __int8 *)toES;
     startBits = MSG_GetUsedBitCount(msg);
-    memset(fieldsChanged, 0, sizeof(fieldsChanged));
+#ifndef NDEBUG
     if ( msg->readOnly
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\sv_msg_write_mp.cpp",
@@ -263,6 +265,22 @@ int __cdecl MSG_WriteEntityDelta(
                         v10) )
             __debugbreak();
     }
+#endif
+    // Fast-path: when fromES and toES are bit-identical and the entity was not just unlinked,
+    // no NetField can differ or be forced-sent (MSG_ShouldEntityFieldBeForcedSent only forces on
+    // trType transitions or entJustUnlinked), so lc is guaranteed to be -1.
+    if ( fromES && !snapInfo->entJustUnlinked && memcmp(fromES, toES, sizeof(entityState_s)) == 0 )
+    {
+        if ( flags )
+            return 0;
+        MSG_WriteEntityIndex(snapInfo, msg, *(unsigned int *)to, indexBits);
+        MSG_WriteBit0(msg);
+        MSG_WriteBit0(msg);
+        return MSG_GetUsedBitCount(msg) - startBits;
+    }
+    fieldsChanged[0] = 0;
+    fieldsChanged[1] = 0;
+    fieldsChanged[2] = 0;
     i = 0;
     field = stateFields;
     while ( i < numFields )
@@ -275,6 +293,7 @@ int __cdecl MSG_WriteEntityDelta(
         ++i;
         ++field;
     }
+#ifndef NDEBUG
     if ( (lc < -1 || lc > numFields)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\sv_msg_write_mp.cpp",
@@ -286,10 +305,12 @@ int __cdecl MSG_WriteEntityDelta(
     {
         __debugbreak();
     }
+#endif
     if ( lc >= 0 )
     {
         MSG_WriteEntityIndex(snapInfo, msg, *(unsigned int *)to, indexBits);
         MSG_WriteBit0(msg);
+#ifndef NDEBUG
         if ( (fieldsChanged[lc >> 5] & (1 << (lc & 0x1F))) == 0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\sv_msg_write_mp.cpp",
@@ -300,6 +321,7 @@ int __cdecl MSG_WriteEntityDelta(
         {
             __debugbreak();
         }
+#endif
         MSG_WriteEntityDeltaFields(
             snapInfo,
             msg,

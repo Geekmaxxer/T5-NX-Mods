@@ -42,6 +42,7 @@
 #include "nx_saltynx.h"
 #include <universal/profile.h>
 
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <set>
@@ -274,6 +275,8 @@ static void deinitEgl(void)
     }
 }
 
+static void nxGlDrainRetired();
+
 // True when GL may be used from the calling thread. Creates the context on
 // first use; after that, only the creating thread gets a yes.
 static bool nxGlAcquire(void)
@@ -322,6 +325,7 @@ static bool nxGlAcquire(void)
         }
         return false;
     }
+    nxGlDrainRetired();
     return true;
 }
 
@@ -335,6 +339,8 @@ static volatile bool s_glReleased;
 
 extern "C" void NX_GlServiceRenderThread(void)
 {
+    if (s_glReady && Sys_GetCurrentThreadId() == s_glThreadId)
+        nxGlDrainRetired();
     if (!s_glReleaseRequested || s_glReleased)
         return;
     mutexLock(&s_glLock);
@@ -1019,6 +1025,60 @@ static void nxDeleteBuffer(GLuint *name)
     glDeleteBuffers(1, name);
 }
 
+enum class NxGlObject { Texture, Buffer, Shader, Program, Framebuffer, Fence };
+
+struct NxGlRetired {
+    NxGlObject type;
+    uintptr_t handle;
+};
+
+static std::mutex s_glRetireMutex;
+static std::vector<NxGlRetired> s_glRetired;
+static std::atomic<bool> s_glRetirePending;
+
+static void nxGlDeleteRetired(NxGlRetired retired)
+{
+    GLuint name = static_cast<GLuint>(retired.handle);
+    switch (retired.type) {
+    case NxGlObject::Texture: nxDeleteTexture(&name); break;
+    case NxGlObject::Buffer: nxDeleteBuffer(&name); break;
+    case NxGlObject::Shader: glDeleteShader(name); break;
+    case NxGlObject::Program: glDeleteProgram(name); break;
+    case NxGlObject::Framebuffer: glDeleteFramebuffers(1, &name); break;
+    case NxGlObject::Fence: glDeleteSync(reinterpret_cast<GLsync>(retired.handle)); break;
+    }
+}
+
+static void nxGlRetire(NxGlObject type, uintptr_t handle)
+{
+    if (!handle || !s_glReady)
+        return;
+    if (Sys_GetCurrentThreadId() == s_glThreadId) {
+        nxGlDeleteRetired({type, handle});
+        return;
+    }
+    // Only retain the GL handle. The engine can free the D3D wrapper now.
+    std::lock_guard<std::mutex> lock(s_glRetireMutex);
+    s_glRetired.push_back({type, handle});
+    s_glRetirePending.store(true, std::memory_order_release);
+}
+
+static void nxGlDrainRetired()
+{
+    if (!s_glRetirePending.load(std::memory_order_acquire))
+        return;
+    std::vector<NxGlRetired> retired;
+    {
+        std::lock_guard<std::mutex> lock(s_glRetireMutex);
+        retired.swap(s_glRetired);
+        s_glRetirePending.store(false, std::memory_order_relaxed);
+    }
+    for (const auto entry : retired)
+        nxGlDeleteRetired(entry);
+    if (retired.size() >= 16)
+        printf("[nx-gl] released %zu deferred GL objects on the context thread\n", retired.size());
+}
+
 static ULONG nxRelease(void *self)
 {
     NxD3DObject *o = nxRefTarget(self);
@@ -1042,8 +1102,7 @@ static void nxDestroy(NxD3DObject *o)
         if (s->owner)
             break;
         nxForgetSurface(s);
-        if (s->glName && s_glReady && nxGlAcquire())
-            nxDeleteTexture(&s->glName);
+        nxGlRetire(NxGlObject::Texture, s->glName);
         free(s->bits);
         free(s);
         break;
@@ -1068,16 +1127,6 @@ static void nxDestroy(NxD3DObject *o)
             std::lock_guard<std::recursive_mutex> lock(s_texPendingLock);
             s_texPending.erase(t);
         }
-        // Same rule as the buffers below: only the thread that owns the
-        // context may delete a GL name, and a leak beats a lost context.
-        if ((t->glName || t->glRing[0]) && s_glReady && nxGlAcquire()) {
-            for (GLuint &copy : t->glRing)
-                if (copy && copy != t->glName)
-                    nxDeleteTexture(&copy);
-            if (t->glName)
-                nxDeleteTexture(&t->glName);
-            t->glName = 0;
-        }
         for (UINT i = 0; i < n; ++i)
             free(t->levelBits[i]);
         if (t->surfaces) {
@@ -1088,6 +1137,10 @@ static void nxDestroy(NxD3DObject *o)
             }
             free(t->surfaces);
         }
+        for (GLuint copy : t->glRing)
+            if (copy != t->glName)
+                nxGlRetire(NxGlObject::Texture, copy);
+        nxGlRetire(NxGlObject::Texture, t->glName);
         free(t->levelBits);
         for (BYTE *shadow : t->glRingShadow)
             free(shadow);
@@ -1097,12 +1150,10 @@ static void nxDestroy(NxD3DObject *o)
     case D3DRTYPE_VERTEXBUFFER:
     case D3DRTYPE_INDEXBUFFER: {
         NxBuffer *b = (NxBuffer *)o;
-        // Only the owning thread may delete it. Anywhere else the name leaks,
-        // which is the lesser of the two outcomes.
         if (b->ring)
             nxGlReleaseRing(b);
-        else if (b->glName && s_glReady && nxGlAcquire())
-            nxDeleteBuffer(&b->glName);
+        else
+            nxGlRetire(NxGlObject::Buffer, b->glName);
         free(b->bits);
         free(b);
         break;
@@ -1112,8 +1163,7 @@ static void nxDestroy(NxD3DObject *o)
         NxShader *sh = (NxShader *)o;
         bool last = nxShaderUnregister(sh);
         nxForgetShader(sh, last);   // unbinds it; the last of its GLSL drops its programs
-        if (sh->glName && s_glReady && nxGlAcquire())
-            glDeleteShader(sh->glName);
+        nxGlRetire(NxGlObject::Shader, sh->glName);
         free(sh->glsl);
         free(sh->tokens);
         free(sh);
@@ -2323,14 +2373,9 @@ static bool nxGlSyncRing(NxBuffer *b, GLenum target)
 static void nxGlReleaseRing(NxBuffer *b)
 {
     NxGlRing *r = b->ring;
-    // Only the owning thread may delete them; anywhere else they leak.
-    if (s_glReady && nxGlAcquire()) {
-        for (int i = 0; i < NX_RING_SLOTS; ++i) {
-            if (r->fence[i])
-                glDeleteSync(r->fence[i]);
-            if (r->name[i])
-                nxDeleteBuffer(&r->name[i]);
-        }
+    for (int i = 0; i < NX_RING_SLOTS; ++i) {
+        nxGlRetire(NxGlObject::Fence, reinterpret_cast<uintptr_t>(r->fence[i]));
+        nxGlRetire(NxGlObject::Buffer, r->name[i]);
     }
     free(r);
     b->ring = nullptr;
@@ -2919,10 +2964,10 @@ static void nxDescribeSurface(const NxSurface *s, char *buf, size_t size)
 
 static void nxGlFboDelete(unsigned i)
 {
-    if (s_fbos[i].name && s_glReady && nxGlAcquire())
-        glDeleteFramebuffers(1, &s_fbos[i].name);
+    const auto name = s_fbos[i].name;
     memmove(&s_fbos[i], &s_fbos[i + 1], (s_nFbos - i - 1) * sizeof(s_fbos[0]));
     --s_nFbos;
+    nxGlRetire(NxGlObject::Framebuffer, name);
 }
 
 // The texture, level and attachment point a surface draws through, with its
@@ -3674,9 +3719,9 @@ static void nxForgetPrograms(const NxShader *s, bool lastOfItsGlsl)
     const bool pixel = s->info.isPixel;
     for (auto it = s_programs.begin(); it != s_programs.end();) {
         if ((pixel ? it->first.second : it->first.first) == s->glslHash) {
-            if (it->second.name && s_glReady && nxGlAcquire())
-                glDeleteProgram(it->second.name);
+            const auto name = it->second.name;
             it = s_programs.erase(it);
+            nxGlRetire(NxGlObject::Program, name);
         } else {
             ++it;
         }
@@ -6065,6 +6110,15 @@ HRESULT IDirect3DSwapChain9::Present(const RECT *, const RECT *, HWND, const voi
     EGLint sw = -1, sh = -1;
     eglQuerySurface(s_display, s_surface, EGL_WIDTH, &sw);
     eglQuerySurface(s_display, s_surface, EGL_HEIGHT, &sh);
+    // Mesa 20.1 allocates its window buffers at the NWindow size but leaves
+    // the EGL surface dimensions unset. Use the actual buffer size in that case.
+    if (sw <= 0 || sh <= 0) {
+        u32 winW = 0, winH = 0;
+        if (R_SUCCEEDED(nwindowGetDimensions(nwindowGetDefault(), &winW, &winH))) {
+            sw = (EGLint)winW;
+            sh = (EGLint)winH;
+        }
+    }
     NxSurface *bb = s_device.backBuffer;
     bool blitted = false;
     if (bb && sw > 0 && sh > 0) {
@@ -6306,15 +6360,21 @@ HRESULT IDirect3DCubeTexture9::GetCubeMapSurface(D3DCUBEMAP_FACES face, UINT lev
     return D3D_OK;
 }
 
-HRESULT IDirect3DVolumeTexture9::LockBox(UINT level, D3DLOCKED_BOX *lockedBox, const D3DBOX *, DWORD)
+HRESULT IDirect3DVolumeTexture9::LockBox(UINT level, D3DLOCKED_BOX *lockedBox, const D3DBOX *box, DWORD)
 {
     NxTexture *t = (NxTexture *)this;
     if (level >= t->levels) level = t->levels - 1;
+    UINT mipW = nxMipDim(t->width, level);
     UINT pitch, size;
-    nxLevelLayout(t->format, nxMipDim(t->width, level), nxMipDim(t->height, level), &pitch, &size);
+    nxLevelLayout(t->format, mipW, nxMipDim(t->height, level), &pitch, &size);
     lockedBox->RowPitch = (INT)pitch;
     lockedBox->SlicePitch = (INT)size;
-    lockedBox->pBits = t->levelBits[level];
+    BYTE *bits = static_cast<BYTE *>(t->levelBits[level]);
+    if (box && bits && mipW) {
+        UINT bpp = pitch / mipW;
+        bits += (size_t)box->Front * size + (size_t)box->Top * pitch + (size_t)box->Left * bpp;
+    }
+    lockedBox->pBits = bits;
     return D3D_OK;
 }
 HRESULT IDirect3DVolumeTexture9::UnlockBox(UINT)

@@ -293,7 +293,8 @@ bool __cdecl AIPhys_StepSlideMove(actor_physics_t *pPhys, int gravity, int zonly
     float v4; // [esp+10h] [ebp-95Ch]
     float diff2_4; // [esp+98h] [ebp-8D4h]
     actor_physics_local_t localPhys; // [esp+B4h] [ebp-8B8h] BYREF
-    actor_physics_t phys; // [esp+11Ch] [ebp-850h] BYREF
+    alignas(actor_physics_t) unsigned char physBuf[offsetof(actor_physics_t, proximity_data)];
+    actor_physics_t *const phys = reinterpret_cast<actor_physics_t *>(physBuf);
     SlideMoveResult moveResult; // [esp+8ECh] [ebp-80h]
     float stepheight; // [esp+8F0h] [ebp-7Ch]
     float start_o[3]; // [esp+8F4h] [ebp-78h] BYREF
@@ -353,8 +354,7 @@ bool __cdecl AIPhys_StepSlideMove(actor_physics_t *pPhys, int gravity, int zonly
         //phys.proximity_data.__vftable = (colgeom_visitor_inlined_t<200>_vtbl *)&visitor_base_t::`vftable';
         return trace.fraction != 0.0;
     }
-    //actor_physics_t::operator=(&phys, pPhys);
-    phys = *pPhys;
+    memcpy(physBuf, pPhys, sizeof(physBuf));
     memcpy(&localPhys, &g_apl, sizeof(localPhys));
     pPhys->iHitEntnum = 1023;
     g_apl.bGroundPlane = 0;
@@ -373,16 +373,16 @@ bool __cdecl AIPhys_StepSlideMove(actor_physics_t *pPhys, int gravity, int zonly
                                          * (float)((float)((float)(g_apl.fFrameTime * start_v[0]) + start_o[0]) - pPhys->vOrigin[0]))
                          + (float)(diff2_4 * diff2_4)) > (float)((float)((float)((float)((float)(g_apl.fFrameTime * start_v[0])
                                                                                                                                                      + start_o[0])
-                                                                                                                                     - phys.vOrigin[0])
+                                                                                                                                     - phys->vOrigin[0])
                                                                                                                      * (float)((float)((float)(g_apl.fFrameTime * start_v[0])
                                                                                                                                                      + start_o[0])
-                                                                                                                                     - phys.vOrigin[0]))
+                                                                                                                                     - phys->vOrigin[0]))
                                                                                                      + (float)((float)((float)((float)(g_apl.fFrameTime * start_v[1])
                                                                                                                                                      + start_o[1])
-                                                                                                                                     - phys.vOrigin[1])
+                                                                                                                                     - phys->vOrigin[1])
                                                                                                                      * (float)((float)((float)(g_apl.fFrameTime * start_v[1])
                                                                                                                                                      + start_o[1])
-                                                                                                                                     - phys.vOrigin[1]))) )
+                                                                                                                                     - phys->vOrigin[1]))) )
         goto LABEL_22;
     down[0] = pPhys->vOrigin[0];
     down[1] = pPhys->vOrigin[1];
@@ -396,15 +396,13 @@ bool __cdecl AIPhys_StepSlideMove(actor_physics_t *pPhys, int gravity, int zonly
         if ( trace.normal.vec.v[2] < 0.30000001 )
         {
 LABEL_22:
-            //actor_physics_t::operator=(pPhys, &phys);
-            *pPhys = phys;
+            memcpy(pPhys, physBuf, sizeof(physBuf));
             memcpy(&g_apl, &localPhys, sizeof(g_apl));
-            //phys.proximity_data.__vftable = (colgeom_visitor_inlined_t<200>_vtbl *)&visitor_base_t::`vftable';
             return 1;
         }
         AIPhys_ClipVelocity(pPhys->vVelocity, trace.normal.vec.v, trace.walkable, pPhys->vVelocity, 1.001);
-        if ( (float)(start_o[2] - phys.vOrigin[2]) < 0.0 )
-            v4 = phys.vOrigin[2];
+        if ( (float)(start_o[2] - phys->vOrigin[2]) < 0.0 )
+            v4 = phys->vOrigin[2];
         else
             v4 = start_o[2];
         if ( pPhys->vOrigin[2] > (float)(v4 + 0.1) )

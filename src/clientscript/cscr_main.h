@@ -193,6 +193,9 @@ struct __declspec(align(128)) scrStringGlob_t // sizeof=0x100
 bool __cdecl Scr_IsInOpcodeMemory(scriptInstance_t inst, const char *pos);
 char __cdecl Scr_IsIdentifier(const char *token);
 int __cdecl Scr_GetFunctionHandle(scriptInstance_t inst, const char *filename, const char *name);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+int Scr_GetNextFunctionOffset(scriptInstance_t inst, int handle);
+#endif
 unsigned int __cdecl SL_TransferToCanonicalString(scriptInstance_t inst, unsigned int stringValue);
 unsigned int __cdecl SL_GetCanonicalString(scriptInstance_t inst, char *str);
 void __cdecl Scr_BeginLoadScripts(scriptInstance_t inst, int user);

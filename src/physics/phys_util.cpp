@@ -42,10 +42,10 @@ Phys_UnitQuaternion *__cdecl Phys_GetQuaternion(Phys_UnitQuaternion *result, con
             k = 1;
         }
         sf = *(&M->x.x + 5 * v6) - *(&M->x.x + 5 * v8) - *(&M->x.x + 5 * k) + 1.0;
-        sb = sqrt(sf);
-        q[v6 + 1] = sb * 0.5;
-        if ( 0.0 != sb )
-            sb = 0.5 / sb;
+        sb = sqrtf(sf);
+        q[v6 + 1] = sb * 0.5f;
+        if ( 0.0f != sb )
+            sb = 0.5f / sb;
         if ( (unsigned int)k > 2
             && _tlAssert(
                      "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\old_phys_math.h",
@@ -74,10 +74,10 @@ Phys_UnitQuaternion *__cdecl Phys_GetQuaternion(Phys_UnitQuaternion *result, con
     }
     else
     {
-        sc = s + 1.0;
-        sd = sqrt(sc);
-        a = sd * 0.5;
-        se = 0.5 / sd;
+        sc = s + 1.0f;
+        sd = sqrtf(sc);
+        a = sd * 0.5f;
+        se = 0.5f / sd;
         v3 = se;
         sa = (M->z.y - M->y.z) * se;
         *(float *)&k = (M->x.z - M->z.x) * v3;
@@ -328,8 +328,8 @@ void    nuge::apply_ballistic_target(
     double v13; // st4
     double v14; // st2
     double v15; // st3
-    long double v16; // st5
-    long double v17; // st4
+    float v16; // [esp+2Ch] [ebp-14h]
+    float v17; // [esp+30h] [ebp-10h]
     double v18; // st5
     int v19; // ecx
     int v20; // esi

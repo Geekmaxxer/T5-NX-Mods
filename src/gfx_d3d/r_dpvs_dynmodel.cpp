@@ -57,25 +57,16 @@ void __cdecl R_CullDynModelInCell(
     for ( wordIndex = 0; wordIndex < dynEntClientWordCount; ++wordIndex )
     {
         bits = dynEntCellBits[wordIndex];
-        while ( 1 )
+        while ( bits )
         {
-            if (!_BitScanReverse(&v7, bits))
-                v7 = 63;// `CountLeadingZeros'::`2': : notFound;
+#if defined(__GNUC__) || defined(__clang__)
+            indexLow = (unsigned int)__builtin_clz(bits);
+#else
+            _BitScanReverse(&v7, bits);
             indexLow = v7 ^ 0x1F;
-            if ((v7 ^ 0x1Fu) >= 0x20)
-                break;
+#endif
             dynEntIndex = indexLow + 32 * wordIndex;
-            if ( ((0x80000000 >> indexLow) & bits) == 0
-                && !Assert_MyHandler(
-                            "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_dpvs_dynmodel.cpp",
-                            101,
-                            0,
-                            "%s",
-                            "bits & bit") )
-            {
-                __debugbreak();
-            }
-            bits &= ~(0x80000000 >> indexLow);
+            bits &= ~(0x80000000u >> indexLow);
             if ( !dynEntVisData[dynEntIndex]
                 && !R_CullSphereDpvs(
                             dynModelList[dynEntIndex].pose.origin,

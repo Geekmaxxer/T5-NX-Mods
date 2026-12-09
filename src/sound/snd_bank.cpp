@@ -248,16 +248,7 @@ snd_alias_list_t *__cdecl SND_FindAliasFromId(unsigned int hash)
     if ( !SND_Active() || !hash )
         return NULL;
 
-#ifdef KISAK_64BIT
-    Sys_EnterCriticalSection(CRITSECT_SOUND_BANK);
-#endif
-    Sys_EnterCriticalSection(CRITSECT_SOUND_LOOKUP_CACHE);
-    snd_alias_list_t *list = SND_BankAliasLookup(hash);
-    Sys_LeaveCriticalSection(CRITSECT_SOUND_LOOKUP_CACHE);
-#ifdef KISAK_64BIT
-    Sys_LeaveCriticalSection(CRITSECT_SOUND_BANK);
-#endif
-    return list;
+    return SND_BankAliasLookup(hash);
 }
 
 snd_alias_list_t *__cdecl SND_BankAliasLookup(unsigned int key)

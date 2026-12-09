@@ -158,6 +158,10 @@ void __cdecl merge_sort(rigid_body_constraint_contact **list, int list_count)
 
 void __cdecl IPN_verify_rigid_bodies(rigid_body *rb_partition_head)
 {
+#ifdef NDEBUG
+    (void)rb_partition_head;
+    return;
+#else
     rigid_body_constraint_point *i; // esi
     rigid_body_constraint_hinge *j; // esi
     rigid_body *b1; // eax
@@ -650,6 +654,7 @@ void __cdecl IPN_verify_rigid_bodies(rigid_body *rb_partition_head)
             }
         }
     }
+#endif
 }
 
 void __thiscall physics_system::generate_partitions_and_stuff(phys_transient_allocator *transient_buffer)
@@ -1470,6 +1475,10 @@ void __cdecl rbint::collision_prolog(rigid_body *const rb, float delta_t)
 
 void physics_system::validate_member(rigid_body *rb)
 {
+#ifdef NDEBUG
+    (void)rb;
+    return;
+#else
     unsigned int m_flags; // edx
 
     if ( rb )
@@ -1514,6 +1523,7 @@ void physics_system::validate_member(rigid_body *rb)
             }
         }
     }
+#endif
 }
 
 void physics_system::solver_priority_sort(phys_transient_allocator *transient_buffer)

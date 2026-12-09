@@ -73,6 +73,10 @@ bool __cdecl is_not_penetrating(pmove_t *pm, float *start, float *mins, float *m
 double __cdecl PM_DamageScale_Walk(int damage_timer);
 unsigned int __cdecl PM_GroundSurfaceType(playerState_s *ps, pml_t *pml);
 int __cdecl PM_GetWaterLevel(const playerState_s *ps, float waterHeight);
+inline unsigned char PM_GroundTypeFromFlags(int surfaceFlags)
+{
+    return static_cast<unsigned char>((surfaceFlags & 0x3F00000) >> 20);
+}
 int __cdecl PM_GetViewHeightLerpTime(const playerState_s *ps, int iTarget, int bDown);
 bool __cdecl PlayerProneAllowed(pmove_t *pm);
 void __cdecl PM_FootstepEvent(pmove_t *pm, pml_t *pml, int iOldBobCycle, int iNewBobCycle, int bFootStep);

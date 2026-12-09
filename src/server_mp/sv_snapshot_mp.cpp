@@ -1658,6 +1658,7 @@ bool __cdecl SV_HasCachedSnapshotInternal(int archivedFrame, int callDepth)
     if ( !SV_FrameIsStillInArchivedSnapshotBuffer(svs.archivedSnapshotFrames[oldArchivedFrame % 1200].start) )
         return 0;
     HasCachedSnapshotInternal = SV_HasCachedSnapshotInternal(oldArchivedFrame, callDepth + 1);
+#ifndef NDEBUG
     if ( HasCachedSnapshotInternal != (SV_GetCachedSnapshotInternal(oldArchivedFrame, callDepth + 1, 0) != 0)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\server_mp\\sv_snapshot_mp.cpp",
@@ -1669,7 +1670,8 @@ bool __cdecl SV_HasCachedSnapshotInternal(int archivedFrame, int callDepth)
     {
         __debugbreak();
     }
-    return SV_HasCachedSnapshotInternal(oldArchivedFrame, callDepth + 1);
+#endif
+    return HasCachedSnapshotInternal;
 }
 
 int __cdecl SV_GetArchivedClientInfo(
@@ -2692,6 +2694,7 @@ void __cdecl SV_SendMessageToClient(msg_t *msg, client_t *client, bool reliable)
     int compressedSize; // [esp+14h] [ebp-8h]
     int rateMsec; // [esp+18h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( (unsigned int)(client - svs.clients) >= com_maxclients->current.integer
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\server_mp\\sv_snapshot_mp.cpp",
@@ -2713,10 +2716,25 @@ void __cdecl SV_SendMessageToClient(msg_t *msg, client_t *client, bool reliable)
     {
         __debugbreak();
     }
+#endif
     *(unsigned int *)svCompressedBuf = *(unsigned int *)msg->data;
     // 'to' is not used anywhere, leading svCompressedBuf to be used (with only the 1st 4 bytes set, rest zero). Great!
     //compressedSize = MSG_WriteBitsCompress(client->header.state == CS_ACTIVE, msg->data + 4, msg->cursize - 4, to, 65532) + 4;
-    compressedSize = MSG_WriteBitsCompress(client->header.state == CS_ACTIVE, msg->data + 4, msg->cursize - 4, svCompressedBuf + 4, 65532) + 4;
+    // Loopback single-packet fast-path: skip Huffman compress + decompress completely when payload
+    // fits in one non-fragmented packet (< FRAGMENT_SIZE = 1164). Remote clients keep full compression.
+    if ( client->header.netchan.remoteAddress.type == NA_LOOPBACK
+        && msg->cursize >= 4
+        && msg->cursize + 1 < 1164
+        && !sv_showHuffmanData->current.enabled )
+    {
+        svCompressedBuf[4] = COMPRESSION_TYPE_NONE;
+        memcpy(svCompressedBuf + 5, msg->data + 4, msg->cursize - 4);
+        compressedSize = msg->cursize + 1;
+    }
+    else
+    {
+        compressedSize = MSG_WriteBitsCompress(client->header.state == CS_ACTIVE, msg->data + 4, msg->cursize - 4, svCompressedBuf + 4, 65532) + 4;
+    }
 #ifdef KISAK_SP
     if (client == svs.clients)
         G_ResetSpawnMessagePeak_SP();
@@ -2987,6 +3005,7 @@ void __cdecl SV_SetServerStaticHeader()
 
 void __cdecl SV_GetServerStaticHeader()
 {
+#ifndef NDEBUG
     bool v0; // [esp+0h] [ebp-4h]
     gclient_s *gameClients = (gclient_s *)sv.gameClients;
     clientState_s *firstClientState = gameClients ? &gameClients->sess.cs : NULL;
@@ -3195,7 +3214,9 @@ void __cdecl SV_GetServerStaticHeader()
     {
         __debugbreak();
     }
+#endif
     svs.nextCachedSnapshotFrames = svsHeader.nextCachedSnapshotFrames;
+#ifndef NDEBUG
     if ( svsHeader.nextArchivedSnapshotFrames != svs.nextArchivedSnapshotFrames
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\server_mp\\sv_snapshot_mp.cpp",
@@ -3206,10 +3227,12 @@ void __cdecl SV_GetServerStaticHeader()
     {
         __debugbreak();
     }
+#endif
     svs.nextCachedSnapshotMatchStates = svsHeader.nextCachedSnapshotMatchStates;
     svs.nextCachedSnapshotEntities = svsHeader.nextCachedSnapshotEntities;
     svs.nextCachedSnapshotClients = svsHeader.nextCachedSnapshotClients;
     svs.archivedEntityCount = svsHeader.archivedEntityCount;
+#ifndef NDEBUG
     iassert(svsHeader.num_entities == sv.num_entities);
     if ( svsHeader.maxclients != com_maxclients->current.integer
         && !Assert_MyHandler(
@@ -3283,6 +3306,7 @@ void __cdecl SV_GetServerStaticHeader()
     {
         __debugbreak();
     }
+#endif
     svsHeaderValid = 0;
 }
 

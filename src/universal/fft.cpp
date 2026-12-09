@@ -2,6 +2,9 @@
 #include "assertive.h"
 #include <cmath>
 #include "q_shared.h"
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
 
 void __cdecl FFT_Init(int *fftBitswap, complex_s *fftTrigTable)
 {
@@ -40,18 +43,18 @@ void __cdecl FFT(complex_s *data_inout, unsigned int log2_count, int *bitSwap, c
     float *v6; // edi
     unsigned int v7; // ecx
     float *v8; // esi
-    double v9; // st7
-    double v10; // st6
-    double v11; // st5
-    double v12; // st4
-    double v13; // st3
-    double v14; // st0
-    double v15; // st0
-    double v16; // st1
-    double v17; // st2
-    double v18; // st3
-    double v19; // rt0
-    double v20; // st4
+    float v9;
+    float v10;
+    float v11;
+    float v12;
+    float v13;
+    float v14;
+    float v15;
+    float v16;
+    float v17;
+    float v18;
+    float v19;
+    float v20;
     float *v21; // edx
     float *v22; // eax
     float *v23; // edx
@@ -172,6 +175,41 @@ void __cdecl FFT(complex_s *data_inout, unsigned int log2_count, int *bitSwap, c
         v45 = 2 * v34;
         for ( j = 0; j < v34; j += 4 )
         {
+#ifdef __aarch64__
+            const float wrArr[4] = {
+                trigTable[j << v62].real,
+                trigTable[(j + 1) << v62].real,
+                trigTable[(j + 2) << v62].real,
+                trigTable[(j + 3) << v62].real
+            };
+            const float wiArr[4] = {
+                trigTable[j << v62].imag,
+                trigTable[(j + 1) << v62].imag,
+                trigTable[(j + 2) << v62].imag,
+                trigTable[(j + 3) << v62].imag
+            };
+            const float32x4_t vWr = vld1q_f32(wrArr);
+            const float32x4_t vWi = vld1q_f32(wiArr);
+            for ( i = j; i < v80; i += v45 )
+            {
+                v33 = i >> 2;
+                v29 = (v34 + i) >> 2;
+                float *pOddR = &v35[8 * v29];
+                float *pOddI = pOddR + 4;
+                float *pEvnR = &v35[8 * v33];
+                float *pEvnI = pEvnR + 4;
+                const float32x4_t oddR = vld1q_f32(pOddR);
+                const float32x4_t oddI = vld1q_f32(pOddI);
+                const float32x4_t tr = vmlsq_f32(vmulq_f32(vWr, oddR), vWi, oddI);
+                const float32x4_t ti = vmlaq_f32(vmulq_f32(vWr, oddI), vWi, oddR);
+                const float32x4_t evnR = vld1q_f32(pEvnR);
+                const float32x4_t evnI = vld1q_f32(pEvnI);
+                vst1q_f32(pOddR, vsubq_f32(evnR, tr));
+                vst1q_f32(pOddI, vsubq_f32(evnI, ti));
+                vst1q_f32(pEvnR, vaddq_f32(evnR, tr));
+                vst1q_f32(pEvnI, vaddq_f32(evnI, ti));
+            }
+#else
             real = trigTable[j << v62].real;
             v47 = trigTable[(j + 1) << v62].real;
             v48 = trigTable[(j + 2) << v62].real;
@@ -265,6 +303,7 @@ void __cdecl FFT(complex_s *data_inout, unsigned int log2_count, int *bitSwap, c
                 v28[2] = v78;
                 v28[3] = v79;
             }
+#endif
         }
         v34 = v45;
         --v62;

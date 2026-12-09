@@ -11,7 +11,8 @@ void __cdecl SND_PlayInternal(
                 const float *position,
                 const float *direction,
                 bool notify,
-                snd_playback *playback);
+                snd_playback *playback,
+                int timeshiftMs = 0);
 void __cdecl SND_Play(
                 unsigned int id,
                 int fadeTimeMs,
@@ -46,7 +47,8 @@ int __cdecl SND_Playback(
                 SndEntHandle entHandle,
                 const float *position,
                 const float *direction,
-                bool notify);
+                bool notify,
+                int timeshiftMs = 0);
 void __cdecl SND_StopSoundAliasOnEnt(SndEntHandle ent, unsigned int alias_name);
 void __cdecl SND_StopSoundsOnEnt(SndEntHandle ent);
 void __cdecl SND_NotifyCinematicStart(float volume);

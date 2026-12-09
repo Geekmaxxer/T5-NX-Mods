@@ -52,17 +52,25 @@ struct Row
 // The render scopes also timed on the GPU (the GL layer prints them with its
 // summary). Whole frame first; anything not listed -- the HUD, the 2D --
 // is the total less the parts.
+bool g_nxProfEnabled = false;
+
 static const char *const s_gpuScopes[] = {
     "RB_CallExecuteRenderCommands",
     "RB_StandardDrawCommands",
     "R_DepthPrepass",
     "Lit",
+    "Resolve IntZ",
+    "Resolve Distortion",
+    "Reflected",
     "LitPostResolve",
+    "RB_DrawCoronas",
     "Dynamic Lights",
     "Emissive",
     "postEmissiveBrightening",
     "RB_StandardPostEffects",
     "RB_ApplyLatePostEffects",
+    "LDR Bloom",
+    "genericFilter effect",
 };
 
 int NxProf_GpuScopeCount()
@@ -75,20 +83,56 @@ const char *NxProf_GpuScopeName(int scope)
     return scope >= 0 && scope < NxProf_GpuScopeCount() ? s_gpuScopes[scope] : "?";
 }
 
-NxProfSite::NxProfSite(const char *siteName) : name(siteName), next(nullptr), ticks(), calls(), gpuScope(-1)
+void NxProf_RegisterSite(NxProfSite *site)
 {
+    int expected = 0;
+    if ( !__atomic_compare_exchange_n(&site->registered, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) )
+    {
+        unsigned int spins = 0;
+        while ( __atomic_load_n(&site->registered, __ATOMIC_ACQUIRE) != 2 )
+        {
+            if ( spins < 16u )
+            {
+                ++spins;
+                __asm__ __volatile__("yield" ::: "memory");
+            }
+            else if ( spins < 32u )
+            {
+                ++spins;
+                svcSleepThread(YieldType_WithCoreMigration);
+            }
+            else if ( spins < 48u )
+            {
+                ++spins;
+                svcSleepThread(YieldType_ToAnyThread);
+            }
+            else
+            {
+                svcSleepThread(50000ll);
+            }
+        }
+        return;
+    }
+    int gpu = -1;
     for ( int i = 0; i < NxProf_GpuScopeCount(); ++i )
-        if ( !strcmp(siteName, s_gpuScopes[i]) )
-            gpuScope = i;
+    {
+        if ( !strcmp(site->name, s_gpuScopes[i]) )
+        {
+            gpu = i;
+            break;
+        }
+    }
+    site->gpuScope = gpu;
     NxProfSite *head = s_sites.load(std::memory_order_relaxed);
     do
-        next = head;
-    while ( !s_sites.compare_exchange_weak(head, this, std::memory_order_release, std::memory_order_relaxed) );
+        site->next = head;
+    while ( !s_sites.compare_exchange_weak(head, site, std::memory_order_release, std::memory_order_relaxed) );
+    __atomic_store_n(&site->registered, 2, __ATOMIC_RELEASE);
 }
 
 bool NxProf_Enabled()
 {
-    return s_enabled.load(std::memory_order_relaxed);
+    return __atomic_load_n(&g_nxProfEnabled, __ATOMIC_RELAXED);
 }
 
 int NxProf_ThreadSlot()
@@ -227,6 +271,7 @@ void NxProf_FrameMark()
         "Enable periodic Switch CPU/GPU/audio diagnostic reports");
     const bool enabled = telemetry->current.enabled;
     s_enabled.store(enabled, std::memory_order_relaxed);
+    __atomic_store_n(&g_nxProfEnabled, enabled, __ATOMIC_RELAXED);
     if ( !enabled )
     {
         s_lastReportTick = s_frameLastTick = 0;

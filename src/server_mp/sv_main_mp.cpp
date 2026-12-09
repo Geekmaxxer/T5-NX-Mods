@@ -1,5 +1,6 @@
 #ifdef KISAK_NX
 #include <nx/nx_stall_scope.h>
+#include <game_mp/g_zmsaver_sp.h>
 #endif
 #include "sv_main_mp.h"
 #ifdef KISAK_SP
@@ -1591,7 +1592,14 @@ int __cdecl SV_Frame(int controllerIndex, int msec)
         if ( !sv_pure->current.enabled && fs_numServerIwds )
             FS_ShutdownServerIwdNames();
         if ( SV_CheckPaused() )
+        {
             SV_WaitServer();
+#if defined(KISAK_NX) && defined(KISAK_SP)
+            // A joined paused server gives manual captures the same idle VM
+            // boundary without advancing Zombies or changing the pause dvar.
+            G_ZMSaverFrame_SP(true);
+#endif
+        }
         else
             SV_FrameInternal(controllerIndex, msec);
         return msec;

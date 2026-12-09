@@ -12,7 +12,11 @@ void __cdecl Scr_ClearScrVarDebugPub(scriptInstance_t inst)
 
 void __cdecl Scr_ResetScrVarDebugPub(scriptInstance_t inst)
 {
+#ifdef NDEBUG
+    gScrVarDebugPub[inst] = 0;
+#else
     gScrVarDebugPub[inst] = &gScrVarDebugPubBuff[inst];
+#endif
 }
 
 void __cdecl Scr_ClearScrStringDebugGlob(scriptInstance_t inst)

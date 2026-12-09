@@ -36,7 +36,11 @@ void    R_DrawSunShadowMap(
     SunShadowMapCallbackUserData userData;
     userData.partition = &data->sunShadow.partition[partitionIndex];
     userData.drawList = &viewInfo->drawList[DRAWLIST_SUN_SHADOW_MAP0 + partitionIndex];
-    
+
+    // Partition 0 must always clear the shadow target; secondary partitions with zero casters can skip R_DrawCall.
+    if ( partitionIndex != 0 && userData.drawList->drawSurfCount == 0 )
+        return;
+
     R_DrawCall(
         R_DrawSunShadowMapCallback, 
         &userData,
@@ -61,6 +65,8 @@ void __cdecl R_DrawSunShadowMapCallback(const void *userData, GfxCmdBufContext c
     R_SetRenderTarget(context, R_RENDERTARGET_SHADOWMAP_SUN);
     if ( !partition->partitionIndex )
         R_ClearScreen(context.state->prim.device, 3u, shadowmapClearColor, 1.0, 0, 0);
+    if ( !drawList->drawSurfCount )
+        return;
     R_HW_EnableScissor(
         context.state->prim.device,
         partition->viewport.x,

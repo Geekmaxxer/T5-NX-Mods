@@ -41,10 +41,10 @@ double __cdecl SND_LosOcclusionTrace(bool fancy, int *cache, const float *listen
         listen_rays = 2;
         playback_rays = 4;
     }
-    up_listen_ray_step = 20.0 / (float)listen_rays;
-    up_playback_ray_step = 40.0 / (float)playback_rays;
-    side_listen_ray_step = 30.0 / (float)listen_rays;
-    side_playback_ray_step = 50.0 / (float)playback_rays;
+    up_listen_ray_step = 20.0f / (float)listen_rays;
+    up_playback_ray_step = 40.0f / (float)playback_rays;
+    side_listen_ray_step = 30.0f / (float)listen_rays;
+    side_playback_ray_step = 50.0f / (float)playback_rays;
 
     PROF_SCOPED("Occlusion Trace");
 
@@ -103,22 +103,15 @@ double __cdecl SND_LosOcclusionTrace(bool fancy, int *cache, const float *listen
             {
                 if ( valid[i] )
                 {
-                    v8 = (double)hits[i] / (double)valid[i];
-                    if ( (float)(0.2 - v8) < 0.0 )
-                        v6 = (double)hits[i] / (double)valid[i];
-                    else
-                        v6 = 0.2f;
-                    v7 = v6;
+                    v8 = (float)hits[i] / (float)valid[i];
+                    v7 = (v8 > 0.2f) ? v8 : 0.2f;
                 }
                 else
                 {
                     v7 = 1.0f;
                 }
-                if ( (float)(v7 - occlusion_factor) < 0.0 )
-                    v5 = v7;
-                else
-                    v5 = occlusion_factor;
-                occlusion_factor = v5;
+                if ( v7 < occlusion_factor )
+                    occlusion_factor = v7;
             }
             return occlusion_factor;
         }
@@ -158,13 +151,13 @@ void __cdecl Snd_LosOcclusionMultiTrace(
     cache = 0;
     for ( i = 0; i < listen_rays; ++i )
     {
-        scale = (double)(i + 1) * listen_step;
+        scale = (float)(i + 1) * listen_step;
         Vec3ScaleAdd(listener, dlistener, scale, dst);
         for ( j = 0; j < playback_rays; ++j )
         {
             if ( !cache )
                 cache = *global_cache;
-            scalea = (double)(j + 1) * playback_step;
+            scalea = (float)(j + 1) * playback_step;
             Vec3ScaleAdd(playback, dplayback, scalea, dp);
             if ( CG_SightTracePoint(&cache, dst, dp, 49, &result) && !result.startsolid )
                 ++*hits;
@@ -522,11 +515,13 @@ void __cdecl SND_LosOcclusionCmd()
                                                                                              g_snd.occlusionTraces[i].listener,
                                                                                              g_snd.occlusionTraces[i].playback);
         }
+#ifndef KISAK_NX
         SND_TraceProximity(
             g_snd.proximityFront,
             g_snd.proximityOrigin,
             g_snd.proximityDistance,
             g_snd.proximityReflectance);
+#endif
         g_snd.lastTraceSequence = g_snd.traceSequence;
         Sys_LeaveCriticalSection(CRITSEC_SOUND_OCCLUSION);
     }

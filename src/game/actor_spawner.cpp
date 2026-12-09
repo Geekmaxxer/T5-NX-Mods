@@ -10,6 +10,9 @@
 #include "actor_events.h"
 #include "actor_senses.h"
 #include <clientscript/scr_const.h>
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <game_mp/g_zmsaver_sp.h>
+#endif
 
 const float g_vSpawnCheckPoints[11][3] =
 {
@@ -248,6 +251,9 @@ gentity_s *__cdecl SpawnActor(gentity_s *ent, unsigned int targetname, enumForce
         Actor_UpdateSight(pSelf);
         Actor_UpdateThreat(pSelf);
         Actor_InitAnimScript(spawn->actor);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+        G_ZMSaverActorAllocated_SP(*spawn, *ent);
+#endif
         Scr_AddEntity(spawn, SCRIPTINSTANCE_SERVER);
         Scr_Notify(ent, scr_const.spawned, 1u);
         if ( ent->count > 0 )

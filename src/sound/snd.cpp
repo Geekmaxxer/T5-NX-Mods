@@ -2101,7 +2101,9 @@ void __cdecl SND_Shutdown()
         SD_Shutdown();
         SND_LosOcclusionFini();
         memset(&g_snd, 0, sizeof(g_snd));
+#ifndef KISAK_NX
         Sleep(1000);
+#endif
         Snd_StreamFini();
     }
 }
@@ -2962,15 +2964,33 @@ void __cdecl SND_UpdateVoice(snd_voice_t *voice, float dt)
             t = SND_GetCurveByIndex(dryCurve);
             CurveByIndex = SND_GetCurveByIndex(dryMinCurve);
             voice->distanceAttenuation = Snd_DistanceCurveEval(CurveByIndex, t, distMin, distMax, g_4);
+#ifdef KISAK_NX
+            if ( snd_draw3D->current.integer )
+            {
+                distReverbMax = (float)alias->distReverbMax;
+                v45 = (float)alias->distMin;
+                wetCurve = alias->wetCurve;
+                wetMinCurve = alias->wetMinCurve;
+                v42 = (float)alias->reverbSend * (1.0f / 65535.0f);
+                ta = SND_GetCurveByIndex(wetCurve);
+                v5 = SND_GetCurveByIndex(wetMinCurve);
+                voice->reverbAttenuation = Snd_DistanceCurveEval(v5, ta, v45, distReverbMax, g_4) * v42;
+            }
+            else
+            {
+                voice->reverbAttenuation = 0.0f;
+            }
+#else
             distReverbMax = (float)alias->distReverbMax;
             v45 = (float)alias->distMin;
             wetCurve = alias->wetCurve;
             wetMinCurve = alias->wetMinCurve;
             v42 = (float)alias->reverbSend / 65535.0;
-            g_4a = SND_GetDistance(voice);
+            g_4a = g_4;
             ta = SND_GetCurveByIndex(wetCurve);
             v5 = SND_GetCurveByIndex(wetMinCurve);
             voice->reverbAttenuation = Snd_DistanceCurveEval(v5, ta, v45, distReverbMax, g_4a) * v42;
+#endif
             SND_FaderSetRate(&voice->losOcclusion, snd_occlusion_rate->current.value);
             SND_FaderUpdate(&voice->losOcclusion, dt);
             thisVolume = Snd_GetGlobalPriorityVolume(voice->alias, voice->position);
@@ -2981,7 +3001,8 @@ void __cdecl SND_UpdateVoice(snd_voice_t *voice, float dt)
                 iassert(inputChannelCount == 1 || inputChannelCount == 2); // should be 'src_channel_count'
 
                 PanByIndex = SND_GetPanByIndex(voice->alias->pan);
-                v7 = I_stricmp(PanByIndex->name, "default");
+                const char *panName = PanByIndex->name;
+                v7 = ((panName[0] | 32) == 'd' && I_stricmp(panName, "default") == 0) ? 0 : 1;
                 isDefault = v7 == 0;
                 isSpatialized = (alias->flags & 2) >> 1 != 0;
                 v36 = v7 && isSpatialized;
@@ -3013,8 +3034,8 @@ void __cdecl SND_UpdateVoice(snd_voice_t *voice, float dt)
                             Com_PrintError(9, "Alias %s had invalid dist min %f. needs to be > than %f\n", alias->name, fard, neard);
                             fard = neard + 1.0;
                         }
-                        g_4b = SND_GetDistance(voice);
-                        ndist = I_fmap(neard, fard, 0.0, 1.0, g_4b);
+                        g_4b = g_4;
+                        ndist = I_fmap(neard, fard, 0.0f, 1.0f, g_4b);
                         if ( (float)(snd_futz_force->current.value - ndist) < 0.0 )
                             value = ndist;
                         else
@@ -3084,7 +3105,11 @@ void __cdecl SND_UpdateVoice(snd_voice_t *voice, float dt)
                     SND_PanToSpeakermap(inputChannelCount, v13, t_4d, gd, &voice->panGoal);
                 }
                 voice->dryLevel = SND_GetDryLevel(voice);
+#ifdef KISAK_NX
+                voice->wetLevel = snd_draw3D->current.integer ? SND_GetWetLevel(voice) : 0.0f;
+#else
                 voice->wetLevel = SND_GetWetLevel(voice);
+#endif
                 SND_UpdatePanFilter(dt, voice);
             }
         }
@@ -3127,7 +3152,11 @@ void __cdecl SND_UpdateVoice(snd_voice_t *voice, float dt)
                 }
             }
             voice->dryLevel = SND_GetDryLevel(voice);
+#ifdef KISAK_NX
+            voice->wetLevel = snd_draw3D->current.integer ? SND_GetWetLevel(voice) : 0.0f;
+#else
             voice->wetLevel = SND_GetWetLevel(voice);
+#endif
             GlobalPriorityVolume = Snd_GetGlobalPriorityVolume(voice->alias, voice->position);
             voice->globalPriority = Snd_GetGlobalPriority(voice->alias, GlobalPriorityVolume);
             SND_UpdatePanFilter(dt, voice);

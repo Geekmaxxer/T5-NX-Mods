@@ -36,6 +36,9 @@
 #include <server_mp/sv_init_mp.h>
 #ifdef KISAK_SP
 #include "sv_client_mp.h"
+#ifdef KISAK_NX
+#include <game_mp/g_zmsaver_sp.h>
+#endif
 #endif
 #include <qcommon/dl_main.h>
 #include <qcommon/dobj_management.h>
@@ -4292,6 +4295,11 @@ LABEL_14:
 
 bool __cdecl CL_ShouldAllowInGameMenu(int localClientNum)
 {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (com_sv_running && com_sv_running->current.enabled
+        && (G_ZombiesIntermission_SP() || G_ZMSaverRestoringScreen_SP()))
+        return false;
+#endif
     if ( !CL_LocalClient_IsCUIFlagSet(localClientNum, 32) )
         return 1;
     if ( Demo_IsPlaying() )

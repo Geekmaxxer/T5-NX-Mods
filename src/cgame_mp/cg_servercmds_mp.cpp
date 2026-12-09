@@ -1,8 +1,11 @@
 #include "cg_view_mp.h"
 #include <gfx_d3d/r_scene.h>
 #include "cg_servercmds_mp.h"
+#include <cgame/cg_weapons.h>
 #include <server_mp/sv_init_mp.h>
 #include <bit>
+#include <charconv>
+#include <cstring>
 #include "cg_actors_mp.h"
 #include <physics/rope.h>
 #include <physics/phys_main.h>
@@ -1442,6 +1445,70 @@ void __cdecl CG_DeployServerCommand(int localClientNum)
     int argc; // [esp+288h] [ebp-4h]
 
     cmd = Cmd_Argv(0);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (!std::strcmp(cmd, "zmsaver_alternate"))
+    {
+        if (!localClientNum && Dvar_GetBool("zmsaver_enabled") && !Dvar_GetBool("onlinegame")
+            && !Dvar_GetBool("systemlink") && Cmd_Argc() == 3)
+        {
+            auto *game = CG_GetLocalClientGlobals(localClientNum);
+            const auto *snap = game->nextSnap;
+            const auto matches = [](const char *text, unsigned expected) {
+                unsigned parsed = 0;
+                const auto *end = text + std::strlen(text);
+                const auto result = std::from_chars(text, end, parsed);
+                return result.ec == std::errc{} && result.ptr == end && parsed == expected;
+            };
+            if (snap)
+            {
+                const auto &state = snap->ps;
+                const unsigned alternate = state.weapon;
+                const unsigned primary = state.lastWeaponAltModeSwitch;
+                const auto count = static_cast<unsigned>(BG_GetNumWeapons());
+                if (alternate && primary && alternate < count && primary < count
+                    && matches(Cmd_Argv(1), alternate) && matches(Cmd_Argv(2), primary)
+                    && BG_GetWeaponDef(alternate)->inventoryType == WEAPINVENTORY_ALTMODE
+                    && BG_GetWeaponDef(primary)->inventoryType == WEAPINVENTORY_PRIMARY
+                    && BG_GetWeaponVariantDef(primary)->altWeaponIndex == alternate
+                    && BG_PlayerHasWeapon(&state, alternate) && BG_PlayerHasWeapon(&state, primary))
+                    CG_SetLastWeaponForAlt(game, &state, alternate, primary);
+            }
+        }
+        return;
+    }
+    if (!std::strcmp(cmd, "zmsaver_weapon_phase"))
+    {
+        if (!localClientNum && Dvar_GetBool("zmsaver_enabled") && !Dvar_GetBool("onlinegame")
+            && !Dvar_GetBool("systemlink") && Cmd_Argc() == 5)
+        {
+            const auto parse = [](const char *text, int &out) {
+                const auto *end = text + std::strlen(text);
+                const auto result = std::from_chars(text, end, out);
+                return result.ec == std::errc{} && result.ptr == end;
+            };
+            int weapon, rightAnim, rightState, leftAnim;
+            if (parse(Cmd_Argv(1), weapon) && parse(Cmd_Argv(2), rightAnim)
+                && parse(Cmd_Argv(3), rightState) && parse(Cmd_Argv(4), leftAnim))
+                CG_QueueZMSaverWeaponPhaseView_SP(weapon, rightAnim, rightState, leftAnim);
+        }
+        return;
+    }
+    if (!std::strcmp(cmd, "zmsaver_stance"))
+    {
+        if (!localClientNum && Dvar_GetBool("zmsaver_enabled") && !Dvar_GetBool("onlinegame")
+            && !Dvar_GetBool("systemlink") && Cmd_Argc() == 2)
+        {
+            const char *stance = Cmd_Argv(1);
+            if (!std::strcmp(stance, "0"))
+                CL_SetStance(localClientNum, CL_STANCE_STAND);
+            else if (!std::strcmp(stance, "1"))
+                CL_SetStance(localClientNum, CL_STANCE_PRONE);
+            else if (!std::strcmp(stance, "2"))
+                CL_SetStance(localClientNum, CL_STANCE_CROUCH);
+        }
+        return;
+    }
+#endif
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     switch ( *cmd )
     {

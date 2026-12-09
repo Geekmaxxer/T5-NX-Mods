@@ -1157,13 +1157,13 @@ bool __cdecl R_WaterSimulationFillTile(tile_t *tile)
         p_buf1 = &data.buffer[1].v[256 * (ty + tile->srcV) + tile->srcU];
         for ( tx = 0; tx < 16; ++tx )
         {
-            f0_x = (float)tx / 16.0;
-            f0_y = (float)ty / 16.0;
-            f1_x = 1.0 - f0_x;
-            f1_y = 1.0 - f0_y;
-            w0 = (float)(1.0 - f0_x) * (float)(1.0 - f0_y);
-            w1 = f0_x * (float)(1.0 - f0_y);
-            w2 = (float)(1.0 - f0_x) * f0_y;
+            f0_x = (float)tx * (1.0f / 16.0f);
+            f0_y = (float)ty * (1.0f / 16.0f);
+            f1_x = 1.0f - f0_x;
+            f1_y = 1.0f - f0_y;
+            w0 = f1_x * f1_y;
+            w1 = f0_x * f1_y;
+            w2 = f1_x * f0_y;
             w3 = f0_x * f0_y;
             cell.waterheight = (int)(float)((float)((float)((float)((float)cells[0]->waterheight * w0)
                                                                                                         + (float)((float)cells[1]->waterheight * w1))

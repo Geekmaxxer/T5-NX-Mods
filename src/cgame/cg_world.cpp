@@ -31,6 +31,7 @@ int __cdecl CG_GetEntityBModelContents(const centity_s *cent)
 {
     int eType; // [esp+0h] [ebp-8h]
 
+#ifndef NDEBUG
     if ( !cent && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\cgame\\cg_world.cpp", 42, 0, "%s", "cent") )
         __debugbreak();
     if ( !cent->nextState.solid
@@ -38,6 +39,7 @@ int __cdecl CG_GetEntityBModelContents(const centity_s *cent)
     {
         __debugbreak();
     }
+#endif
     if (cent->nextState.solid == 0xFFFFFF)
         return CM_ContentsOfModel(cent->nextState.index.brushmodel);
     eType = cent->nextState.eType;
@@ -141,6 +143,7 @@ void __cdecl CG_GetEntityDobjBounds(
                 float *absMins,
                 float *absMaxs)
 {
+#ifndef NDEBUG
     if ( !cent && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\cgame\\cg_world.cpp", 145, 0, "%s", "cent") )
         __debugbreak();
     if ( !dobj && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\cgame\\cg_world.cpp", 146, 0, "%s", "dobj") )
@@ -153,6 +156,7 @@ void __cdecl CG_GetEntityDobjBounds(
         __debugbreak();
     if ( !absMaxs && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\cgame\\cg_world.cpp", 150, 0, "%s", "absMaxs") )
         __debugbreak();
+#endif
     DObjGetBounds(dobj, mins, maxs);
     *absMins = cent->pose.origin[0] + *mins;
     absMins[1] = cent->pose.origin[1] + mins[1];

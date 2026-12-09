@@ -1,4 +1,9 @@
 #include "glass_renderer.h"
+#ifdef KISAK_NX
+extern "C" {
+#include <switch/kernel/svc.h>
+}
+#endif
 #include "glass_client.h"
 
 #include <gfx_d3d/r_drawsurf.h>
@@ -21,6 +26,56 @@ cmd_function_s CrashGlassCmd_VAR;
 cmd_function_s PrintHwmCmd_VAR;
 
 float MIN_SHARD_GROUP_VOLUME_SIZE = 32.0;
+
+static inline void Glass_LockRenderer(volatile unsigned int *lock)
+{
+    unsigned int spins = 0;
+    for (;;)
+    {
+#if defined(__GNUC__) || defined(__clang__)
+        while (__atomic_load_n(lock, __ATOMIC_RELAXED))
+#else
+        while (*lock)
+#endif
+        {
+#ifdef KISAK_NX
+            if (spins < 16u)
+            {
+                ++spins;
+                __asm__ volatile("yield" ::: "memory");
+            }
+            else if (spins < 32u)
+            {
+                ++spins;
+                svcSleepThread(YieldType_WithCoreMigration);
+            }
+            else if (spins < 48u)
+            {
+                ++spins;
+                svcSleepThread(YieldType_ToAnyThread);
+            }
+            else
+            {
+                svcSleepThread(50000ll);
+            }
+#elif defined(__aarch64__) && !defined(_MSC_VER)
+            ++spins;
+            __asm__ volatile("yield" ::: "memory");
+#endif
+        }
+        if (!_InterlockedCompareExchange(lock, 1, 0))
+            return;
+    }
+}
+
+static inline void Glass_UnlockRenderer(volatile unsigned int *lock)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+#else
+    _InterlockedExchange((volatile long *)lock, 0);
+#endif
+}
 
 
 void *GlassRenderer::operator new(size_t size)
@@ -455,12 +510,7 @@ void GlassRenderer::Reset()
 #endif
 void GlassRenderer::Reset()
 {
-    // Acquire spin lock
-    while (rendererLock.lock ||
-        _InterlockedCompareExchange(&rendererLock.lock, 1, 0))
-    {
-        /* spin */
-    }
+    Glass_LockRenderer(&rendererLock.lock);
 
     // Reset all shard groups
     for (ShardGroup *group : groupsAllocator->used)
@@ -500,7 +550,7 @@ void GlassRenderer::Reset()
     }
 
     // Release lock
-    rendererLock.lock = 0;
+    Glass_UnlockRenderer(&rendererLock.lock);
 }
 
 void __thiscall GlassRenderer::InitShardMeshVertexLists()
@@ -573,12 +623,7 @@ void __thiscall GlassRenderer::RemoveGlassShards(unsigned int glassIndex)
 #endif
 void GlassRenderer::RemoveGlassShards(unsigned int glassIndex)
 {
-    // Acquire spin lock
-    while (rendererLock.lock ||
-           _InterlockedCompareExchange(&rendererLock.lock, 1, 0))
-    {
-        /* spin */
-    }
+    Glass_LockRenderer(&rendererLock.lock);
 
     // Remove shards from all active groups
     for (ShardGroup* group : groupsAllocator->used)
@@ -590,7 +635,7 @@ void GlassRenderer::RemoveGlassShards(unsigned int glassIndex)
     DoGroupChanges();
 
     // Release lock
-    rendererLock.lock = 0;
+    Glass_UnlockRenderer(&rendererLock.lock);
 }
 
 GlassShard *__thiscall GlassRenderer::AllocShard()
@@ -903,9 +948,8 @@ void GlassRenderer::Update(int threadId)
     CrashGlass();
     Broom();
 
-    // Acquire renderer spin lock
-    while (_InterlockedCompareExchange(&rendererLock.lock, 1, 0))
-        ;
+    // Acquire renderer spin lock with Horizon backoff
+    Glass_LockRenderer(&rendererLock.lock);
 
     if (!threadId)
     {
@@ -925,6 +969,7 @@ void GlassRenderer::Update(int threadId)
                 cg_s *cgameGlob = CG_GetLocalClientGlobals(i);
                 if (!cgameGlob)
                 {
+                    Glass_UnlockRenderer(&rendererLock.lock);
                     return;
                 }
 
@@ -965,7 +1010,7 @@ void GlassRenderer::Update(int threadId)
     if (!threadId)
         DoGroupChanges();
 
-    rendererLock.lock = 0;
+    Glass_UnlockRenderer(&rendererLock.lock);
 }
 
 #if 0
@@ -1045,13 +1090,16 @@ void GlassRenderer::GenerateVerts(int localClientNum, unsigned int viewIndex, un
         __debugbreak();
 
 
+#ifndef KISAK_NX
     char *Name = va("Glass.GenVerts(c=%d v=%d t=%d)", localClientNum, viewIndex, threadId);
     PROF_SCOPED_RUNTIME_NAME(Name);
+#else
+    PROF_SCOPED("Glass.GenVerts");
+#endif
 
 
     // Acquire renderer lock
-    while (_InterlockedCompareExchange(&rendererLock.lock, 1, 0))
-        ;
+    Glass_LockRenderer(&rendererLock.lock);
 
 
     // Determine if this is the first view
@@ -1070,7 +1118,7 @@ void GlassRenderer::GenerateVerts(int localClientNum, unsigned int viewIndex, un
     }
 
     // Release renderer lock
-    rendererLock.lock = 0;
+    Glass_UnlockRenderer(&rendererLock.lock);
 
     // Start maintenance tasks
     StartMaintenance();
@@ -2114,12 +2162,12 @@ void __cdecl Sys_WaitInterlockedCompareExchange(volatile unsigned int *destinati
 void GlassRenderer::DoMaintenance()
 {
     // Acquire renderer lock
-    Sys_WaitInterlockedCompareExchange(&rendererLock.lock, 1, 0);
+    Glass_LockRenderer(&rendererLock.lock);
 
 
     if (!doMaintenance->current.enabled)
     {
-        rendererLock.lock = 0;
+        Glass_UnlockRenderer(&rendererLock.lock);
         return;
     }
 
@@ -2189,7 +2237,7 @@ void GlassRenderer::DoMaintenance()
 
 
     // Release renderer lock
-    rendererLock.lock = 0;
+    Glass_UnlockRenderer(&rendererLock.lock);
 }
 
 void __cdecl GlassRenderer::CrashGlassCmd()

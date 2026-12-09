@@ -29,6 +29,10 @@
 #include <game/g_debug.h>
 #include <xanim/xanim_clientnotify.h>
 #include <clientscript/cscr_vm.h>
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <clientscript/cscr_stringlist.h>
+#include <game_mp/g_zmsaver_sp.h>
+#endif
 #include <cgame/cg_scr_main.h>
 #include "cg_animscripted_mp.h"
 #include "cg_vehicles_mp.h"
@@ -1887,8 +1891,23 @@ static bool CG_AddPacketEntities_SP(int localClientNum)
         visited.setBit(entityNum);
         CG_AddPacketEntity(localClientNum, entityNum);
     }
-    for (int i = 0; i < 512; ++i)
-        CG_ProcessFakeEntity(localClientNum, &cg_fakeEntitiesArray[512 * localClientNum + i]);
+    {
+        const int fakeBase = 512 * localClientNum;
+        const bool *inuse = &cg_fakeEntitiesInuseArray[fakeBase];
+        fake_centity_s *fakeEnts = &cg_fakeEntitiesArray[fakeBase];
+        for (int i = 0; i < 512; i += 8)
+        {
+            unsigned long long mask;
+            memcpy(&mask, &inuse[i], sizeof(mask));
+            if (!mask)
+                continue;
+            for (int j = 0; j < 8; ++j)
+            {
+                if (inuse[i + j])
+                    CG_ProcessFakeEntity(localClientNum, &fakeEnts[i + j]);
+            }
+        }
+    }
     if (g_processEvents)
     {
         for (int i = 0; i < cg->nextSnap->numEntities; ++i)
@@ -1966,8 +1985,21 @@ int __cdecl CG_AddPacketEntities(int localClientNum)
 
     {
         PROF_SCOPED("fake ents");
-        for (num = 0; num < 512; ++num)
-            CG_ProcessFakeEntity(localClientNum, &cg_fakeEntitiesArray[512 * localClientNum + num]);
+        const int fakeBase = 512 * localClientNum;
+        const bool *inuse = &cg_fakeEntitiesInuseArray[fakeBase];
+        fake_centity_s *fakeEnts = &cg_fakeEntitiesArray[fakeBase];
+        for (num = 0; num < 512; num += 8)
+        {
+            unsigned long long mask;
+            memcpy(&mask, &inuse[num], sizeof(mask));
+            if (!mask)
+                continue;
+            for (int j = 0; j < 8; ++j)
+            {
+                if (inuse[num + j])
+                    CG_ProcessFakeEntity(localClientNum, &fakeEnts[num + j]);
+            }
+        }
     }
     
     if ( g_processEvents )
@@ -2010,6 +2042,21 @@ int __cdecl CG_AddPacketEntities(int localClientNum)
 #endif
 }
 
+#if defined(KISAK_NX) && defined(KISAK_SP)
+static bool CG_ZMSaverHideFlytrapFloater(const centity_s &entity, bool clientOnly)
+{
+    if (!entity.nextState.targetname || !G_ZMSaverHidesFlytrapFloaters_SP())
+        return false;
+    constexpr char name[] = "ee_floaty_stuff";
+    const unsigned target = clientOnly ? SL_FindString(name, SCRIPTINSTANCE_CLIENT)
+        : static_cast<unsigned>(Scr_GetHashCode(SCRIPTINSTANCE_CLIENT, name, sizeof(name) - 1));
+    if (entity.nextState.targetname != static_cast<unsigned short>(target))
+        return false;
+    CG_ZMSaverObserveHiddenFlytrapFloater_SP();
+    return true;
+}
+#endif
+
 void __cdecl CG_ProcessFakeEntity(int localClientNum, fake_centity_s *fakeEnt)
 {
     bool v2; // [esp+1Ch] [ebp-90h]
@@ -2033,6 +2080,10 @@ void __cdecl CG_ProcessFakeEntity(int localClientNum, fake_centity_s *fakeEnt)
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     if ( cg_fakeEntitiesInuseArray[512 * localClientNum + fakeEnt - &cg_fakeEntitiesArray[512 * localClientNum]] )
     {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+        if (CG_ZMSaverHideFlytrapFloater(*cent, true))
+            return;
+#endif
 #ifdef KISAK_SP
         CG_UpdateEntityLink(localClientNum, cent);
 #else
@@ -2512,6 +2563,15 @@ void __cdecl CG_LoopFx(int localClientNum, centity_s *cent)
             cent->pose.fx.triggerTime = std::bit_cast<int>((unsigned int)period + (unsigned int)cgameGlob->time);
 #else
             cent->pose.fx.triggerTime = period + cgameGlob->time;
+#endif
+        }
+        if ( period > 0 && cgameGlob->time - cent->pose.fx.triggerTime >= period )
+        {
+            const int skippedPeriods = (cgameGlob->time - cent->pose.fx.triggerTime) / period;
+#ifdef KISAK_SP
+            cent->pose.fx.triggerTime = std::bit_cast<int>((unsigned int)cent->pose.fx.triggerTime + (unsigned int)(skippedPeriods * period));
+#else
+            cent->pose.fx.triggerTime += skippedPeriods * period;
 #endif
         }
         while ( cgameGlob->time >= cent->pose.fx.triggerTime && UniqueHandleToEffect(localClientNum, cent->pose.fx.effect) )
@@ -3450,10 +3510,29 @@ LABEL_28:
             if (!CG_IsCameraLinkedEntity_SP(cgameGlob, cent))
             {
 #endif
-            BG_EvaluateTrajectory(&cent->currentState.pos, cgameGlob->time, cent->pose.origin);
-            BG_EvaluateTrajectory(&cent->currentState.apos, cgameGlob->time, cent->pose.angles);
+            if ( cent->currentState.pos.trType == TR_STATIONARY )
+            {
+                cent->pose.origin[0] = cent->currentState.pos.trBase[0];
+                cent->pose.origin[1] = cent->currentState.pos.trBase[1];
+                cent->pose.origin[2] = cent->currentState.pos.trBase[2];
+            }
+            else
+            {
+                BG_EvaluateTrajectory(&cent->currentState.pos, cgameGlob->time, cent->pose.origin);
+            }
+            if ( cent->currentState.apos.trType == TR_STATIONARY )
+            {
+                cent->pose.angles[0] = cent->currentState.apos.trBase[0];
+                cent->pose.angles[1] = cent->currentState.apos.trBase[1];
+                cent->pose.angles[2] = cent->currentState.apos.trBase[2];
+            }
+            else
+            {
+                BG_EvaluateTrajectory(&cent->currentState.apos, cgameGlob->time, cent->pose.angles);
+            }
             if ( cent->nextState.eType == 1 )
             {
+#ifndef NDEBUG
                 if ( cent->nextState.clientNum >= 0x20u
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\cgame_mp\\cg_ents_mp.cpp",
@@ -3465,6 +3544,7 @@ LABEL_28:
                 {
                     __debugbreak();
                 }
+#endif
                 ci = &cgameGlob->bgs.clientinfo[cent->nextState.clientNum];
                 ci->lerpMoveDir = (float)cent->nextState.lerp.u.loopFx.period;
                 ci->playerAngles[0] = cent->pose.angles[0];
@@ -4826,6 +4906,10 @@ static void CG_ActorSpawner_SP(const centity_s *cent)
 #endif
 void __cdecl CG_ProcessEntity(int localClientNum, centity_s *cent)
 {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (CG_ZMSaverHideFlytrapFloater(*cent, false))
+        return;
+#endif
 #ifndef KISAK_SP
     unsigned __int16 t; // [esp+54h] [ebp-10h]
 #endif

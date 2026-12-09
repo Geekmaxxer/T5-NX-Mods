@@ -594,11 +594,13 @@ void __fastcall Actor_UpdateSight(actor_s *self)
         iCheckCount = 0;
         for ( sentient = Sentient_FirstSentient(iTeamFlags); sentient; sentient = Sentient_NextSentient(sentient, iTeamFlags) )
         {
+#ifndef NDEBUG
             if ( !sentient->ent
                 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_senses.cpp", 712, 0, "%s", "sentient->ent") )
             {
                 __debugbreak();
             }
+#endif
             if ( sentient->ent->s.number != self->ent->s.number
                 //&& (!EntHandle::isDefined(&self->sentient->scriptOwner)
                 && (!self->sentient->scriptOwner.isDefined()
@@ -612,18 +614,28 @@ void __fastcall Actor_UpdateSight(actor_s *self)
                 v[2] = v[2] - currentOrigin[2];
                 fDistSqrd = (float)((float)(v[0] * v[0]) + (float)(v[1] * v[1])) + (float)(v[2] * v[2]);
                 iassert(!IS_NAN(fDistSqrd));
-                if ( fDistSqrd != 0.0 )
+                if ( fDistSqrd != 0.0f )
                 {
                     v4 = level.time - self->sentientInfo[sentient - level.sentients].VisCache.iLastUpdateTime - 100;
                     v2 = (float)(v4 & ~(v4 >> 31));
                     v1 = I_rsqrt(fDistSqrd);
-                    check[iCheckCount].fMetric = v1 * v2;
+                    check[iCheckCount].fMetric = static_cast<float>(v1) * v2;
                     check[iCheckCount++].sentient = sentient;
                 }
             }
         }
-        if ( iCheckCount > 1 )
-            qsort(check, iCheckCount, sizeof(check[0]), (int (__cdecl *)(const void *, const void *))compare_sentient_sort);
+        // Small array (<=48, typically 1-4): inline descending insertion sort avoids qsort overhead.
+        for ( int s = 1; s < iCheckCount; ++s )
+        {
+            const sentient_sort_t key = check[s];
+            int j = s - 1;
+            while ( j >= 0 && check[j].fMetric < key.fMetric )
+            {
+                check[j + 1] = check[j];
+                --j;
+            }
+            check[j + 1] = key;
+        }
     }
     {
         PROF_SCOPED("sight 2");

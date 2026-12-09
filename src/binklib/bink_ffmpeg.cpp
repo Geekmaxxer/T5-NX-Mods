@@ -304,10 +304,21 @@ bool openMovie(Movie &m, unsigned flags)
 
 bool sendPacket(Movie &m, AVCodecContext *codec, const uint8_t *data, unsigned size)
 {
-    av_packet_unref(m.packet);
-    if (av_new_packet(m.packet, size) < 0)
-        return fail("Out of memory decoding Bink packet");
-    std::memcpy(m.packet->data, data, size);
+    const size_t needed = size_t(size) + AV_INPUT_BUFFER_PADDING_SIZE;
+    if (m.packet->buf && av_buffer_is_writable(m.packet->buf) && size_t(m.packet->buf->size) >= needed)
+    {
+        m.packet->data = m.packet->buf->data;
+        m.packet->size = int(size);
+        std::memcpy(m.packet->data, data, size);
+        std::memset(m.packet->data + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+    }
+    else
+    {
+        av_packet_unref(m.packet);
+        if (av_new_packet(m.packet, size) < 0)
+            return fail("Out of memory decoding Bink packet");
+        std::memcpy(m.packet->data, data, size);
+    }
     if (avcodec_send_packet(codec, m.packet) < 0)
         return fail("Bink packet decode failed");
     return true;
@@ -351,14 +362,21 @@ bool copyPlane(BINKPLANE &dest, const uint8_t *source, int stride, unsigned widt
 {
     if (!dest.Buffer || dest.BufferPitch < width || !source || stride < int(width))
         return fail("Invalid Bink output plane");
+    if (!range)
+    {
+        for (unsigned y = 0; y < height; ++y)
+            std::memcpy(static_cast<uint8_t *>(dest.Buffer) + y * dest.BufferPitch, source + y * stride, width);
+        return true;
+    }
+    uint8_t lut[256];
+    for (unsigned v = 0; v < 256; ++v)
+        lut[v] = static_cast<uint8_t>(16u + (v * range + 127u) / 255u);
     for (unsigned y = 0; y < height; ++y)
     {
         auto *row = static_cast<uint8_t *>(dest.Buffer) + y * dest.BufferPitch;
-        if (!range)
-            std::memcpy(row, source + y * stride, width);
-        else
-            for (unsigned x = 0; x < width; ++x)
-                row[x] = 16 + (source[y * stride + x] * range + 127) / 255;
+        const uint8_t *srcRow = source + y * stride;
+        for (unsigned x = 0; x < width; ++x)
+            row[x] = lut[srcRow[x]];
     }
     return true;
 }

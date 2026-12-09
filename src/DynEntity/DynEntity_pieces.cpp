@@ -50,19 +50,33 @@ void __cdecl DynEntPieces_RegisterDvars()
 
 void __cdecl DynEntPieces_AddDrawSurfs()
 {
-    GfxScaledPlacement placement; // [esp+4h] [ebp-24h] BYREF
-    int i; // [esp+24h] [ebp-4h]
+    if ( numPieces <= 0 )
+        return;
 
-    for ( i = 0; i < numPieces; ++i )
+    struct ActivePieceSnap {
+        int idx;
+        GfxScaledPlacement placement;
+    };
+    ActivePieceSnap snaps[100];
+    int activeCount = 0;
+
+    Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+    for ( int i = 0; i < numPieces; ++i )
     {
         if ( g_breakablePieces[i].active )
         {
-            Sys_EnterCriticalSection(CRITSECT_PHYSICS);
-            Phys_ObjGetInterpolatedState(g_breakablePieces[i].physObjId, placement.base.origin, placement.base.quat);
-            placement.scale = 1.0f;
-            Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
-            R_FilterXModelIntoScene(g_breakablePieces[i].model, &placement, 0, &g_breakablePieces[i].lightingHandle, 0.0);
+            ActivePieceSnap &s = snaps[activeCount++];
+            s.idx = i;
+            Phys_ObjGetInterpolatedState(g_breakablePieces[i].physObjId, s.placement.base.origin, s.placement.base.quat);
+            s.placement.scale = 1.0f;
         }
+    }
+    Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+
+    for ( int k = 0; k < activeCount; ++k )
+    {
+        const int i = snaps[k].idx;
+        R_FilterXModelIntoScene(g_breakablePieces[i].model, &snaps[k].placement, 0, &g_breakablePieces[i].lightingHandle, 0.0f);
     }
 }
 

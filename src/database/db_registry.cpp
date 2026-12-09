@@ -80,8 +80,12 @@ extern bool g_minimumFastFileLoaded;                                        // d
 #define POOLSIZE_WEAPONDEF         0
 #define POOLSIZE_WEAPONVARIANT     0
 #define POOLSIZE_SNDDRIVERGLOBALS  1
-//#define POOLSIZE_FX                450
+#if defined(KISAK_NX) && defined(KISAK_SP)
+// Call of the Dead and its patch can load over 500 FX definitions and aliases.
+#define POOLSIZE_FX                1024
+#else
 #define POOLSIZE_FX                500
+#endif
 #define POOLSIZE_IMPACTFX          4
 #define POOLSIZE_AITYPE            0
 #define POOLSIZE_MPTYPE            0
@@ -1241,17 +1245,16 @@ void __cdecl DB_FreeXAssetHeader(XAssetType type, XAssetHeader header)
 unsigned int __cdecl DB_HashForName(const char *name, XAssetType type)
 {
     unsigned int hash = type;
-
-    while (*name)
+    unsigned char ch;
+    while ( (ch = (unsigned char)*name++) != 0 )
     {
-        int c = tolower(*name++);
-
-        if (c == '\\')
+        unsigned int c = ch;
+        if ( (unsigned int)(c - 'A') <= ('Z' - 'A') )
+            c |= 0x20u;
+        else if ( c == '\\' )
             c = '/';
-
         hash = (hash << 16) + (hash << 6) + c - hash;
     }
-
     return hash;
 }
 
@@ -1890,7 +1893,7 @@ XAssetEntryPoolEntry *__cdecl DB_FindXAssetEntry(XAssetType type, const char *na
     unsigned int assetEntryIndex; // [esp+4h] [ebp-8h]
     XAssetEntryPoolEntry *assetEntry; // [esp+8h] [ebp-4h]
 
-#ifdef KISAK_64BIT
+#if defined(KISAK_64BIT) && !defined(NDEBUG)
     // One-time diagnostic: how many assets actually registered in the pool, and
     // does the first-bucket name pointer read back sanely? A count near zero
     // means DB linking is broken; thousands means the fastfile assets are in
@@ -1930,7 +1933,7 @@ XAssetEntryPoolEntry *__cdecl DB_FindXAssetEntry(XAssetType type, const char *na
         assetEntry = &g_assetEntryPool[assetEntryIndex];
         if ( assetEntry->entry.asset.type == type )
         {
-#ifdef KISAK_64BIT
+#if defined(KISAK_64BIT) && !defined(NDEBUG)
             // Probe: name the offending entry before DB_GetXAssetName asserts
             // on it (db_assetnames.cpp:466), which otherwise reports only the
             // asset type. Reads the name a second time and changes nothing.
@@ -2551,22 +2554,6 @@ XAssetEntryPoolEntry *__cdecl DB_LinkXAssetEntry(XAssetEntry *newEntry, int allo
         ++name;
     type = newEntry->asset.type;
     hash = DB_HashForName(name, type);
-    for ( existingEntryIndex = db_hashTable[hash % 0x8000];
-                existingEntryIndex;
-                existingEntryIndex = existingEntry->entry.nextHash )
-    {
-        existingEntry = &g_assetEntryPool[existingEntryIndex];
-        if ( existingEntry->entry.asset.type == type )
-        {
-            XAssetName = DB_GetXAssetName(&existingEntry->entry.asset);
-            if ( hash == DB_HashForName(XAssetName, type) )
-            {
-                v6 = DB_GetXAssetName(&existingEntry->entry.asset);
-                if ( I_stricmp(v6, name) )
-                    break;
-            }
-        }
-    }
     existingEntrya = 0;
     for ( existingEntryIndexa = db_hashTable[hash % 0x8000];
                 existingEntryIndexa;
@@ -3030,6 +3017,8 @@ bool __cdecl DB_OverrideAsset(unsigned int newZoneIndex, unsigned int existingZo
     return newPriority >= DB_GetZonePriority(g_zoneNames[existingZoneIndex].flags & 0x17FFFFFF);
 }
 
+static uintptr_t s_inuseCache64[8192];
+
 void __cdecl DB_GetXAsset(XAssetType type, XAssetHeader header)
 {
     unsigned int assetEntryIndex; // [esp+4h] [ebp-14h]
@@ -3037,8 +3026,9 @@ void __cdecl DB_GetXAsset(XAssetType type, XAssetHeader header)
     const char *name; // [esp+10h] [ebp-8h]
     XAssetEntry *assetEntry; // [esp+14h] [ebp-4h]
 
-    if ( s_inuseCacheEnabled
-        && s_inuseCache[((unsigned int)header.xmodelPieces >> 2) & 0x1FFF] == HIWORD(header.physPreset) )
+    const uintptr_t ptrTag = reinterpret_cast<uintptr_t>(header.data);
+    const unsigned int cacheSlot = static_cast<unsigned int>((ptrTag >> 4) & 0x1FFFu);
+    if ( s_inuseCacheEnabled && ptrTag != 0 && s_inuseCache64[cacheSlot] == ptrTag )
     {
         ++s_inuseCacheHits;
     }
@@ -3056,8 +3046,8 @@ void __cdecl DB_GetXAsset(XAssetType type, XAssetHeader header)
             if ( assetEntry->asset.type == type && assetEntry->asset.header.xmodelPieces == header.xmodelPieces )
             {
                 assetEntry->inuse = 1;
-                if ( s_inuseCacheEnabled )
-                    s_inuseCache[((unsigned int)header.xmodelPieces >> 2) & 0x1FFF] = HIWORD(header.physPreset);
+                if ( s_inuseCacheEnabled && ptrTag != 0 )
+                    s_inuseCache64[cacheSlot] = ptrTag;
                 return;
             }
         }
@@ -3194,7 +3184,7 @@ void DB_PostLoadXZone()
                 Sys_LeaveCriticalSection(CRITSECT_DBHASH);
                 DB_StreamCompletePreload();
                 DB_UnarchiveAssets();
-#ifdef KISAK_64BIT
+#if defined(KISAK_64BIT) && !defined(NDEBUG)
                 DB_KbzValidateImages();
 #endif
                 if ( Sys_IsMainThread() )
@@ -3210,7 +3200,7 @@ void DB_PostLoadXZone()
         {
             DB_StreamCompletePreload();
             DB_ExternalInitAssets();
-#ifdef KISAK_64BIT
+#if defined(KISAK_64BIT) && !defined(NDEBUG)
             DB_KbzValidateImages();
 #endif
             Sys_DatabaseCompleted2();
@@ -5223,7 +5213,7 @@ void __cdecl DB_EnableInUseCache(unsigned __int16 *data)
     s_inuseCacheHits = 0;
     s_inuseCacheMisses = 0;
     s_inuseCache = data;
-    *(unsigned int *)data = -1;
+    memset(s_inuseCache64, 0, sizeof(s_inuseCache64));
 }
 
 bool DB_DisableInUseCache()

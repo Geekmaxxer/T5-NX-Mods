@@ -2,6 +2,69 @@
 #include "fx_archive.h"
 #include "fx_update_util.h"
 
+struct FxSortOrientCache {
+    const FxEffect *effect = nullptr;
+    bool hasSpawn = false;
+    bool hasNow = false;
+    orientation_t spawnOrient;
+    orientation_t nowOrient;
+};
+static thread_local FxSortOrientCache t_fxSortOrientCache;
+
+static inline void FX_SortElemWorldPos(
+    const FxEffect *effect,
+    const FxElemDef *elemDef,
+    const FxElem *elem,
+    float *posWorld)
+{
+    const int runFlags = elemDef->flags & 0xC0;
+    if (runFlags == 0)
+    {
+        posWorld[0] = elem->origin[0];
+        posWorld[1] = elem->origin[1];
+        posWorld[2] = elem->origin[2];
+        return;
+    }
+    if (runFlags == 64)
+    {
+        if (t_fxSortOrientCache.effect == effect)
+        {
+            if (!t_fxSortOrientCache.hasSpawn)
+            {
+                FX_SpatialFrameToOrientation(&effect->frameAtSpawn, &t_fxSortOrientCache.spawnOrient);
+                t_fxSortOrientCache.hasSpawn = true;
+            }
+            FX_OrientationPosToWorldPos(&t_fxSortOrientCache.spawnOrient, elem->origin, posWorld);
+            return;
+        }
+        orientation_t orient;
+        FX_SpatialFrameToOrientation(&effect->frameAtSpawn, &orient);
+        FX_OrientationPosToWorldPos(&orient, elem->origin, posWorld);
+        return;
+    }
+    if (runFlags == 128)
+    {
+        if (t_fxSortOrientCache.effect == effect)
+        {
+            if (!t_fxSortOrientCache.hasNow)
+            {
+                FX_SpatialFrameToOrientation(&effect->frameNow, &t_fxSortOrientCache.nowOrient);
+                t_fxSortOrientCache.hasNow = true;
+            }
+            FX_OrientationPosToWorldPos(&t_fxSortOrientCache.nowOrient, elem->origin, posWorld);
+            return;
+        }
+        orientation_t orient;
+        FX_SpatialFrameToOrientation(&effect->frameNow, &orient);
+        FX_OrientationPosToWorldPos(&orient, elem->origin, posWorld);
+        return;
+    }
+    orientation_t orient;
+    const int randomSeed = (296 * elem->sequence + elem->msecBegin + (unsigned int)effect->randomSeed) % 0x1DF;
+    FX_GetOrientation(elemDef, &effect->frameAtSpawn, &effect->frameNow, randomSeed, &orient);
+    FX_OrientationPosToWorldPos(&orient, elem->origin, posWorld);
+}
+
 void __cdecl FX_SortEffects(FxSystem *system)
 {
     FxEffectContainer *firstEffect; // [esp+14h] [ebp-1024h]
@@ -9,11 +72,11 @@ void __cdecl FX_SortEffects(FxSystem *system)
     int v3; // [esp+1018h] [ebp-20h]
     unsigned __int16 v4; // [esp+101Ch] [ebp-1Ch]
     float *p2; // [esp+1020h] [ebp-18h]
-    volatile int j; // [esp+1024h] [ebp-14h]
+    int j; // [esp+1024h] [ebp-14h]
     int v7; // [esp+1028h] [ebp-10h]
     FxEffect *secondEffect; // [esp+102Ch] [ebp-Ch]
     float v9; // [esp+1030h] [ebp-8h]
-    volatile int i; // [esp+1034h] [ebp-4h]
+    int i; // [esp+1034h] [ebp-4h]
 
     if ( !system
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_sort.cpp", 100, 0, "%s", "system") )
@@ -30,9 +93,9 @@ void __cdecl FX_SortEffects(FxSystem *system)
         for ( j = i; j != system->shared->firstActiveEffect; --j )
         {
             v3 = ((_WORD)j - 1) & 0x3FF;
-            if ( v2[v3] >= (float)(v9 * 0.99989998) )
+            if ( v2[v3] >= (float)(v9 * 0.99989998f) )
             {
-                if ( v2[v3] >= (float)(v9 * 1.0001) )
+                if ( v2[v3] >= (float)(v9 * 1.0001f) )
                     break;
                 secondEffect = (FxEffect *)FX_EffectFromHandle(system, system->shared->allEffectHandles[v3]);
                 if ( secondEffect->owner != firstEffect->effect.owner
@@ -70,7 +133,11 @@ void __cdecl FX_WaitBeginIteratingOverEffects_Exclusive(FxSystem *system)
     do
     {
         while ( *p_iteratorCount )
-            ;
+        {
+#if defined(__aarch64__) && !defined(_MSC_VER)
+            __asm__ volatile("yield");
+#endif
+        }
     }
     while ( _InterlockedCompareExchange(p_iteratorCount, -1, 0) );
 }
@@ -161,6 +228,9 @@ void __cdecl FX_SortNewElemsInEffect(FxSystem *system, FxEffect *effect)
     stopElemHandle = effect->firstSortedElemHandle;
     if ( elemHandle != stopElemHandle )
     {
+        t_fxSortOrientCache.effect = effect;
+        t_fxSortOrientCache.hasSpawn = false;
+        t_fxSortOrientCache.hasNow = false;
         effect->firstElemHandle[0] = stopElemHandle;
         if ( stopElemHandle != 0xFFFF )
             FX_ElemFromHandle(system, stopElemHandle)->item.shared.prevElemHandleInEffect = -1;
@@ -171,7 +241,9 @@ void __cdecl FX_SortNewElemsInEffect(FxSystem *system, FxEffect *effect)
             FX_SortSpriteElemIntoEffect(system, effect, (FxElem *)v2, (FxElem *)v2);
         }
         while ( elemHandle != stopElemHandle );
+        t_fxSortOrientCache.effect = nullptr;
         effect->firstSortedElemHandle = effect->firstElemHandle[0];
+#ifndef NDEBUG
         for ( elemHandlea = effect->firstElemHandle[0];
                     elemHandlea != 0xFFFF;
                     elemHandlea = remoteElem->item.shared.nextElemHandleInEffect )
@@ -189,6 +261,7 @@ void __cdecl FX_SortNewElemsInEffect(FxSystem *system, FxEffect *effect)
                 __debugbreak();
             }
         }
+#endif
     }
 }
 
@@ -272,15 +345,14 @@ void __cdecl FX_GetInsertSortElem(
                 const FxElem *elem,
                 FxInsertSortElem *sortElem)
 {
-    float posWorld[3]; // [esp+14h] [ebp-44h] BYREF
-    const FxElemDef *elemDef; // [esp+20h] [ebp-38h]
-    int randomSeed; // [esp+24h] [ebp-34h]
-    orientation_t orient; // [esp+28h] [ebp-30h] BYREF
+    float posWorld[3];
+    const FxElemDef *elemDef;
 
     sortElem->msecBegin = elem->msecBegin;
     sortElem->defIndex = elem->defIndex;
     elemDef = &effect->def->elemDefsEA[elem->defIndex];
     sortElem->elemType = elemDef->elemType;
+#ifndef NDEBUG
     if ( elemDef->elemType > 5u
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_sort.cpp",
@@ -292,10 +364,9 @@ void __cdecl FX_GetInsertSortElem(
     {
         __debugbreak();
     }
+#endif
     sortElem->defSortOrder = elemDef->sortOrder;
-    randomSeed = (296 * elem->sequence + elem->msecBegin + (unsigned int)effect->randomSeed) % 0x1DF;
-    FX_GetOrientation(elemDef, &effect->frameAtSpawn, &effect->frameNow, randomSeed, &orient);
-    FX_OrientationPosToWorldPos(&orient, elem->origin, posWorld);
+    FX_SortElemWorldPos(effect, elemDef, elem, posWorld);
     sortElem->distToCamSq = Vec3DistanceSq(posWorld, system->cameraPrev.origin);
 }
 
@@ -305,15 +376,14 @@ bool __cdecl FX_ExistingElemSortsBeforeNewElem(
                 const FxElem *remoteElem,
                 const FxInsertSortElem *sortElemNew)
 {
-    float posWorld[3]; // [esp+18h] [ebp-4Ch] BYREF
-    float distToCamSq; // [esp+24h] [ebp-40h]
-    const FxElemDef *elemDef; // [esp+28h] [ebp-3Ch]
-    int randomSeed; // [esp+2Ch] [ebp-38h]
-    orientation_t orient; // [esp+30h] [ebp-34h] BYREF
-    const FxElem *elem; // [esp+60h] [ebp-4h]
+    float posWorld[3];
+    float distToCamSq;
+    const FxElemDef *elemDef;
+    const FxElem *elem;
 
     elem = remoteElem;
     elemDef = &effect->def->elemDefsEA[remoteElem->defIndex];
+#ifndef NDEBUG
     if ( elemDef->elemType == 5
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_sort.cpp",
@@ -324,6 +394,7 @@ bool __cdecl FX_ExistingElemSortsBeforeNewElem(
     {
         __debugbreak();
     }
+#endif
     if ( elemDef->elemType > 5u )
         return 1;
     if ( !elemDef->visualCount )
@@ -332,9 +403,7 @@ bool __cdecl FX_ExistingElemSortsBeforeNewElem(
         return 1;
     if ( elemDef->sortOrder > sortElemNew->defSortOrder )
         return 0;
-    randomSeed = (296 * elem->sequence + elem->msecBegin + (unsigned int)effect->randomSeed) % 0x1DF;
-    FX_GetOrientation(elemDef, &effect->frameAtSpawn, &effect->frameNow, randomSeed, &orient);
-    FX_OrientationPosToWorldPos(&orient, elem->origin, posWorld);
+    FX_SortElemWorldPos(effect, elemDef, elem, posWorld);
     distToCamSq = Vec3DistanceSq(posWorld, system->cameraPrev.origin);
     return distToCamSq > sortElemNew->distToCamSq;
 }

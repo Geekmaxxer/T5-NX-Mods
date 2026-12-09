@@ -59,6 +59,7 @@ unsigned int __cdecl FindLastSibling(scriptInstance_t inst, unsigned int parentI
 
 unsigned int __cdecl FindVariableIndexInternal(scriptInstance_t inst, unsigned int parentId, unsigned int name)
 {
+#ifndef NDEBUG
     VariableValueInternal *parentValue; // [esp+18h] [ebp-8h]
 
     if ( !parentId
@@ -97,7 +98,8 @@ unsigned int __cdecl FindVariableIndexInternal(scriptInstance_t inst, unsigned i
     {
         __debugbreak();
     }
-    return FindVariableIndexInternal2(inst, name, (parentId + name) % 0x3FFFD + 1);
+#endif
+    return FindVariableIndexInternal2(inst, name, (parentId + name) % 0x3FFFDu + 1u);
 }
 
 unsigned int __cdecl FindVariableIndexInternal2(scriptInstance_t inst, unsigned int name, unsigned int index)
@@ -110,6 +112,7 @@ unsigned int __cdecl FindVariableIndexInternal2(scriptInstance_t inst, unsigned 
     Variable *newEntry; // [esp+14h] [ebp-4h]
 
     list = gScrVarGlob[inst].variableList + 0x8000;
+#ifndef NDEBUG
     if ( (name & 0xFF000000) != 0
         && !Assert_MyHandler(
                     "c:\\projects_pc\\cod\\codsrc\\src\\clientscript\\scr_variable.h",
@@ -131,7 +134,9 @@ unsigned int __cdecl FindVariableIndexInternal2(scriptInstance_t inst, unsigned 
     {
         __debugbreak();
     }
+#endif
     entry = &list[index].hash;
+#ifndef NDEBUG
     if ( entry->id >= 0x3FFFE
         && !Assert_MyHandler(
                     "c:\\projects_pc\\cod\\codsrc\\src\\clientscript\\scr_variable.h",
@@ -143,9 +148,11 @@ unsigned int __cdecl FindVariableIndexInternal2(scriptInstance_t inst, unsigned 
     {
         __debugbreak();
     }
+#endif
     entryValue = &list[entry->id];
     if ( (entryValue->w.status & 0x60) == 0x40 )
     {
+#ifndef NDEBUG
         if ( (entryValue->w.status & 0x60) == 0
             && !Assert_MyHandler(
                         "c:\\projects_pc\\cod\\codsrc\\src\\clientscript\\scr_variable.h",
@@ -166,12 +173,14 @@ unsigned int __cdecl FindVariableIndexInternal2(scriptInstance_t inst, unsigned 
         {
             __debugbreak();
         }
+#endif
         if ( entryValue->w.status >> 8 == name )
             return index;
         newIndex = entryValue->v.next;
         for ( newEntry = &list[newIndex].hash; newEntry != entry; newEntry = &list[newIndex].hash )
         {
             newEntryValue = &list[newEntry->id];
+#ifndef NDEBUG
             if ( (newEntryValue->w.status & 0x60) != 0x20
                 && !Assert_MyHandler(
                             "c:\\projects_pc\\cod\\codsrc\\src\\clientscript\\scr_variable.h",
@@ -202,6 +211,7 @@ unsigned int __cdecl FindVariableIndexInternal2(scriptInstance_t inst, unsigned 
             {
                 __debugbreak();
             }
+#endif
             if ( newEntryValue->w.status >> 8 == name )
                 return newIndex;
             newIndex = newEntryValue->v.next;

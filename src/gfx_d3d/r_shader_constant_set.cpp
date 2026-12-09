@@ -359,16 +359,16 @@ void __cdecl RB_SaveCurrentShaderConstantSetValues(
 ScopedShaderConstantSetUndo::ScopedShaderConstantSetUndo(GfxCmdBufSourceState *sourceState, const ShaderConstantSet *cscEA)
 {
     this->m_sourceState = sourceState;
-    if ( cscEA )
+    if ( cscEA && cscEA->used )
         RB_SaveCurrentShaderConstantSetValues(&this->m_scs, sourceState, cscEA);
     else
-        R_InitShaderConstantSet(&this->m_scs);
-    //return this;
+        this->m_scs.used = 0;
 }
 
 ScopedShaderConstantSetUndo::~ScopedShaderConstantSetUndo()
 {
-    RB_ApplyShaderConstantSet(this->m_sourceState, &this->m_scs);
+    if ( this->m_scs.used )
+        RB_ApplyShaderConstantSet(this->m_sourceState, &this->m_scs);
 }
 
 

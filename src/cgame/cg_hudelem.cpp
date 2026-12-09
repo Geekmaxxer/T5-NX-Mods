@@ -1203,15 +1203,29 @@ $LN32_2:
             break;
     }
     if ( cghe->hudElemLabel[0] && cghe->hudElemText[0] )
-        ConsolidateHudElemText(elem, cghe, hudElemString);
+        ConsolidateHudElemText(scrPlace, elem, cghe, hudElemString);
     if ( cghe->hudElemLabel[0] )
-        cghe->labelWidth = HudElemStringWidth(cghe->hudElemLabel, elem, cghe);
+        cghe->labelWidth = HudElemStringWidth(scrPlace, cghe->hudElemLabel, elem, cghe);
     else
         cghe->labelWidth = 0.0f;
     if ( cghe->hudElemText[0] )
-        cghe->textWidth = HudElemStringWidth(cghe->hudElemText, elem, cghe);
+        cghe->textWidth = HudElemStringWidth(scrPlace, cghe->hudElemText, elem, cghe);
     else
         cghe->textWidth = 0.0f;
+    const unsigned alignX = (elem->alignOrg >> 2) & 3u;
+    const unsigned horzAlign = (elem->alignScreen >> 4) & 0xFu;
+    if (elem->type == 1 && !cghe->hudElemLabel[0] && cghe->hudElemText[0]
+        && alignX == 1u && (horzAlign == 2u || horzAlign == 7u) && elem->x == 0.0f)
+    {
+        const float maxWidth = scrPlace->realViewportSize[0] * 0.94f;
+        if (maxWidth > 0.0f && cghe->textWidth > maxWidth)
+        {
+            cghe->fontScale *= maxWidth / cghe->textWidth;
+            cghe->font = UI_GetFontHandle(scrPlace, fontEnum, cghe->fontScale);
+            cghe->fontHeight = (float)UI_TextHeight(cghe->font, cghe->fontScale);
+            cghe->textWidth = HudElemStringWidth(scrPlace, cghe->hudElemText, elem, cghe);
+        }
+    }
     cghe->width = HudElemWidth(scrPlace, elem, cghe);
     cghe->height = HudElemHeight(scrPlace, elem, cghe);
     SetHudElemPos(&scrPlaceView[localClientNum], elem, cghe);
@@ -1233,21 +1247,18 @@ void __cdecl SafeTranslateHudElemString(int localClientNum, int index, char *hud
     }
 }
 
-double __cdecl HudElemStringWidth(const char *string, const hudelem_s *elem, const cg_hudelem_t *cghe)
+double __cdecl HudElemStringWidth(
+                const ScreenPlacement *scrPlace,
+                const char *string,
+                const hudelem_s *elem,
+                const cg_hudelem_t *cghe)
 {
-    float v4; // [esp+4h] [ebp-10h]
-    float v5; // [esp+Ch] [ebp-8h]
-
+    const float aspectScaleX = (scrPlace && scrPlace->scaleRealToVirtual[1] > 0.0f && scrPlace->scaleVirtualToReal[0] > 0.0f)
+        ? (scrPlace->scaleRealToVirtual[1] * scrPlace->scaleVirtualToReal[0])
+        : (1.0f / static_cast<float>(CL_GetScreenAspectRatioDisplayPixel()));
     if ( elem->type == 15 )
-    {
-        v5 = (double)R_TextWidth(cghe->hudElemLabel, 0, cghe->font) * cghe->fontScale;
-        return v5 / CL_GetScreenAspectRatioDisplayPixel();
-    }
-    else
-    {
-        v4 = (float)UI_TextWidth(string, 0, cghe->font, cghe->fontScale);
-        return v4 / CL_GetScreenAspectRatioDisplayPixel();
-    }
+        return (double)R_TextWidth(cghe->hudElemLabel, 0, cghe->font) * cghe->fontScale * aspectScaleX;
+    return (double)UI_TextWidth(string, 0, cghe->font, cghe->fontScale) * aspectScaleX;
 }
 
 char *__cdecl HudElemTimerString(const hudelem_s *elem, int timeNow)
@@ -1623,7 +1634,11 @@ double __cdecl HudElemMovementFrac(const hudelem_s *elem, int timeNow)
     return 1.0;
 }
 
-void __cdecl ConsolidateHudElemText(const hudelem_s *elem, cg_hudelem_t *cghe, char *hudElemString)
+void __cdecl ConsolidateHudElemText(
+                const ScreenPlacement *scrPlace,
+                const hudelem_s *elem,
+                cg_hudelem_t *cghe,
+                char *hudElemString)
 {
     int len; // [esp+8h] [ebp-Ch]
     int textIndex; // [esp+Ch] [ebp-8h]
@@ -1647,7 +1662,7 @@ void __cdecl ConsolidateHudElemText(const hudelem_s *elem, cg_hudelem_t *cghe, c
         hudElemString[len++] = cghe->hudElemLabel[labelIndex++];
     hudElemString[len] = 0;
     memcpy(cghe->hudElemText, hudElemString, sizeof(cghe->hudElemText));
-    cghe->textWidth = HudElemStringWidth(cghe->hudElemText, elem, cghe);
+    cghe->textWidth = HudElemStringWidth(scrPlace, cghe->hudElemText, elem, cghe);
     cghe->hudElemLabel[0] = 0;
     cghe->labelWidth = 0.0f;
 }
@@ -2300,7 +2315,7 @@ static void DrawOffscreenViewableWaypointMaterial(int localClientNum, const hude
                         Com_sprintf(cghe.hudElemLabel, 0x100u, "%s %im", cghe.hudElemLabel, (int)(float)(objDist / UNITS_PER_METER));
                     else
                         Com_sprintf(cghe.hudElemLabel, 0x100u, "%im", (int)(float)(objDist / UNITS_PER_METER));
-                    v5 = HudElemStringWidth(cghe.hudElemLabel, elem, &cghe);
+                    v5 = HudElemStringWidth(scrPlace, cghe.hudElemLabel, elem, &cghe);
                     cghe.labelWidth = v5 * EXTRA_SCALE_FACTOR;
                     scale = scale * EXTRA_SCALE_FACTOR;
                 }

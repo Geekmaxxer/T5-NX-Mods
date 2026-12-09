@@ -4,6 +4,9 @@
 #include "cl_scrn_mp.h"
 #include <gfx_d3d/r_font.h>
 #include <gfx_d3d/r_rendercmds.h>
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <gfx_d3d/r_screenshot.h>
+#endif
 #ifdef KISAK_SP
 #include <gfx_d3d/r_foliage.h>
 #endif
@@ -610,6 +613,12 @@ int    CL_CGameRendering(int localClientNum)
     }
     LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
     v6 = UI_IsFullscreen(localClientNum) == 0;
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    // Submit a game view for the thumbnail beneath the full-screen slot
+    // panel while the paused server and menu stay in place.
+    if (localClientNum == 0 && R_ZMSaverThumbnailPending())
+        v6 = true;
+#endif
     type = CL_GetDemoType();
     if (CG_DrawActiveFrame(
         localClientNum,

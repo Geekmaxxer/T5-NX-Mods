@@ -7,6 +7,133 @@
 #include <server_mp/sv_main_mp.h>
 #include "g_debug.h"
 #include <cgame/cg_drawtools.h>
+#include <cstdint>
+#include <vector>
+
+namespace
+{
+// Indexed binary min-heap for A* open-set management (replaces O(N) sorted linked-list scans
+// with O(log N) push, popMin, and in-place decreaseKey). Stores 1-based heap position in
+// node->transient.pPrevOpen while open and resets all remaining entries to nullptr on destruction.
+class PathAStarOpenHeap
+{
+public:
+    struct Entry
+    {
+        float f;
+        pathnode_t *node;
+    };
+
+    PathAStarOpenHeap() : m_data(m_inline), m_size(0), m_cap(kInlineCap) {}
+
+    ~PathAStarOpenHeap()
+    {
+        for (size_t i = 0; i < m_size; ++i)
+            m_data[i].node->transient.pPrevOpen = nullptr;
+    }
+
+    bool empty() const { return m_size == 0; }
+
+    pathnode_t *popMin()
+    {
+        pathnode_t *top = m_data[0].node;
+        top->transient.pPrevOpen = nullptr;
+        --m_size;
+        if (m_size > 0)
+        {
+            const Entry last = m_data[m_size];
+            size_t idx = 0;
+            for (;;)
+            {
+                const size_t left = (idx << 1) + 1;
+                if (left >= m_size)
+                    break;
+                size_t smallest = left;
+                const size_t right = left + 1;
+                if (right < m_size && m_data[right].f < m_data[left].f)
+                    smallest = right;
+                if (!(m_data[smallest].f < last.f))
+                    break;
+                m_data[idx] = m_data[smallest];
+                setPos(m_data[idx].node, idx);
+                idx = smallest;
+            }
+            m_data[idx] = last;
+            setPos(last.node, idx);
+        }
+        return top;
+    }
+
+    void pushOrDecrease(pathnode_t *node, float f)
+    {
+        if (node->transient.pPrevOpen != nullptr)
+        {
+            const size_t idx = getPos(node);
+            m_data[idx].f = f;
+            siftUp(idx);
+            return;
+        }
+        if (m_size == m_cap)
+            grow();
+        const size_t idx = m_size++;
+        m_data[idx] = { f, node };
+        setPos(node, idx);
+        siftUp(idx);
+    }
+
+private:
+    static constexpr size_t kInlineCap = 512;
+
+    static inline void setPos(pathnode_t *node, size_t idx)
+    {
+        node->transient.pPrevOpen = reinterpret_cast<pathnode_t *>(static_cast<uintptr_t>(idx + 1));
+    }
+
+    static inline size_t getPos(const pathnode_t *node)
+    {
+        return static_cast<size_t>(reinterpret_cast<uintptr_t>(node->transient.pPrevOpen)) - 1;
+    }
+
+    void siftUp(size_t idx)
+    {
+        const Entry item = m_data[idx];
+        while (idx > 0)
+        {
+            const size_t parent = (idx - 1) >> 1;
+            if (!(item.f < m_data[parent].f))
+                break;
+            m_data[idx] = m_data[parent];
+            setPos(m_data[idx].node, idx);
+            idx = parent;
+        }
+        m_data[idx] = item;
+        setPos(item.node, idx);
+    }
+
+    void grow()
+    {
+        const size_t newCap = m_cap * 2;
+        if (m_overflow.empty())
+        {
+            m_overflow.resize(newCap);
+            for (size_t i = 0; i < m_size; ++i)
+                m_overflow[i] = m_inline[i];
+        }
+        else
+        {
+            m_overflow.resize(newCap);
+        }
+        m_data = m_overflow.data();
+        m_cap = newCap;
+    }
+
+    Entry m_inline[kInlineCap];
+    std::vector<Entry> m_overflow;
+    Entry *m_data;
+    size_t m_size;
+    size_t m_cap;
+};
+} // namespace
 
 float g_pathAttemptGoalPos[3];
 
@@ -285,26 +412,20 @@ int __cdecl Path_AStarAlgorithm_CustomSearchInfo_FindCloseNode_(
     pNodeFrom->transient.iSearchFrame = ++level.iSearchFrame;
     pNodeFrom->transient.pParent = &TopParent;
     pNodeFrom->transient.pNextOpen = 0;
-    pNodeFrom->transient.pPrevOpen = &TopParent;
+    pNodeFrom->transient.pPrevOpen = 0;
     pNodeFrom->transient.fCost = 0.0f;
-    TopParent.transient.pNextOpen = pNodeFrom;
-LABEL_12:
-    if (TopParent.transient.pNextOpen)
+    pNodeFrom->transient.fHeuristic = 0.0f;
+    PathAStarOpenHeap openHeap;
+    openHeap.pushOrDecrease(pNodeFrom, 0.0f);
+    while (!openHeap.empty())
     {
-        pCurrent = TopParent.transient.pNextOpen;
-        TopParent.transient.pNextOpen = TopParent.transient.pNextOpen->transient.pNextOpen;
-        if (TopParent.transient.pNextOpen)
-            TopParent.transient.pNextOpen->transient.pPrevOpen = &TopParent;
-        for (i = 0; ; ++i)
+        pCurrent = openHeap.popMin();
+        for (i = 0; i < pCurrent->dynamic.wLinkCount; ++i)
         {
-            if (i >= pCurrent->dynamic.wLinkCount)
-            {
-                pCurrent->transient.pPrevOpen = 0;
-                goto LABEL_12;
-            }
             if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
             {
                 pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
+#ifndef NDEBUG
                 if (pSuccessor == pCurrent
                     && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
@@ -315,57 +436,31 @@ LABEL_12:
                 {
                     __debugbreak();
                 }
-                //if (!CustomSearchInfo_FindCloseNode::IgnoreNode(custom, pSuccessor)
+#endif
                 if (!custom->IgnoreNode(pSuccessor)
                     && (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
                         || pSuccessor->constant.type != NODE_NEGOTIATION_END
                         || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount))
                 {
+                    fCost = pCurrent->constant.Links[i].fDist + pCurrent->transient.fCost;
                     if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
                     {
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
                         if (fCost >= pSuccessor->transient.fCost)
                             continue;
-                        if (pSuccessor->transient.pPrevOpen)
-                        {
-                            pSuccessor->transient.pPrevOpen->transient.pNextOpen = pSuccessor->transient.pNextOpen;
-                            if (pSuccessor->transient.pNextOpen)
-                                pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor->transient.pPrevOpen;
-                        }
                     }
                     else
                     {
                         pSuccessor->transient.iSearchFrame = level.iSearchFrame;
+                        pSuccessor->transient.pPrevOpen = 0;
                         v[0] = *vGoalPos - pSuccessor->constant.vOrigin[0];
                         v[1] = vGoalPos[1] - pSuccessor->constant.vOrigin[1];
                         v10 = Vec2Length(v);
-                        pSuccessor->transient.fHeuristic = v10;
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
+                        pSuccessor->transient.fHeuristic = static_cast<float>(v10);
                     }
                     pSuccessor->transient.pParent = pCurrent;
                     pSuccessor->transient.fCost = fCost;
-                    fApproxTotalCost = pSuccessor->transient.fCost + pSuccessor->transient.fHeuristic;
-                    for (pInsert = &TopParent; pInsert->transient.pNextOpen; pInsert = pEval)
-                    {
-                        pEval = pInsert->transient.pNextOpen;
-                        if ((float)(pEval->transient.fCost + pEval->transient.fHeuristic) >= fApproxTotalCost)
-                            break;
-                    }
-                    if (!pInsert
-                        && !Assert_MyHandler(
-                            "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                            780,
-                            0,
-                            "%s",
-                            "pInsert"))
-                    {
-                        __debugbreak();
-                    }
-                    pSuccessor->transient.pPrevOpen = pInsert;
-                    pSuccessor->transient.pNextOpen = pInsert->transient.pNextOpen;
-                    pInsert->transient.pNextOpen = pSuccessor;
-                    if (pSuccessor->transient.pNextOpen)
-                        pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor;
+                    fApproxTotalCost = fCost + pSuccessor->transient.fHeuristic;
+                    openHeap.pushOrDecrease(pSuccessor, fApproxTotalCost);
                 }
             }
         }
@@ -431,89 +526,59 @@ int Path_AStarAlgorithm_CustomSearchInfo_FindPath_(
     pNodeFrom->transient.iSearchFrame = ++level.iSearchFrame;
     pNodeFrom->transient.pParent = &TopParent;
     pNodeFrom->transient.pNextOpen = 0;
-    pNodeFrom->transient.pPrevOpen = &TopParent;
+    pNodeFrom->transient.pPrevOpen = 0;
     pNodeFrom->transient.fCost = 0.0f;
-    TopParent.transient.pNextOpen = pNodeFrom;
-LABEL_12:
-    if (!TopParent.transient.pNextOpen)
-        return 0;
-    pCurrent = TopParent.transient.pNextOpen;
-    if (TopParent.transient.pNextOpen != custom->m_pNodeTo)
+    pNodeFrom->transient.fHeuristic = 0.0f;
     {
-        TopParent.transient.pNextOpen = TopParent.transient.pNextOpen->transient.pNextOpen;
-        if (TopParent.transient.pNextOpen)
-            TopParent.transient.pNextOpen->transient.pPrevOpen = &TopParent;
-        for (i = 0; ; ++i)
+        PathAStarOpenHeap openHeap;
+        openHeap.pushOrDecrease(pNodeFrom, 0.0f);
+        for (;;)
         {
-            if (i >= pCurrent->dynamic.wLinkCount)
+            if (openHeap.empty())
+                return 0;
+            pCurrent = openHeap.popMin();
+            if (pCurrent == custom->m_pNodeTo)
+                break;
+            for (i = 0; i < pCurrent->dynamic.wLinkCount; ++i)
             {
-                pCurrent->transient.pPrevOpen = 0;
-                goto LABEL_12;
-            }
-            if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
-            {
-                pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
-                if (pSuccessor == pCurrent
-                    && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                        725,
-                        0,
-                        "%s",
-                        "pSuccessor != pCurrent"))
+                if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
                 {
-                    __debugbreak();
-                }
-                if (IsNodeEnabled(pSuccessor)
-                    && (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
-                        || pSuccessor->constant.type != NODE_NEGOTIATION_END
-                        || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount))
-                {
-                    if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
-                    {
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
-                        if (fCost >= pSuccessor->transient.fCost)
-                            continue;
-                        if (pSuccessor->transient.pPrevOpen)
-                        {
-                            pSuccessor->transient.pPrevOpen->transient.pNextOpen = pSuccessor->transient.pNextOpen;
-                            if (pSuccessor->transient.pNextOpen)
-                                pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor->transient.pPrevOpen;
-                        }
-                    }
-                    else
-                    {
-                        pSuccessor->transient.iSearchFrame = level.iSearchFrame;
-                        //v11 = CustomSearchInfo_FindPath::EvaluateHeuristic(custom, pSuccessor, vGoalPos);
-                        v11 = custom->EvaluateHeuristic(pSuccessor, vGoalPos);
-                        pSuccessor->transient.fHeuristic = v11;
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
-                    }
-                    pSuccessor->transient.pParent = pCurrent;
-                    pSuccessor->transient.fCost = fCost;
-                    fApproxTotalCost = pSuccessor->transient.fCost + pSuccessor->transient.fHeuristic;
-                    for (pInsert = &TopParent;
-                        pInsert->transient.pNextOpen
-                        && (float)(pInsert->transient.pNextOpen->transient.fCost
-                            + pInsert->transient.pNextOpen->transient.fHeuristic) < fApproxTotalCost;
-                        pInsert = pInsert->transient.pNextOpen)
-                    {
-                        ;
-                    }
-                    if (!pInsert
+                    pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
+#ifndef NDEBUG
+                    if (pSuccessor == pCurrent
                         && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                            780,
+                            725,
                             0,
                             "%s",
-                            "pInsert"))
+                            "pSuccessor != pCurrent"))
                     {
                         __debugbreak();
                     }
-                    pSuccessor->transient.pPrevOpen = pInsert;
-                    pSuccessor->transient.pNextOpen = pInsert->transient.pNextOpen;
-                    pInsert->transient.pNextOpen = pSuccessor;
-                    if (pSuccessor->transient.pNextOpen)
-                        pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor;
+#endif
+                    if (IsNodeEnabled(pSuccessor)
+                        && (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
+                            || pSuccessor->constant.type != NODE_NEGOTIATION_END
+                            || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount))
+                    {
+                        fCost = pCurrent->constant.Links[i].fDist + pCurrent->transient.fCost;
+                        if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
+                        {
+                            if (fCost >= pSuccessor->transient.fCost)
+                                continue;
+                        }
+                        else
+                        {
+                            pSuccessor->transient.iSearchFrame = level.iSearchFrame;
+                            pSuccessor->transient.pPrevOpen = 0;
+                            v11 = custom->EvaluateHeuristic(pSuccessor, vGoalPos);
+                            pSuccessor->transient.fHeuristic = static_cast<float>(v11);
+                        }
+                        pSuccessor->transient.pParent = pCurrent;
+                        pSuccessor->transient.fCost = fCost;
+                        fApproxTotalCost = fCost + pSuccessor->transient.fHeuristic;
+                        openHeap.pushOrDecrease(pSuccessor, fApproxTotalCost);
+                    }
                 }
             }
         }
@@ -526,7 +591,7 @@ LABEL_12:
         vStartPos,
         vGoalPos,
         pNodeFrom,
-        TopParent.transient.pNextOpen,
+        pCurrent,
         bIncludeGoalInPath,
         bAllowNegotiationLinks);
     if (pPath->wPathLen > pPath->wOrigPathLen
@@ -612,94 +677,61 @@ int Path_AStarAlgorithm_CustomSearchInfo_FindPathWithWidth_(
     pNodeFrom->transient.iSearchFrame = ++level.iSearchFrame;
     pNodeFrom->transient.pParent = &TopParent;
     pNodeFrom->transient.pNextOpen = 0;
-    pNodeFrom->transient.pPrevOpen = &TopParent;
+    pNodeFrom->transient.pPrevOpen = 0;
     pNodeFrom->transient.fCost = 0.0f;
-    TopParent.transient.pNextOpen = pNodeFrom;
-LABEL_12:
-    if (!TopParent.transient.pNextOpen)
-        return 0;
-    pCurrent = TopParent.transient.pNextOpen;
-    if (TopParent.transient.pNextOpen != custom->m_pNodeTo)
+    pNodeFrom->transient.fHeuristic = 0.0f;
     {
-        TopParent.transient.pNextOpen = TopParent.transient.pNextOpen->transient.pNextOpen;
-        if (TopParent.transient.pNextOpen)
-            TopParent.transient.pNextOpen->transient.pPrevOpen = &TopParent;
-        for (i = 0; ; ++i)
+        PathAStarOpenHeap openHeap;
+        openHeap.pushOrDecrease(pNodeFrom, 0.0f);
+        for (;;)
         {
-            if (i >= pCurrent->dynamic.wLinkCount)
+            if (openHeap.empty())
+                return 0;
+            pCurrent = openHeap.popMin();
+            if (pCurrent == custom->m_pNodeTo)
+                break;
+            for (i = 0; i < pCurrent->dynamic.wLinkCount; ++i)
             {
-                pCurrent->transient.pPrevOpen = 0;
-                goto LABEL_12;
-            }
-            if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
-            {
-                pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
-                if (pSuccessor == pCurrent
-                    && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                        725,
-                        0,
-                        "%s",
-                        "pSuccessor != pCurrent"))
+                if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
                 {
-                    __debugbreak();
-                }
-                if (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
-                    || pSuccessor->constant.type != NODE_NEGOTIATION_END
-                    || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount)
-                {
-                    if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
-                    {
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * pSuccessor->transient.costFactor)
-                            + pCurrent->transient.fCost;
-                        if (fCost >= pSuccessor->transient.fCost)
-                            continue;
-                        if (pSuccessor->transient.pPrevOpen)
-                        {
-                            pSuccessor->transient.pPrevOpen->transient.pNextOpen = pSuccessor->transient.pNextOpen;
-                            if (pSuccessor->transient.pNextOpen)
-                                pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor->transient.pPrevOpen;
-                        }
-                    }
-                    else
-                    {
-                        pSuccessor->transient.iSearchFrame = level.iSearchFrame;
-                        //v11 = CustomSearchInfo_FindPathWithWidth::EvaluateHeuristic(
-                        //    custom,
-                        //    COERCE_FLOAT(&savedregs),
-                        //    pSuccessor,
-                        //    vGoalPos);
-                        v11 = custom->EvaluateHeuristic(pSuccessor, vGoalPos);
-                        pSuccessor->transient.fHeuristic = v11;
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * pSuccessor->transient.costFactor)
-                            + pCurrent->transient.fCost;
-                    }
-                    pSuccessor->transient.pParent = pCurrent;
-                    pSuccessor->transient.fCost = fCost;
-                    fApproxTotalCost = pSuccessor->transient.fCost + pSuccessor->transient.fHeuristic;
-                    for (pInsert = &TopParent;
-                        pInsert->transient.pNextOpen
-                        && (float)(pInsert->transient.pNextOpen->transient.fCost
-                            + pInsert->transient.pNextOpen->transient.fHeuristic) < fApproxTotalCost;
-                        pInsert = pInsert->transient.pNextOpen)
-                    {
-                        ;
-                    }
-                    if (!pInsert
+                    pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
+#ifndef NDEBUG
+                    if (pSuccessor == pCurrent
                         && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                            780,
+                            725,
                             0,
                             "%s",
-                            "pInsert"))
+                            "pSuccessor != pCurrent"))
                     {
                         __debugbreak();
                     }
-                    pSuccessor->transient.pPrevOpen = pInsert;
-                    pSuccessor->transient.pNextOpen = pInsert->transient.pNextOpen;
-                    pInsert->transient.pNextOpen = pSuccessor;
-                    if (pSuccessor->transient.pNextOpen)
-                        pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor;
+#endif
+                    if (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
+                        || pSuccessor->constant.type != NODE_NEGOTIATION_END
+                        || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount)
+                    {
+                        if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
+                        {
+                            fCost = (pCurrent->constant.Links[i].fDist * pSuccessor->transient.costFactor)
+                                + pCurrent->transient.fCost;
+                            if (fCost >= pSuccessor->transient.fCost)
+                                continue;
+                        }
+                        else
+                        {
+                            pSuccessor->transient.iSearchFrame = level.iSearchFrame;
+                            pSuccessor->transient.pPrevOpen = 0;
+                            v11 = custom->EvaluateHeuristic(pSuccessor, vGoalPos);
+                            pSuccessor->transient.fHeuristic = static_cast<float>(v11);
+                            fCost = (pCurrent->constant.Links[i].fDist * pSuccessor->transient.costFactor)
+                                + pCurrent->transient.fCost;
+                        }
+                        pSuccessor->transient.pParent = pCurrent;
+                        pSuccessor->transient.fCost = fCost;
+                        fApproxTotalCost = fCost + pSuccessor->transient.fHeuristic;
+                        openHeap.pushOrDecrease(pSuccessor, fApproxTotalCost);
+                    }
                 }
             }
         }
@@ -712,7 +744,7 @@ LABEL_12:
         vStartPos,
         vGoalPos,
         pNodeFrom,
-        TopParent.transient.pNextOpen,
+        pCurrent,
         bIncludeGoalInPath,
         bAllowNegotiationLinks);
     if (pPath->wPathLen > pPath->wOrigPathLen
@@ -797,90 +829,59 @@ int Path_AStarAlgorithm_CustomSearchInfo_FindPathNotCrossPlanes_(
     pNodeFrom->transient.iSearchFrame = ++level.iSearchFrame;
     pNodeFrom->transient.pParent = &TopParent;
     pNodeFrom->transient.pNextOpen = 0;
-    pNodeFrom->transient.pPrevOpen = &TopParent;
+    pNodeFrom->transient.pPrevOpen = 0;
     pNodeFrom->transient.fCost = 0.0f;
-    TopParent.transient.pNextOpen = pNodeFrom;
-LABEL_12:
-    if (!TopParent.transient.pNextOpen)
-        return 0;
-    pCurrent = TopParent.transient.pNextOpen;
-    if (TopParent.transient.pNextOpen != custom->m_pNodeTo)
+    pNodeFrom->transient.fHeuristic = 0.0f;
     {
-        TopParent.transient.pNextOpen = TopParent.transient.pNextOpen->transient.pNextOpen;
-        if (TopParent.transient.pNextOpen)
-            TopParent.transient.pNextOpen->transient.pPrevOpen = &TopParent;
-        for (i = 0; ; ++i)
+        PathAStarOpenHeap openHeap;
+        openHeap.pushOrDecrease(pNodeFrom, 0.0f);
+        for (;;)
         {
-            if (i >= pCurrent->dynamic.wLinkCount)
+            if (openHeap.empty())
+                return 0;
+            pCurrent = openHeap.popMin();
+            if (pCurrent == custom->m_pNodeTo)
+                break;
+            for (i = 0; i < pCurrent->dynamic.wLinkCount; ++i)
             {
-                pCurrent->transient.pPrevOpen = 0;
-                goto LABEL_12;
-            }
-            if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
-            {
-                pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
-                if (pSuccessor == pCurrent
-                    && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                        725,
-                        0,
-                        "%s",
-                        "pSuccessor != pCurrent"))
+                if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
                 {
-                    __debugbreak();
-                }
-                //if (!CustomSearchInfo_FindPathNotCrossPlanes::IgnoreNode(custom, pSuccessor)
-                if (!custom->IgnoreNode(pSuccessor)
-                    && (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
-                        || pSuccessor->constant.type != NODE_NEGOTIATION_END
-                        || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount))
-                {
-                    if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
-                    {
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
-                        if (fCost >= pSuccessor->transient.fCost)
-                            continue;
-                        if (pSuccessor->transient.pPrevOpen)
-                        {
-                            pSuccessor->transient.pPrevOpen->transient.pNextOpen = pSuccessor->transient.pNextOpen;
-                            if (pSuccessor->transient.pNextOpen)
-                                pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor->transient.pPrevOpen;
-                        }
-                    }
-                    else
-                    {
-                        pSuccessor->transient.iSearchFrame = level.iSearchFrame;
-                        //v11 = CustomSearchInfo_FindPath::EvaluateHeuristic(custom, pSuccessor, vGoalPos);
-                        v11 = custom->EvaluateHeuristic(pSuccessor, vGoalPos);
-                        pSuccessor->transient.fHeuristic = v11;
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
-                    }
-                    pSuccessor->transient.pParent = pCurrent;
-                    pSuccessor->transient.fCost = fCost;
-                    fApproxTotalCost = pSuccessor->transient.fCost + pSuccessor->transient.fHeuristic;
-                    for (pInsert = &TopParent;
-                        pInsert->transient.pNextOpen
-                        && (float)(pInsert->transient.pNextOpen->transient.fCost
-                            + pInsert->transient.pNextOpen->transient.fHeuristic) < fApproxTotalCost;
-                        pInsert = pInsert->transient.pNextOpen)
-                    {
-                        ;
-                    }
-                    if (!pInsert
+                    pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
+#ifndef NDEBUG
+                    if (pSuccessor == pCurrent
                         && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                            780,
+                            725,
                             0,
                             "%s",
-                            "pInsert"))
+                            "pSuccessor != pCurrent"))
                     {
                         __debugbreak();
                     }
-                    pSuccessor->transient.pPrevOpen = pInsert;
-                    pSuccessor->transient.pNextOpen = pInsert->transient.pNextOpen;
-                    pInsert->transient.pNextOpen = pSuccessor;
-                    if (pSuccessor->transient.pNextOpen)
-                        pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor;
+#endif
+                    if (!custom->IgnoreNode(pSuccessor)
+                        && (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
+                            || pSuccessor->constant.type != NODE_NEGOTIATION_END
+                            || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount))
+                    {
+                        fCost = pCurrent->constant.Links[i].fDist + pCurrent->transient.fCost;
+                        if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
+                        {
+                            if (fCost >= pSuccessor->transient.fCost)
+                                continue;
+                        }
+                        else
+                        {
+                            pSuccessor->transient.iSearchFrame = level.iSearchFrame;
+                            pSuccessor->transient.pPrevOpen = 0;
+                            v11 = custom->EvaluateHeuristic(pSuccessor, vGoalPos);
+                            pSuccessor->transient.fHeuristic = static_cast<float>(v11);
+                        }
+                        pSuccessor->transient.pParent = pCurrent;
+                        pSuccessor->transient.fCost = fCost;
+                        fApproxTotalCost = fCost + pSuccessor->transient.fHeuristic;
+                        openHeap.pushOrDecrease(pSuccessor, fApproxTotalCost);
+                    }
                 }
             }
         }
@@ -893,7 +894,7 @@ LABEL_12:
         vStartPos,
         vGoalPos,
         pNodeFrom,
-        TopParent.transient.pNextOpen,
+        pCurrent,
         bIncludeGoalInPath,
         bAllowNegotiationLinks);
     if (pPath->wPathLen > pPath->wOrigPathLen
@@ -978,94 +979,64 @@ int Path_AStarAlgorithm_CustomSearchInfo_FindPathInCylinderWithLOS_(
     pNodeFrom->transient.iSearchFrame = ++level.iSearchFrame;
     pNodeFrom->transient.pParent = &TopParent;
     pNodeFrom->transient.pNextOpen = 0;
-    pNodeFrom->transient.pPrevOpen = &TopParent;
+    pNodeFrom->transient.pPrevOpen = 0;
     pNodeFrom->transient.fCost = 0.0f;
-    TopParent.transient.pNextOpen = pNodeFrom;
-LABEL_12:
-    if (!TopParent.transient.pNextOpen)
-        return 0;
-    pCurrent = TopParent.transient.pNextOpen;
-    if (custom->m_fWithinDistSqrd <= Vec3DistanceSq(TopParent.transient.pNextOpen->constant.vOrigin, vGoalPos)
-        || !Path_NodesVisible(pCurrent, custom->m_pNodeTo))
+    pNodeFrom->transient.fHeuristic = 0.0f;
     {
-        TopParent.transient.pNextOpen = TopParent.transient.pNextOpen->transient.pNextOpen;
-        if (TopParent.transient.pNextOpen)
-            TopParent.transient.pNextOpen->transient.pPrevOpen = &TopParent;
-        for (i = 0; ; ++i)
+        PathAStarOpenHeap openHeap;
+        openHeap.pushOrDecrease(pNodeFrom, 0.0f);
+        for (;;)
         {
-            if (i >= pCurrent->dynamic.wLinkCount)
+            if (openHeap.empty())
+                return 0;
+            pCurrent = openHeap.popMin();
+            if (!(custom->m_fWithinDistSqrd <= Vec3DistanceSq(pCurrent->constant.vOrigin, vGoalPos)
+                || !Path_NodesVisible(pCurrent, custom->m_pNodeTo)))
+                break;
+            for (i = 0; i < pCurrent->dynamic.wLinkCount; ++i)
             {
-                pCurrent->transient.pPrevOpen = 0;
-                goto LABEL_12;
-            }
-            if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
-            {
-                pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
-                if (pSuccessor == pCurrent
-                    && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                        725,
-                        0,
-                        "%s",
-                        "pSuccessor != pCurrent"))
+                if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
                 {
-                    __debugbreak();
-                }
-#ifdef KISAK_SP
-                if (!custom->IgnoreNode_SP(pSuccessor)
-#else
-                if (Actor_PointAtGoal(pSuccessor->constant.vOrigin, custom->goal)
-#endif
-                    && (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
-                        || pSuccessor->constant.type != NODE_NEGOTIATION_END
-                        || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount))
-                {
-                    if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
-                    {
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
-                        if (fCost >= pSuccessor->transient.fCost)
-                            continue;
-                        if (pSuccessor->transient.pPrevOpen)
-                        {
-                            pSuccessor->transient.pPrevOpen->transient.pNextOpen = pSuccessor->transient.pNextOpen;
-                            if (pSuccessor->transient.pNextOpen)
-                                pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor->transient.pPrevOpen;
-                        }
-                    }
-                    else
-                    {
-                        pSuccessor->transient.iSearchFrame = level.iSearchFrame;
-                        //v11 = CustomSearchInfo_FindPathWithLOS::EvaluateHeuristic(custom, pSuccessor, vGoalPos);
-                        v11 = custom->EvaluateHeuristic(pSuccessor, vGoalPos);
-                        pSuccessor->transient.fHeuristic = v11;
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
-                    }
-                    pSuccessor->transient.pParent = pCurrent;
-                    pSuccessor->transient.fCost = fCost;
-                    fApproxTotalCost = pSuccessor->transient.fCost + pSuccessor->transient.fHeuristic;
-                    for (pInsert = &TopParent;
-                        pInsert->transient.pNextOpen
-                        && (float)(pInsert->transient.pNextOpen->transient.fCost
-                            + pInsert->transient.pNextOpen->transient.fHeuristic) < fApproxTotalCost;
-                        pInsert = pInsert->transient.pNextOpen)
-                    {
-                        ;
-                    }
-                    if (!pInsert
+                    pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
+#ifndef NDEBUG
+                    if (pSuccessor == pCurrent
                         && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                            780,
+                            725,
                             0,
                             "%s",
-                            "pInsert"))
+                            "pSuccessor != pCurrent"))
                     {
                         __debugbreak();
                     }
-                    pSuccessor->transient.pPrevOpen = pInsert;
-                    pSuccessor->transient.pNextOpen = pInsert->transient.pNextOpen;
-                    pInsert->transient.pNextOpen = pSuccessor;
-                    if (pSuccessor->transient.pNextOpen)
-                        pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor;
+#endif
+#ifdef KISAK_SP
+                    if (!custom->IgnoreNode_SP(pSuccessor)
+#else
+                    if (Actor_PointAtGoal(pSuccessor->constant.vOrigin, custom->goal)
+#endif
+                        && (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
+                            || pSuccessor->constant.type != NODE_NEGOTIATION_END
+                            || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount))
+                    {
+                        fCost = pCurrent->constant.Links[i].fDist + pCurrent->transient.fCost;
+                        if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
+                        {
+                            if (fCost >= pSuccessor->transient.fCost)
+                                continue;
+                        }
+                        else
+                        {
+                            pSuccessor->transient.iSearchFrame = level.iSearchFrame;
+                            pSuccessor->transient.pPrevOpen = 0;
+                            v11 = custom->EvaluateHeuristic(pSuccessor, vGoalPos);
+                            pSuccessor->transient.fHeuristic = static_cast<float>(v11);
+                        }
+                        pSuccessor->transient.pParent = pCurrent;
+                        pSuccessor->transient.fCost = fCost;
+                        fApproxTotalCost = fCost + pSuccessor->transient.fHeuristic;
+                        openHeap.pushOrDecrease(pSuccessor, fApproxTotalCost);
+                    }
                 }
             }
         }
@@ -1163,95 +1134,60 @@ int Path_AStarAlgorithm_CustomSearchInfo_CouldAttack_(
     pNodeFrom->transient.iSearchFrame = ++level.iSearchFrame;
     pNodeFrom->transient.pParent = &TopParent;
     pNodeFrom->transient.pNextOpen = 0;
-    pNodeFrom->transient.pPrevOpen = &TopParent;
+    pNodeFrom->transient.pPrevOpen = 0;
     pNodeFrom->transient.fCost = 0.0f;
-    TopParent.transient.pNextOpen = pNodeFrom;
-LABEL_12:
-    if (!TopParent.transient.pNextOpen)
-        return 0;
-    pCurrent = TopParent.transient.pNextOpen;
-    if (Path_NodesVisible(TopParent.transient.pNextOpen, custom->m_pNodeTo))
+    pNodeFrom->transient.fHeuristic = 0.0f;
     {
-        custom->attackNode = pCurrent;
-        v11 = 1;
-    }
-    else
-    {
-        v11 = 0;
-    }
-    if (!v11)
-    {
-        TopParent.transient.pNextOpen = TopParent.transient.pNextOpen->transient.pNextOpen;
-        if (TopParent.transient.pNextOpen)
-            TopParent.transient.pNextOpen->transient.pPrevOpen = &TopParent;
-        for (i = 0; ; ++i)
+        PathAStarOpenHeap openHeap;
+        openHeap.pushOrDecrease(pNodeFrom, 0.0f);
+        for (;;)
         {
-            if (i >= pCurrent->dynamic.wLinkCount)
+            if (openHeap.empty())
+                return 0;
+            pCurrent = openHeap.popMin();
+            if (Path_NodesVisible(pCurrent, custom->m_pNodeTo))
             {
-                pCurrent->transient.pPrevOpen = 0;
-                goto LABEL_12;
+                custom->attackNode = pCurrent;
+                break;
             }
-            if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
+            for (i = 0; i < pCurrent->dynamic.wLinkCount; ++i)
             {
-                pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
-                if (pSuccessor == pCurrent
-                    && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                        725,
-                        0,
-                        "%s",
-                        "pSuccessor != pCurrent"))
+                if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
                 {
-                    __debugbreak();
-                }
-                if (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
-                    || pSuccessor->constant.type != NODE_NEGOTIATION_END
-                    || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount)
-                {
-                    if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
-                    {
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
-                        if (fCost >= pSuccessor->transient.fCost)
-                            continue;
-                        if (pSuccessor->transient.pPrevOpen)
-                        {
-                            pSuccessor->transient.pPrevOpen->transient.pNextOpen = pSuccessor->transient.pNextOpen;
-                            if (pSuccessor->transient.pNextOpen)
-                                pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor->transient.pPrevOpen;
-                        }
-                    }
-                    else
-                    {
-                        pSuccessor->transient.iSearchFrame = level.iSearchFrame;
-                        pSuccessor->transient.fHeuristic = 0.0f;
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
-                    }
-                    pSuccessor->transient.pParent = pCurrent;
-                    pSuccessor->transient.fCost = fCost;
-                    fApproxTotalCost = pSuccessor->transient.fCost + pSuccessor->transient.fHeuristic;
-                    for (pInsert = &TopParent;
-                        pInsert->transient.pNextOpen
-                        && (float)(pInsert->transient.pNextOpen->transient.fCost
-                            + pInsert->transient.pNextOpen->transient.fHeuristic) < fApproxTotalCost;
-                        pInsert = pInsert->transient.pNextOpen)
-                    {
-                        ;
-                    }
-                    if (!pInsert
+                    pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
+#ifndef NDEBUG
+                    if (pSuccessor == pCurrent
                         && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                            780,
+                            725,
                             0,
                             "%s",
-                            "pInsert"))
+                            "pSuccessor != pCurrent"))
                     {
                         __debugbreak();
                     }
-                    pSuccessor->transient.pPrevOpen = pInsert;
-                    pSuccessor->transient.pNextOpen = pInsert->transient.pNextOpen;
-                    pInsert->transient.pNextOpen = pSuccessor;
-                    if (pSuccessor->transient.pNextOpen)
-                        pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor;
+#endif
+                    if (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
+                        || pSuccessor->constant.type != NODE_NEGOTIATION_END
+                        || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount)
+                    {
+                        fCost = pCurrent->constant.Links[i].fDist + pCurrent->transient.fCost;
+                        if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
+                        {
+                            if (fCost >= pSuccessor->transient.fCost)
+                                continue;
+                        }
+                        else
+                        {
+                            pSuccessor->transient.iSearchFrame = level.iSearchFrame;
+                            pSuccessor->transient.pPrevOpen = 0;
+                            pSuccessor->transient.fHeuristic = 0.0f;
+                        }
+                        pSuccessor->transient.pParent = pCurrent;
+                        pSuccessor->transient.fCost = fCost;
+                        fApproxTotalCost = fCost + pSuccessor->transient.fHeuristic;
+                        openHeap.pushOrDecrease(pSuccessor, fApproxTotalCost);
+                    }
                 }
             }
         }
@@ -1351,103 +1287,67 @@ int Path_AStarAlgorithm_CustomSearchInfo_FindPathClosestPossible_(
     pNodeFrom->transient.iSearchFrame = ++level.iSearchFrame;
     pNodeFrom->transient.pParent = &TopParent;
     pNodeFrom->transient.pNextOpen = 0;
-    pNodeFrom->transient.pPrevOpen = &TopParent;
+    pNodeFrom->transient.pPrevOpen = 0;
     pNodeFrom->transient.fCost = 0.0f;
-    TopParent.transient.pNextOpen = pNodeFrom;
-LABEL_12:
-    if (!TopParent.transient.pNextOpen)
-        return 0;
-    pCurrent = TopParent.transient.pNextOpen;
-    if (TopParent.transient.pNextOpen == custom->m_pNodeTo)
+    pNodeFrom->transient.fHeuristic = 0.0f;
     {
-        custom->m_pBestNode = custom->m_pNodeTo;
-        v12 = 1;
-    }
-    else
-    {
-        v13 = Vec3DistanceSq(custom->m_pNodeTo->constant.vOrigin, TopParent.transient.pNextOpen->constant.vOrigin);
-        if (custom->m_fBestScore > v13)
+        PathAStarOpenHeap openHeap;
+        openHeap.pushOrDecrease(pNodeFrom, 0.0f);
+        for (;;)
         {
-            custom->m_fBestScore = v13;
-            custom->m_pBestNode = pCurrent;
-        }
-        v12 = 0;
-    }
-    if (!v12)
-    {
-        TopParent.transient.pNextOpen = TopParent.transient.pNextOpen->transient.pNextOpen;
-        if (TopParent.transient.pNextOpen)
-            TopParent.transient.pNextOpen->transient.pPrevOpen = &TopParent;
-        for (i = 0; ; ++i)
-        {
-            if (i >= pCurrent->dynamic.wLinkCount)
+            if (openHeap.empty())
+                return 0;
+            pCurrent = openHeap.popMin();
+            if (pCurrent == custom->m_pNodeTo)
             {
-                pCurrent->transient.pPrevOpen = 0;
-                goto LABEL_12;
+                custom->m_pBestNode = custom->m_pNodeTo;
+                break;
             }
-            if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
+            v13 = Vec3DistanceSq(custom->m_pNodeTo->constant.vOrigin, pCurrent->constant.vOrigin);
+            if (custom->m_fBestScore > v13)
             {
-                pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
-                if (pSuccessor == pCurrent
-                    && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                        725,
-                        0,
-                        "%s",
-                        "pSuccessor != pCurrent"))
+                custom->m_fBestScore = v13;
+                custom->m_pBestNode = pCurrent;
+            }
+            for (i = 0; i < pCurrent->dynamic.wLinkCount; ++i)
+            {
+                if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
                 {
-                    __debugbreak();
-                }
-                if (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
-                    || pSuccessor->constant.type != NODE_NEGOTIATION_END
-                    || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount)
-                {
-                    if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
-                    {
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
-                        if (fCost >= pSuccessor->transient.fCost)
-                            continue;
-                        if (pSuccessor->transient.pPrevOpen)
-                        {
-                            pSuccessor->transient.pPrevOpen->transient.pNextOpen = pSuccessor->transient.pNextOpen;
-                            if (pSuccessor->transient.pNextOpen)
-                                pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor->transient.pPrevOpen;
-                        }
-                    }
-                    else
-                    {
-                        pSuccessor->transient.iSearchFrame = level.iSearchFrame;
-                        //v11 = CustomSearchInfo_FindPathClosestPossible::EvaluateHeuristic(custom, pSuccessor, vGoalPos);
-                        v11 = custom->EvaluateHeuristic(pSuccessor, vGoalPos);
-                        pSuccessor->transient.fHeuristic = v11;
-                        fCost = (float)(pCurrent->constant.Links[i].fDist * 1.0) + pCurrent->transient.fCost;
-                    }
-                    pSuccessor->transient.pParent = pCurrent;
-                    pSuccessor->transient.fCost = fCost;
-                    fApproxTotalCost = pSuccessor->transient.fCost + pSuccessor->transient.fHeuristic;
-                    for (pInsert = &TopParent;
-                        pInsert->transient.pNextOpen
-                        && (float)(pInsert->transient.pNextOpen->transient.fCost
-                            + pInsert->transient.pNextOpen->transient.fHeuristic) < fApproxTotalCost;
-                        pInsert = pInsert->transient.pNextOpen)
-                    {
-                        ;
-                    }
-                    if (!pInsert
+                    pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
+#ifndef NDEBUG
+                    if (pSuccessor == pCurrent
                         && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_navigation.cpp",
-                            780,
+                            725,
                             0,
                             "%s",
-                            "pInsert"))
+                            "pSuccessor != pCurrent"))
                     {
                         __debugbreak();
                     }
-                    pSuccessor->transient.pPrevOpen = pInsert;
-                    pSuccessor->transient.pNextOpen = pInsert->transient.pNextOpen;
-                    pInsert->transient.pNextOpen = pSuccessor;
-                    if (pSuccessor->transient.pNextOpen)
-                        pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor;
+#endif
+                    if (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
+                        || pSuccessor->constant.type != NODE_NEGOTIATION_END
+                        || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount)
+                    {
+                        fCost = pCurrent->constant.Links[i].fDist + pCurrent->transient.fCost;
+                        if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
+                        {
+                            if (fCost >= pSuccessor->transient.fCost)
+                                continue;
+                        }
+                        else
+                        {
+                            pSuccessor->transient.iSearchFrame = level.iSearchFrame;
+                            pSuccessor->transient.pPrevOpen = 0;
+                            v11 = custom->EvaluateHeuristic(pSuccessor, vGoalPos);
+                            pSuccessor->transient.fHeuristic = static_cast<float>(v11);
+                        }
+                        pSuccessor->transient.pParent = pCurrent;
+                        pSuccessor->transient.fCost = fCost;
+                        fApproxTotalCost = fCost + pSuccessor->transient.fHeuristic;
+                        openHeap.pushOrDecrease(pSuccessor, fApproxTotalCost);
+                    }
                 }
             }
         }
@@ -2488,90 +2388,77 @@ static int Path_AStarAway_SP(path_t *path, team_t team, const float *start,
     from->transient.iSearchFrame = ++level.iSearchFrame;
     from->transient.pParent = &top;
     from->transient.pNextOpen = NULL;
-    from->transient.pPrevOpen = &top;
+    from->transient.pPrevOpen = NULL;
     from->transient.fCost = 0.0f;
-    top.transient.pNextOpen = from;
-    while ( top.transient.pNextOpen )
+    from->transient.fHeuristic = 0.0f;
+    pathnode_t *goalNode = NULL;
     {
-        pathnode_t *current = top.transient.pNextOpen;
-        const float x = current->constant.vOrigin[0] - info->origin[0];
-        const float y = current->constant.vOrigin[1] - info->origin[1];
-        const float z = current->constant.vOrigin[2] - info->origin[2];
-        const float distanceSq = (y * y + x * x) + z * z;
-        if ( distanceSq >= info->radiusSq )
+        PathAStarOpenHeap openHeap;
+        openHeap.pushOrDecrease(from, 0.0f);
+        while ( !openHeap.empty() )
         {
-            if ( !path )
-                return 1;
-            return Path_GeneratePath(path, team, start, goal, from, current,
-                includeGoal, negotiation);
-        }
-        if ( distanceSq > info->bestDistSq )
-        {
-            info->bestDistSq = distanceSq;
-            info->bestNode = current;
-        }
-        top.transient.pNextOpen = current->transient.pNextOpen;
-        if ( top.transient.pNextOpen )
-            top.transient.pNextOpen->transient.pPrevOpen = &top;
-        for ( int i = 0; i < current->dynamic.wLinkCount; ++i )
-        {
-            const pathlink_s *link = &current->constant.Links[i];
-            if ( !ignoreBadPlaces && link->ubBadPlaceCount[team] )
-                continue;
-            pathnode_t *successor = Path_ConvertIndexToNode(link->nodeNum);
-            int plane = 0;
-            for ( ; plane < info->planes; ++plane )
-                if ( successor->constant.vOrigin[0] * info->normal[plane][0]
-                    + successor->constant.vOrigin[1] * info->normal[plane][1]
-                    > info->dist[plane] )
-                    break;
-            if ( plane != info->planes )
-                continue;
-            if ( current->constant.type == NODE_NEGOTIATION_BEGIN
-                && successor->constant.type == NODE_NEGOTIATION_END
-                && (current->dynamic.wOverlapCount || successor->dynamic.wOverlapCount) )
-                continue;
-            const float cost = link->fDist + current->transient.fCost;
-            if ( successor->transient.iSearchFrame == level.iSearchFrame )
+            pathnode_t *current = openHeap.popMin();
+            const float x = current->constant.vOrigin[0] - info->origin[0];
+            const float y = current->constant.vOrigin[1] - info->origin[1];
+            const float z = current->constant.vOrigin[2] - info->origin[2];
+            const float distanceSq = (y * y + x * x) + z * z;
+            if ( distanceSq >= info->radiusSq )
             {
-                if ( cost >= successor->transient.fCost )
+                goalNode = current;
+                break;
+            }
+            if ( distanceSq > info->bestDistSq )
+            {
+                info->bestDistSq = distanceSq;
+                info->bestNode = current;
+            }
+            for ( int i = 0; i < current->dynamic.wLinkCount; ++i )
+            {
+                const pathlink_s *link = &current->constant.Links[i];
+                if ( !ignoreBadPlaces && link->ubBadPlaceCount[team] )
                     continue;
-                if ( successor->transient.pPrevOpen )
+                pathnode_t *successor = Path_ConvertIndexToNode(link->nodeNum);
+                int plane = 0;
+                for ( ; plane < info->planes; ++plane )
+                    if ( successor->constant.vOrigin[0] * info->normal[plane][0]
+                        + successor->constant.vOrigin[1] * info->normal[plane][1]
+                        > info->dist[plane] )
+                        break;
+                if ( plane != info->planes )
+                    continue;
+                if ( current->constant.type == NODE_NEGOTIATION_BEGIN
+                    && successor->constant.type == NODE_NEGOTIATION_END
+                    && (current->dynamic.wOverlapCount || successor->dynamic.wOverlapCount) )
+                    continue;
+                const float cost = link->fDist + current->transient.fCost;
+                if ( successor->transient.iSearchFrame == level.iSearchFrame )
                 {
-                    successor->transient.pPrevOpen->transient.pNextOpen = successor->transient.pNextOpen;
-                    if ( successor->transient.pNextOpen )
-                        successor->transient.pNextOpen->transient.pPrevOpen = successor->transient.pPrevOpen;
+                    if ( cost >= successor->transient.fCost )
+                        continue;
                 }
+                else
+                {
+                    successor->transient.iSearchFrame = level.iSearchFrame;
+                    successor->transient.pPrevOpen = NULL;
+                    const float sx = successor->constant.vOrigin[0] - info->origin[0];
+                    const float sy = successor->constant.vOrigin[1] - info->origin[1];
+                    const float sz = successor->constant.vOrigin[2] - info->origin[2];
+                    const float length = sqrtf((sx * sx + sz * sz) + sy * sy);
+                    successor->transient.fHeuristic = info->radius - length;
+                }
+                successor->transient.pParent = current;
+                successor->transient.fCost = cost;
+                const float total = successor->transient.fHeuristic + cost;
+                openHeap.pushOrDecrease(successor, total);
             }
-            else
-            {
-                successor->transient.iSearchFrame = level.iSearchFrame;
-                const float sx = successor->constant.vOrigin[0] - info->origin[0];
-                const float sy = successor->constant.vOrigin[1] - info->origin[1];
-                const float sz = successor->constant.vOrigin[2] - info->origin[2];
-                const float length = sqrtf((sx * sx + sz * sz) + sy * sy);
-                successor->transient.fHeuristic = info->radius - length;
-            }
-            successor->transient.pParent = current;
-            successor->transient.fCost = cost;
-            const float total = successor->transient.fHeuristic + cost;
-            pathnode_t *insert = &top;
-            while ( insert->transient.pNextOpen )
-            {
-                pathnode_t *next = insert->transient.pNextOpen;
-                if ( next->transient.fHeuristic + next->transient.fCost >= total )
-                    break;
-                insert = next;
-            }
-            successor->transient.pPrevOpen = insert;
-            successor->transient.pNextOpen = insert->transient.pNextOpen;
-            insert->transient.pNextOpen = successor;
-            if ( successor->transient.pNextOpen )
-                successor->transient.pNextOpen->transient.pPrevOpen = successor;
         }
-        current->transient.pPrevOpen = NULL;
     }
-    return 0;
+    if ( !goalNode )
+        return 0;
+    if ( !path )
+        return 1;
+    return Path_GeneratePath(path, team, start, goal, from, goalNode,
+        includeGoal, negotiation);
 }
 
 static int Path_FindAwayFrom_SP(path_t *path, team_t team, const float *start,

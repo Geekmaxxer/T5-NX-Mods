@@ -288,7 +288,7 @@ char *__cdecl Scr_GetRunningThreadPos(scriptInstance_t inst, unsigned int localI
 unsigned int __cdecl Scr_GetWaitThreadStackId(scriptInstance_t inst, unsigned int localId, unsigned int startLocalId);
 // Notifies the level object (script "level notify( name )") without
 // parameters. Call between script frames on the thread that runs scripts.
-void __cdecl Scr_NotifyLevel(scriptInstance_t inst, unsigned int stringValue);
+void __cdecl Scr_NotifyLevel(scriptInstance_t inst, unsigned int stringValue, unsigned int paramcount = 0);
 void __cdecl Scr_NotifyNum_Internal(
                 scriptInstance_t inst,
                 int clientNum,
@@ -315,6 +315,19 @@ void __cdecl Scr_NotifyNum(
                 unsigned int classnum,
                 unsigned int stringValue,
                 unsigned int paramcount);
+bool Scr_HasNotifyWaiters(scriptInstance_t inst, unsigned int owner, unsigned int event);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+unsigned Scr_CountNotifyWaiters(scriptInstance_t inst, unsigned int owner, unsigned int event);
+unsigned Scr_FindRootNotifyWaiter(scriptInstance_t inst, unsigned owner, unsigned event, unsigned self,
+    int functionStart, int functionEnd, bool allowNested = false, unsigned *matchCount = nullptr);
+bool Scr_MatchesNotifyWaitFrame(scriptInstance_t inst, unsigned owner, unsigned event, unsigned root,
+    int leafStart, int leafEnd, int callerStart, int callerEnd);
+unsigned __int16 __cdecl Scr_ExecObjectThread(
+    scriptInstance_t inst,
+    unsigned int objId,
+    int handle,
+    unsigned int paramcount);
+#endif
 void __cdecl CScr_NotifyNum(
                 int clientNum,
                 unsigned int entnum,

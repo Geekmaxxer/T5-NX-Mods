@@ -2,6 +2,9 @@
 #ifdef KISAK_SP
 #include "cg_animscripted_mp.h"
 #include <ui_mp/ui_main_mp.h>
+#ifdef KISAK_NX
+#include <game_mp/g_zmsaver_sp.h>
+#endif
 #include "cg_actors_mp.h"
 #include <gfx_d3d/r_light.h>
 #include <clientscript/cscr_animtree.h>
@@ -3023,6 +3026,9 @@ void __cdecl CGScr_LoadClientScriptsAndAnims()
     CScr_SetClientScripts(&functions);
     if ( functions.maxSize != functions.count )
         Com_Error(ERR_DROP, "Script function count mismatch");
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    CG_ZMSaverCacheRadioFields_SP();
+#endif
     Scr_EndLoadScripts(SCRIPTINSTANCE_CLIENT);
     Scr_EndLoadAnimTrees(SCRIPTINSTANCE_CLIENT);
 }

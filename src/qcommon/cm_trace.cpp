@@ -961,8 +961,10 @@ void __cdecl CM_TraceThroughLeafBrushNode_r(
     int brushnum; // [esp+80h] [ebp-14h]
     float mid[4]; // [esp+84h] [ebp-10h] BYREF
 
+#ifndef NDEBUG
     if ( !node && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp", 811, 0, "%s", "PPU(node)") )
         __debugbreak();
+#endif
     p1[0] = *p1_;
     p1[1] = p1_[1];
     p1[2] = p1_[2];
@@ -978,35 +980,32 @@ void __cdecl CM_TraceThroughLeafBrushNode_r(
                 {
                     brushnum = brushes[k];
                     if ( (tw->contents & cm.brushes[brushnum].contents) != 0 )
+                    {
                         CM_TraceThroughBrush(tw, &cm.brushes[brushnum], trace);
+                        if ( trace->allsolid )
+                            return;
+                    }
                 }
                 return;
             }
             CM_TraceThroughLeafBrushNode_r(tw, node + 1, p1, p2, trace);
+            if ( trace->allsolid )
+                return;
         }
         t1 = p1[node->axis] - node->data.children.dist;
         t2 = p2[node->axis] - node->data.children.dist;
-        offset = (float)(tw->size.vec.v[node->axis] + 0.125) - node->data.children.range;
-        if ( (float)(t1 - t2) < 0.0 )
-            v9 = t2;
-        else
-            v9 = t1;
-        tmax = v9;
-        if ( (float)(t2 - t1) < 0.0 )
-            v8 = t2;
-        else
-            v8 = t1;
-        tmin = v8;
-        if ( v8 < offset )
+        offset = (tw->size.vec.v[node->axis] + 0.125f) - node->data.children.range;
+        tmax = t1 < t2 ? t2 : t1;
+        tmin = t2 < t1 ? t2 : t1;
+        if ( tmin < offset )
         {
-            //if ( COERCE_FLOAT(LODWORD(offset) ^ _mask__NegFloat_) < tmax )
             if ( -offset < tmax )
             {
                 if ( p1[3] >= trace->fraction )
                     return;
                 diff = t2 - t1;
-                absDiff = fabs(t2 - t1);
-                if ( absDiff <= 0.00000047683716 )
+                absDiff = fabsf(diff);
+                if ( absDiff <= 0.00000047683716f )
                 {
                     side = 0;
                     frac = 1.0f;
@@ -1014,16 +1013,14 @@ void __cdecl CM_TraceThroughLeafBrushNode_r(
                 }
                 else
                 {
-                    if ( diff < 0.0 )
-                        v7 = t1;
-                    else
-                        v7 = -t1;
-                    invDist = 1.0 / absDiff;
-                    frac2 = (float)(v7 - offset) * (float)(1.0 / absDiff);
-                    frac = (float)(v7 + offset) * (float)(1.0 / absDiff);
-                    side = diff >= 0.0;
+                    v7 = (diff < 0.0f) ? t1 : -t1;
+                    invDist = 1.0f / absDiff;
+                    frac2 = (v7 - offset) * invDist;
+                    frac = (v7 + offset) * invDist;
+                    side = diff >= 0.0f;
                 }
-                if ( frac < 0.0
+#ifndef NDEBUG
+                if ( frac < 0.0f
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp",
                                 885,
@@ -1034,16 +1031,15 @@ void __cdecl CM_TraceThroughLeafBrushNode_r(
                 {
                     __debugbreak();
                 }
-                if ( (float)(1.0 - frac) < 0.0 )
-                    v6 = 1.0f;
-                else
-                    v6 = frac;
-                mid[0] = (float)((float)(*p2 - p1[0]) * v6) + p1[0];
-                mid[1] = (float)((float)(p2[1] - p1[1]) * v6) + p1[1];
-                mid[2] = (float)((float)(p2[2] - p1[2]) * v6) + p1[2];
-                mid[3] = (float)((float)(p2[3] - p1[3]) * v6) + p1[3];
+#endif
+                v6 = frac > 1.0f ? 1.0f : frac;
+                mid[0] = (*p2 - p1[0]) * v6 + p1[0];
+                mid[1] = (p2[1] - p1[1]) * v6 + p1[1];
+                mid[2] = (p2[2] - p1[2]) * v6 + p1[2];
+                mid[3] = (p2[3] - p1[3]) * v6 + p1[3];
                 CM_TraceThroughLeafBrushNode_r(tw, &node[node->data.children.childOffset[side]], p1, mid, trace);
-                if ( frac2 > 1.0000005
+#ifndef NDEBUG
+                if ( frac2 > 1.0000005f
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp",
                                 895,
@@ -1054,15 +1050,13 @@ void __cdecl CM_TraceThroughLeafBrushNode_r(
                 {
                     __debugbreak();
                 }
-                if ( (float)(frac2 - 0.0) < 0.0 )
-                    v5 = 0.0f;
-                else
-                    v5 = frac2;
+#endif
+                v5 = frac2 < 0.0f ? 0.0f : frac2;
                 frac2 = v5;
-                p1[0] = (float)((float)(*p2 - p1[0]) * v5) + p1[0];
-                p1[1] = (float)((float)(p2[1] - p1[1]) * v5) + p1[1];
-                p1[2] = (float)((float)(p2[2] - p1[2]) * v5) + p1[2];
-                p1[3] = (float)((float)(p2[3] - p1[3]) * v5) + p1[3];
+                p1[0] = (*p2 - p1[0]) * v5 + p1[0];
+                p1[1] = (p2[1] - p1[1]) * v5 + p1[1];
+                p1[2] = (p2[2] - p1[2]) * v5 + p1[2];
+                p1[3] = (p2[3] - p1[3]) * v5 + p1[3];
                 node += node->data.children.childOffset[1 - side];
             }
             else
@@ -1072,7 +1066,6 @@ void __cdecl CM_TraceThroughLeafBrushNode_r(
         }
         else
         {
-            //if ( COERCE_FLOAT(LODWORD(offset) ^ _mask__NegFloat_) >= tmax )
             if ( -offset >= tmax )
                 return;
             node += node->data.children.childOffset[0];
@@ -1110,6 +1103,7 @@ void __cdecl CM_TraceThroughBrush(const traceWork_t *tw, const cbrush_t *brush, 
     int i; // [esp+128h] [ebp-8h]
     const cplane_s *leadPlane; // [esp+12Ch] [ebp-4h]
 
+#ifndef NDEBUG
     if ( ((tw->extents.start.vec.u[0] & 0x7F800000) == 0x7F800000
          || (tw->extents.start.vec.u[1] & 0x7F800000) == 0x7F800000
          || (tw->extents.start.vec.u[2] & 0x7F800000) == 0x7F800000)
@@ -1134,75 +1128,61 @@ void __cdecl CM_TraceThroughBrush(const traceWork_t *tw, const cbrush_t *brush, 
     {
         __debugbreak();
     }
+#endif
     enterFrac = 0.0f;
     leaveFrac = trace->fraction;
     allsolid = 1;
     leadside = 0;
+    int axialLeadAxis = -1;
+    int axialLeadIndex = 0;
+    float axialLeadSign = 0.0f;
     sign = -1.0f;
     bounds = (const float *)brush;
     index = 0;
     while ( 2 )
     {
+#ifndef NDEBUG
         nanassertvec3(bounds);
         nanassertvec3(tw->radiusOffset.vec.v);
-
+#endif
         for ( j = 0; j < 3; ++j )
         {
-            d1 = (float)((float)(tw->extents.start.vec.v[j] - bounds[j]) * sign) - tw->radiusOffset.vec.v[j];
-            d2 = (float)((float)(tw->extents.end.vec.v[j] - bounds[j]) * sign) - tw->radiusOffset.vec.v[j];
-            if ( (LODWORD(d1) & 0x7F800000) == 0x7F800000
-                && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp", 629, 0, "%s", "!IS_NAN(d1)") )
+            d1 = (tw->extents.start.vec.v[j] - bounds[j]) * sign - tw->radiusOffset.vec.v[j];
+            d2 = (tw->extents.end.vec.v[j] - bounds[j]) * sign - tw->radiusOffset.vec.v[j];
+            if ( d1 <= 0.0f )
             {
-                __debugbreak();
-            }
-            if ( (LODWORD(d2) & 0x7F800000) == 0x7F800000
-                && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp", 630, 0, "%s", "!IS_NAN(d2)") )
-            {
-                __debugbreak();
-            }
-            if ( d1 <= 0.0 )
-            {
-                if ( d2 > 0.0 )
+                if ( d2 > 0.0f )
                 {
-                    fraca = (float)(d1 * tw->extents.invDelta.vec.v[j]) * sign;
+                    fraca = (d1 * tw->extents.invDelta.vec.v[j]) * sign;
                     if ( enterFrac >= fraca )
                         return;
                     allsolid = 0;
-                    if ( (float)(fraca - leaveFrac) < 0.0 )
-                        v4 = (float)(d1 * tw->extents.invDelta.vec.v[j]) * sign;
-                    else
-                        v4 = leaveFrac;
-                    leaveFrac = v4;
+                    if ( fraca < leaveFrac )
+                        leaveFrac = fraca;
                 }
             }
             else
             {
-                if ( (float)(0.125 - d1) < 0.0 )
-                    v5 = 0.125f;
-                else
-                    v5 = d1;
+                v5 = (d1 > 0.125f) ? 0.125f : d1;
                 if ( d2 >= v5 )
                     return;
-                frac = (float)((float)(d1 - 0.125) * tw->extents.invDelta.vec.v[j]) * sign;
+                frac = ((d1 - 0.125f) * tw->extents.invDelta.vec.v[j]) * sign;
                 if ( frac >= leaveFrac )
                     return;
-                if ( d2 > 0.0 )
+                if ( d2 > 0.0f )
                     allsolid = 0;
                 if ( frac <= enterFrac )
                 {
-                    if ( leadside )
+                    if ( axialLeadAxis >= 0 )
                         continue;
                 }
                 else
                 {
-                    enterFrac = (float)((float)(d1 - 0.125) * tw->extents.invDelta.vec.v[j]) * sign;
+                    enterFrac = frac;
                 }
-                axialSide.cflags = brush->axial_cflags[index][j];
-                axialSide.sflags = brush->axial_sflags[index][j];
-                memset(&axialPlane, 0, 12);
-                axialPlane.normal[j] = sign;
-                axialSide.plane = &axialPlane;
-                leadside = &axialSide;
+                axialLeadAxis = j;
+                axialLeadIndex = index;
+                axialLeadSign = sign;
             }
         }
         if ( !index )
@@ -1214,94 +1194,32 @@ void __cdecl CM_TraceThroughBrush(const traceWork_t *tw, const cbrush_t *brush, 
         }
         break;
     }
+    if ( axialLeadAxis >= 0 )
+        leadside = &axialSide;
     if ( brush->numsides )
     {
         side = brush->sides;
         i = brush->numsides;
+        const bool isPoint = (tw->radius == 0.0f && tw->offsetZ == 0.0f);
         while ( i )
         {
             plane = side->plane;
-            if ( (LODWORD(side->plane->dist) & 0x7F800000) == 0x7F800000
-                && !Assert_MyHandler(
-                            "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp",
-                            688,
-                            0,
-                            "%s",
-                            "!IS_NAN(plane->dist)") )
+            dist = isPoint ? plane->dist : ((plane->dist + tw->radius) + fabsf(plane->normal[2] * tw->offsetZ));
+            d1a = (tw->extents.start.vec.v[0] * plane->normal[0]
+                 + tw->extents.start.vec.v[1] * plane->normal[1]
+                 + tw->extents.start.vec.v[2] * plane->normal[2]) - dist;
+            d2 = (tw->extents.end.vec.v[0] * plane->normal[0]
+                + tw->extents.end.vec.v[1] * plane->normal[1]
+                + tw->extents.end.vec.v[2] * plane->normal[2]) - dist;
+            if ( d1a <= 0.0f )
             {
-                __debugbreak();
-            }
-            if ( (LODWORD(tw->radius) & 0x7F800000) == 0x7F800000
-                && !Assert_MyHandler(
-                            "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp",
-                            689,
-                            0,
-                            "%s",
-                            "!IS_NAN(tw->radius)") )
-            {
-                __debugbreak();
-            }
-            if ( ((LODWORD(plane->normal[0]) & 0x7F800000) == 0x7F800000
-                 || (LODWORD(plane->normal[1]) & 0x7F800000) == 0x7F800000
-                 || (LODWORD(plane->normal[2]) & 0x7F800000) == 0x7F800000)
-                && !Assert_MyHandler(
-                            "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp",
-                            692,
-                            0,
-                            "%s",
-                            "!IS_NAN((plane->normal)[0]) && !IS_NAN((plane->normal)[1]) && !IS_NAN((plane->normal)[2])") )
-            {
-                __debugbreak();
-            }
-            if ( (LODWORD(tw->offsetZ) & 0x7F800000) == 0x7F800000
-                && !Assert_MyHandler(
-                            "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp",
-                            693,
-                            0,
-                            "%s",
-                            "!IS_NAN(tw->offsetZ)") )
-            {
-                __debugbreak();
-            }
-            offsetDotNormal = fabs(plane->normal[2] * tw->offsetZ);
-            dist = (float)(plane->dist + tw->radius) + offsetDotNormal;
-            if ( (LODWORD(dist) & 0x7F800000) == 0x7F800000
-                && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp", 696, 0, "%s", "!IS_NAN(dist)") )
-            {
-                __debugbreak();
-            }
-            d1a = (float)((float)((float)(tw->extents.start.vec.v[0] * plane->normal[0])
-                                                    + (float)(tw->extents.start.vec.v[1] * plane->normal[1]))
-                                    + (float)(tw->extents.start.vec.v[2] * plane->normal[2]))
-                    - dist;
-            d2 = (float)((float)((float)(tw->extents.end.vec.v[0] * plane->normal[0])
-                                                 + (float)(tw->extents.end.vec.v[1] * plane->normal[1]))
-                                 + (float)(tw->extents.end.vec.v[2] * plane->normal[2]))
-                 - dist;
-            if ( (LODWORD(d1a) & 0x7F800000) == 0x7F800000
-                && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp", 701, 0, "%s", "!IS_NAN(d1)") )
-            {
-                __debugbreak();
-            }
-            if ( (LODWORD(d2) & 0x7F800000) == 0x7F800000
-                && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp", 702, 0, "%s", "!IS_NAN(d2)") )
-            {
-                __debugbreak();
-            }
-            if ( d1a <= 0.0 )
-            {
-                if ( d2 > 0.0 )
+                if ( d2 > 0.0f )
                 {
                     deltaa = d1a - d2;
-                    if ( (float)(d1a - d2) >= 0.0
-                        && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp", 732, 0, "%s", "delta < 0") )
-                    {
-                        __debugbreak();
-                    }
-                    if ( d1a > (float)(leaveFrac * deltaa) )
+                    if ( d1a > (leaveFrac * deltaa) )
                     {
                         leaveFrac = d1a / deltaa;
-                        if ( enterFrac >= (float)(d1a / deltaa) )
+                        if ( enterFrac >= leaveFrac )
                             return;
                     }
                     allsolid = 0;
@@ -1309,34 +1227,14 @@ void __cdecl CM_TraceThroughBrush(const traceWork_t *tw, const cbrush_t *brush, 
             }
             else
             {
-                if ( (float)(0.125 - d1a) < 0.0 )
-                    v3 = 0.125f;
-                else
-                    v3 = d1a;
+                v3 = (d1a > 0.125f) ? 0.125f : d1a;
                 if ( d2 >= v3 )
                     return;
-                if ( d2 > 0.0 )
+                if ( d2 > 0.0f )
                     allsolid = 0;
                 delta = d1a - d2;
-
-                iassert(!IS_NAN(delta));
-                //if ( (COERCE_UNSIGNED_INT(d1a - d2) & 0x7F800000) == 0x7F800000
-                //    && !Assert_MyHandler(
-                //                "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp",
-                //                713,
-                //                0,
-                //                "%s",
-                //                "!IS_NAN(delta)") )
-                //{
-                //    __debugbreak();
-                //}
-                if ( delta <= 0.0
-                    && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp", 715, 0, "%s", "delta > 0") )
-                {
-                    __debugbreak();
-                }
-                f = d1a - 0.125;
-                if ( (float)(d1a - 0.125) <= (float)(enterFrac * delta) )
+                f = d1a - 0.125f;
+                if ( f <= (enterFrac * delta) )
                 {
                     if ( leadside )
                         goto LABEL_54;
@@ -1344,7 +1242,7 @@ void __cdecl CM_TraceThroughBrush(const traceWork_t *tw, const cbrush_t *brush, 
                 else
                 {
                     enterFrac = f / delta;
-                    if ( (float)(f / delta) >= leaveFrac )
+                    if ( enterFrac >= leaveFrac )
                         return;
                 }
                 leadside = side;
@@ -1354,11 +1252,22 @@ LABEL_54:
             ++side;
         }
     }
+    if ( leadside == &axialSide )
+    {
+        axialSide.cflags = brush->axial_cflags[axialLeadIndex][axialLeadAxis];
+        axialSide.sflags = brush->axial_sflags[axialLeadIndex][axialLeadAxis];
+        axialPlane.normal[0] = 0.0f;
+        axialPlane.normal[1] = 0.0f;
+        axialPlane.normal[2] = 0.0f;
+        axialPlane.normal[axialLeadAxis] = axialLeadSign;
+        axialSide.plane = &axialPlane;
+    }
     trace->cflags = brush->contents;
     if ( leadside )
     {
         trace->fraction = enterFrac;
-        if ( (trace->fraction < 0.0 || trace->fraction > 1.0)
+#ifndef NDEBUG
+        if ( (trace->fraction < 0.0f || trace->fraction > 1.0f)
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp",
                         765,
@@ -1369,6 +1278,7 @@ LABEL_54:
         {
             __debugbreak();
         }
+#endif
         leadPlane = leadside->plane;
         trace->normal.vec.v[0] = leadPlane->normal[0];
         trace->normal.vec.v[1] = leadPlane->normal[1];

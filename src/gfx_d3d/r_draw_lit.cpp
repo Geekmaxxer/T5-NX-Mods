@@ -34,7 +34,17 @@ void    R_SetDrawLitConstants(
         0.0f,
         0.0f);
 
-    colorTempMatrix(skyColorMatrix.m, r_skyColorTemp->current.value);
+    static bool s_skyColorInit = false;
+    static float s_cachedSkyColorTemp = 0.0f;
+    static GfxMatrix s_cachedSkyColorMatrix;
+    const float curSkyTemp = r_skyColorTemp->current.value;
+    if ( !s_skyColorInit || curSkyTemp != s_cachedSkyColorTemp )
+    {
+        colorTempMatrix(s_cachedSkyColorMatrix.m, curSkyTemp);
+        s_cachedSkyColorTemp = curSkyTemp;
+        s_skyColorInit = true;
+    }
+    skyColorMatrix = s_cachedSkyColorMatrix;
 
     R_SetCodeConstant(source,
         CONST_SRC_CODE_SKY_TRANSITION,

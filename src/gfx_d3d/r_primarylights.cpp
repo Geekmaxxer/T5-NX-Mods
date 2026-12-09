@@ -5,6 +5,9 @@
 #include "r_spotshadow.h"
 #include <physics/rope.h>
 #include "r_debug.h"
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
 
 GfxShadowedLightHistory s_shadowHistory[4];
 
@@ -81,25 +84,26 @@ void __cdecl R_ChooseShadowedLights(GfxViewInfo *viewInfo)
         for ( scanIndex = 0; scanIndex != scanLimit; ++scanIndex )
         {
             usedBits = scene.shadowableLightIsUsed[scanIndex];
-            while ( 1 )
+            while ( usedBits )
             {
-                v1 = !_BitScanReverse(&v2, usedBits);
-                if (v1)
-                    v2 = 63;// `CountLeadingZeros'::`2': : notFound;
+#if defined(__GNUC__) || defined(__clang__)
+                leadingZeros = (unsigned int)__builtin_clz(usedBits);
+#else
+                _BitScanReverse(&v2, usedBits);
                 leadingZeros = v2 ^ 0x1F;
-                if ( (v2 ^ 0x1F) == 0x20 )
-                    break;
+#endif
                 bitIndex = 31 - leadingZeros;
-                usedBits &= ~(1 << (31 - leadingZeros));
-                if ( frontEndDataOut->shadowableLights[32 * scanIndex + 31 - leadingZeros].type != 1
-                    && frontEndDataOut->shadowableLights[32 * scanIndex + 31 - leadingZeros].type != 4 )
+                usedBits &= ~(1u << bitIndex);
+                const unsigned int lightIdx = 32 * scanIndex + bitIndex;
+                if ( frontEndDataOut->shadowableLights[lightIdx].type != 1
+                    && frontEndDataOut->shadowableLights[lightIdx].type != 4 )
                 {
-                    cullDist = (float)frontEndDataOut->shadowableLights[32 * scanIndex + 31 - leadingZeros].cullDist;
+                    cullDist = (float)frontEndDataOut->shadowableLights[lightIdx].cullDist;
                     distSq = Vec3DistanceSq(
-                                         frontEndDataOut->shadowableLights[32 * scanIndex + 31 - leadingZeros].origin,
+                                         frontEndDataOut->shadowableLights[lightIdx].origin,
                                          viewInfo->cullViewInfo.viewParms.origin);
-                    if ( distSq > (float)(cullDist * cullDist) )
-                        Com_BitClearAssert(scene.shadowableLightIsUsed, 31 - leadingZeros + 32 * scanIndex, 128);
+                    if ( distSq > (cullDist * cullDist) )
+                        Com_BitClearAssert(scene.shadowableLightIsUsed, lightIdx, 128);
                 }
             }
         }
@@ -116,19 +120,19 @@ void __cdecl R_ChooseShadowedLights(GfxViewInfo *viewInfo)
         for ( scanIndex = 0; scanIndex != scanLimit; ++scanIndex )
         {
             usedBits = scene.shadowableLightIsUsed[scanIndex];
-            while ( 1 )
+            while ( usedBits )
             {
-                v1 = !_BitScanReverse(&v3, usedBits);
-                if (v1)
-                    v3 = 63;// `CountLeadingZeros'::`2': : notFound;
+#if defined(__GNUC__) || defined(__clang__)
+                leadingZeros = (unsigned int)__builtin_clz(usedBits);
+#else
+                _BitScanReverse(&v3, usedBits);
                 leadingZeros = v3 ^ 0x1F;
-                if ( (v3 ^ 0x1F) == 0x20 )
-                    break;
+#endif
                 bitIndex = 31 - leadingZeros;
-                usedBits &= ~(1 << (31 - leadingZeros));
+                usedBits &= ~(1u << bitIndex);
                 candidateLightCount = R_AddPotentiallyShadowedLight(
                                                                 viewInfo,
-                                                                31 - leadingZeros + 32 * scanIndex,
+                                                                bitIndex + 32 * scanIndex,
                                                                 candidateLights,
                                                                 candidateLightCount);
             }
@@ -476,44 +480,50 @@ char __cdecl R_CullBoxFromLightRegionHull(
                 const float *boxMidPoint,
                 const float *boxHalfSize)
 {
-    float halfSizeOnAxis; // [esp+68h] [ebp-10h]
-    float halfSizeOnAxisa; // [esp+68h] [ebp-10h]
-    float halfSizeOnAxisb; // [esp+68h] [ebp-10h]
-    GfxLightRegionAxis *dir; // [esp+6Ch] [ebp-Ch]
-    unsigned int axisIter; // [esp+74h] [ebp-4h]
-
-    if ( fabs(*boxMidPoint - hull->kdopMidPoint[0]) >= (float)(*boxHalfSize + hull->kdopHalfSize[0]) )
+    const float mx = boxMidPoint[0], my = boxMidPoint[1], mz = boxMidPoint[2];
+    const float hx = boxHalfSize[0], hy = boxHalfSize[1], hz = boxHalfSize[2];
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t m0 = { mx, my, mz, mx + my };
+    const float32x4_t h0 = { hx, hy, hz, hx + hy };
+    if ( vmaxvq_u32(vcgeq_f32(vabdq_f32(m0, vld1q_f32(&hull->kdopMidPoint[0])), vaddq_f32(h0, vld1q_f32(&hull->kdopHalfSize[0])))) != 0 )
         return 1;
-    if ( fabs(boxMidPoint[1] - hull->kdopMidPoint[1]) >= (float)(boxHalfSize[1] + hull->kdopHalfSize[1]) )
+    const float32x4_t m1 = { mx - my, mx + mz, mx - mz, my + mz };
+    const float32x4_t h1 = { hx + hy, hx + hz, hx + hz, hy + hz };
+    if ( vmaxvq_u32(vcgeq_f32(vabdq_f32(m1, vld1q_f32(&hull->kdopMidPoint[4])), vaddq_f32(h1, vld1q_f32(&hull->kdopHalfSize[4])))) != 0 )
         return 1;
-    if ( fabs(boxMidPoint[2] - hull->kdopMidPoint[2]) >= (float)(boxHalfSize[2] + hull->kdopHalfSize[2]) )
+    if ( fabsf((my - mz) - hull->kdopMidPoint[8]) >= (hy + hz + hull->kdopHalfSize[8]) )
         return 1;
-    halfSizeOnAxis = *boxHalfSize + boxHalfSize[1];
-    if ( fabs((float)(*boxMidPoint + boxMidPoint[1]) - hull->kdopMidPoint[3]) >= (float)(halfSizeOnAxis + hull->kdopHalfSize[3]) )
+#else
+    if ( fabsf(mx - hull->kdopMidPoint[0]) >= (hx + hull->kdopHalfSize[0]) )
         return 1;
-    if ( fabs((float)(*boxMidPoint - boxMidPoint[1]) - hull->kdopMidPoint[4]) >= (float)(halfSizeOnAxis + hull->kdopHalfSize[4]) )
+    if ( fabsf(my - hull->kdopMidPoint[1]) >= (hy + hull->kdopHalfSize[1]) )
         return 1;
-    halfSizeOnAxisa = *boxHalfSize + boxHalfSize[2];
-    if ( fabs((float)(*boxMidPoint + boxMidPoint[2]) - hull->kdopMidPoint[5]) >= (float)(halfSizeOnAxisa + hull->kdopHalfSize[5]) )
+    if ( fabsf(mz - hull->kdopMidPoint[2]) >= (hz + hull->kdopHalfSize[2]) )
         return 1;
-    if ( fabs((float)(*boxMidPoint - boxMidPoint[2]) - hull->kdopMidPoint[6]) >= (float)(halfSizeOnAxisa + hull->kdopHalfSize[6]) )
+    const float hxy = hx + hy;
+    if ( fabsf((mx + my) - hull->kdopMidPoint[3]) >= (hxy + hull->kdopHalfSize[3]) )
         return 1;
-    halfSizeOnAxisb = boxHalfSize[1] + boxHalfSize[2];
-    if ( fabs((float)(boxMidPoint[1] + boxMidPoint[2]) - hull->kdopMidPoint[7]) >= (float)(halfSizeOnAxisb + hull->kdopHalfSize[7]) )
+    if ( fabsf((mx - my) - hull->kdopMidPoint[4]) >= (hxy + hull->kdopHalfSize[4]) )
         return 1;
-    if ( fabs((float)(boxMidPoint[1] - boxMidPoint[2]) - hull->kdopMidPoint[8]) >= (float)(halfSizeOnAxisb + hull->kdopHalfSize[8]) )
+    const float hxz = hx + hz;
+    if ( fabsf((mx + mz) - hull->kdopMidPoint[5]) >= (hxz + hull->kdopHalfSize[5]) )
         return 1;
-    for ( axisIter = 0; axisIter < hull->axisCount; ++axisIter )
+    if ( fabsf((mx - mz) - hull->kdopMidPoint[6]) >= (hxz + hull->kdopHalfSize[6]) )
+        return 1;
+    const float hyz = hy + hz;
+    if ( fabsf((my + mz) - hull->kdopMidPoint[7]) >= (hyz + hull->kdopHalfSize[7]) )
+        return 1;
+    if ( fabsf((my - mz) - hull->kdopMidPoint[8]) >= (hyz + hull->kdopHalfSize[8]) )
+        return 1;
+#endif
+    const unsigned int axisCount = hull->axisCount;
+    const GfxLightRegionAxis *axis = hull->axis;
+    for ( unsigned int axisIter = 0; axisIter < axisCount; ++axisIter )
     {
-        dir = &hull->axis[axisIter];
-        if ( fabs(((((*boxMidPoint * dir->dir[0]) + (boxMidPoint[1] * dir->dir[1]))+ (boxMidPoint[2] * dir->dir[2])) - dir->midPoint)) 
-            >= (float)((float)((float)((float)(*boxHalfSize
-                                                                                                                            * fabs(dir->dir[0]))
-                                                                                                            + (float)(boxHalfSize[1]
-                                                                                                                            * fabs(dir->dir[1])))
-                                                                                            + (float)(boxHalfSize[2]
-                                                                                                            * fabs(dir->dir[2])))
-                                                                            + dir->halfSize) )
+        const GfxLightRegionAxis *dir = &axis[axisIter];
+        const float dist = fabsf((mx * dir->dir[0] + my * dir->dir[1] + mz * dir->dir[2]) - dir->midPoint);
+        const float limit = hx * fabsf(dir->dir[0]) + hy * fabsf(dir->dir[1]) + hz * fabsf(dir->dir[2]) + dir->halfSize;
+        if ( dist >= limit )
             return 1;
     }
     return 0;

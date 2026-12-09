@@ -78,6 +78,7 @@ void __cdecl UniqueHandleAssignHandle(FxSystem *system, FxEffectContainer *effec
     {
         __debugbreak();
     }
+#ifndef NDEBUG
     if ( UniqueHandleToEffect(system, effect->effect.uniqueHandle)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_unique_handle.cpp",
@@ -88,6 +89,7 @@ void __cdecl UniqueHandleAssignHandle(FxSystem *system, FxEffectContainer *effec
     {
         __debugbreak();
     }
+#endif
     Sys_EnterCriticalSection(CRITSECT_FX_UNIQUE_HANDLE);
     firstFreeNode = uniqueHandleDb->firstFreeNode;
     if ( firstFreeNode == -1
@@ -128,6 +130,7 @@ void __cdecl UniqueHandleAssignHandle(FxSystem *system, FxEffectContainer *effec
     effect->effect.uniqueHandle = localNode->handle;
     Sys_LeaveCriticalSection(CRITSECT_FX_UNIQUE_HANDLE);
     _InterlockedExchangeAdd(&uniqueHandleDb->numNodesInUse, 1u);
+#ifndef NDEBUG
     if ( !UniqueHandleToEffect(system, effect->effect.uniqueHandle)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_unique_handle.cpp",
@@ -138,6 +141,7 @@ void __cdecl UniqueHandleAssignHandle(FxSystem *system, FxEffectContainer *effec
     {
         __debugbreak();
     }
+#endif
 }
 
 void __cdecl UniqueHandleRelease(FxSystem *system, FxEffect *effect)

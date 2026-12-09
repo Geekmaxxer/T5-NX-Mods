@@ -82,21 +82,14 @@ unsigned int __cdecl Snd_GetMixChannelCount(unsigned int speakerConfig)
 
 float __cdecl Snd_PanMono(float angle)
 {
-    float v2; // [esp+8h] [ebp-24h]
-    float D; // [esp+18h] [ebp-14h]
-    float s; // [esp+28h] [ebp-4h]
-    float anglea; // [esp+34h] [ebp+8h]
-
-    anglea = Snd_NormalizeAngle(angle);
-    D = (float)(5.4977875 - 0.78539819) / 2.0;
-    if ( anglea > 0.78539819 || anglea < 5.4977875 )
-        return 1.0;
-    if ( (float)((float)(anglea - 0.78539819) - (float)(5.4977875 - anglea)) < 0.0 )
-        v2 = anglea - 0.78539819;
-    else
-        v2 = 5.4977875 - anglea;
-    s = v2 / D;
-    if ( ((float)(v2 / D) < 0.0 || s > 1.0)
+    const float anglea = Snd_NormalizeAngle(angle);
+    if ( anglea > 0.78539819f || anglea < 5.4977875f )
+        return 1.0f;
+    const float D = (5.4977875f - 0.78539819f) * 0.5f;
+    const float v2 = ((anglea - 0.78539819f) < (5.4977875f - anglea)) ? (anglea - 0.78539819f) : (5.4977875f - anglea);
+    const float s = v2 / D;
+#ifndef NDEBUG
+    if ( (s < 0.0f || s > 1.0f)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_utils.cpp",
                     152,
@@ -107,15 +100,16 @@ float __cdecl Snd_PanMono(float angle)
     {
         __debugbreak();
     }
-    return 0.2 * 0.69999999 + (1.0 - 0.69999999) * s;
+#endif
+    return 0.2f * 0.69999999f + (1.0f - 0.69999999f) * s;
 }
 
 float __cdecl Snd_NormalizeAngle(float x)
 {
-    while ( x >= 6.2831855 )
-        x = x - 6.2831855;
-    while ( x < 0.0 )
-        x = x + 6.2831855;
+    while ( x >= 6.2831855f )
+        x -= 6.2831855f;
+    while ( x < 0.0f )
+        x += 6.2831855f;
     return x;
 }
 
@@ -267,31 +261,20 @@ void __cdecl Snd_Pan3d(
     }
     else
     {
-        // aislop
-        // The engine's angle convention is CW from +X (forward): 0=forward,
-        // pi/2=right, pi=behind, 3pi/2=left — matching the speaker table where
-        // LEFT sits at 315 deg and RIGHT at 45 deg. The original binary calls
-        // __libm_sse2_atan2 with xmm0=X, xmm1=Y, which produces atan2(X, Y) =
-        // pi/2 - atan2(Y, X). Standard atan2f(Y, X) here would invert the
-        // angle and swap L/R, so we keep the (X, Y) arg order.
-        const float azimuthTo      = atan2f(to[0],      to[1]);
-        const float azimuthForward = atan2f(forward[0], forward[1]);
-        angle = Snd_NormalizeAngle(azimuthTo - azimuthForward);
+        // Single atan2f identity: atan2(to.x, to.y) - atan2(fwd.x, fwd.y)
+        // == atan2(to.x * fwd.y - to.y * fwd.x, to.x * fwd.x + to.y * fwd.y) (mod 2*pi).
+        const float relSin = to[0] * forward[1] - to[1] * forward[0];
+        const float relCos = to[0] * forward[0] + to[1] * forward[1];
+        angle = Snd_NormalizeAngle(atan2f(relSin, relCos));
 
-        if ( (float)((float)(d / 10.0) - 1.0) < 0.0 )
-            v21 = d / 10.0;
-        else
-            v21 = 1.0f;
-        if ( (float)(0.0 - (float)(d / 10.0)) < 0.0 )
-            v17 = v21;
-        else
-            v17 = 0.0f;
-        omni = 1.0 - v17;
+        const float dNorm = d * 0.1f;
+        const float clamped = dNorm < 0.0f ? 0.0f : (dNorm > 1.0f ? 1.0f : dNorm);
+        omni = 1.0f - clamped;
     }
 
-    v20 = 1.0 / (double)config->speakerCount;
+    v20 = 1.0f / (float)config->speakerCount;
     omniBaseVolume = sqrtf(v20);
-    if ( omni != 1.0 )
+    if ( omni != 1.0f )
     {
         if ( config->angleCount == 1 )
         {
@@ -309,21 +292,13 @@ void __cdecl Snd_Pan3d(
     totalVolume = 0.0f;
     for ( k = 0; k < config->angleCount; ++k )
     {
-        levels[k] = (float)((float)(1.0 - omni) * levels[k]) + (float)(omniBaseVolume * omni);
-        totalVolume = (float)(levels[k] * levels[k]) + totalVolume;
+        levels[k] = ((1.0f - omni) * levels[k]) + (omniBaseVolume * omni);
+        totalVolume += levels[k] * levels[k];
     }
     v19 = sqrtf(totalVolume);
-    if ( (float)(v19 - 1.0) < 0.0 )
-        v18 = v19;
-    else
-        v18 = 1.0f;
-    if ( (float)(0.0 - v19) < 0.0 )
-        v14 = v18;
-    else
-        v14 = 0.0f;
-    totalVolume = v14;
+    totalVolume = v19 < 0.0f ? 0.0f : (v19 > 1.0f ? 1.0f : v19);
     for ( m = 0; m < config->angleCount; ++m )
-        levels[m] = (float)((float)(1.0 - aliasOmni) * levels[m]) + (float)(totalVolume * aliasOmni);
+        levels[m] = ((1.0f - aliasOmni) * levels[m]) + (totalVolume * aliasOmni);
 
     iassert(pan->output_channel_count == (int)config->speakerCount);
 
@@ -369,8 +344,8 @@ void __cdecl SND_EqualPowerFadeCoefs(float t, float *a, float *b)
 
     float angle = t * (3.1415927f / 2.0f);
 
-    *a = cos(angle);
-    *b = sin(angle);
+    *a = cosf(angle);
+    *b = sinf(angle);
 
     iassert(!IS_NAN(*a));
     iassert(!IS_NAN(*b));

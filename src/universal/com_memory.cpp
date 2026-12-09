@@ -1143,6 +1143,12 @@ char *__cdecl Z_VirtualAlloc(int size, const char *name, int type)
 
 void __cdecl Z_VirtualCommit(char *ptr, int size, int type)
 {
+#ifdef KISAK_NX
+    // On Horizon, VirtualAlloc(MEM_RESERVE) already backs the region with real
+    // memory; skip 4 KiB-page VirtualQuery mutex scans (3,840 locks on Hunk_Clear).
+    (void)ptr; (void)size; (void)type;
+    return;
+#endif
     _MEMORY_BASIC_INFORMATION info; // [esp+0h] [ebp-2Ch] BYREF
     int byteCount; // [esp+1Ch] [ebp-10h]
     int allocSize; // [esp+20h] [ebp-Ch]
@@ -1260,6 +1266,10 @@ void __cdecl Z_VirtualFree(void *ptr, int type)
 
 void __cdecl Z_VirtualDecommit(char *ptr, int size, int type)
 {
+#ifdef KISAK_NX
+    (void)ptr; (void)size; (void)type;
+    return;
+#endif
     _MEMORY_BASIC_INFORMATION info; // [esp+0h] [ebp-2Ch] BYREF
     int byteCount; // [esp+1Ch] [ebp-10h]
     int freeSize; // [esp+20h] [ebp-Ch]

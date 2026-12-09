@@ -88,20 +88,8 @@ unsigned int s_decodeSamplerFilterState[24];
 
 void __cdecl R_PixStartNamedRenderTarget(unsigned __int8 renderTargetId)
 {
-    const char *v1; // eax
-    const char *v2; // eax
-
+    (void)renderTargetId;
     R_PixEndNamedRenderTarget();
-    if (gfxRenderTargets[renderTargetId].image)
-    {
-        v1 = va("Trgt: %s", gfxRenderTargets[renderTargetId].image->name);
-    }
-    else
-    {
-        v2 = R_RenderTargetName(renderTargetId);
-        v1 = va("Trgt: %s", v2);
-    }
-    //PIXSetMarker(-1, v1);
     s_pixRenderTargetImage = 1;
 }
 
@@ -370,6 +358,7 @@ void __cdecl R_ChangeObjectPlacement_Core(GfxCmdBufSourceState *source, const Gf
         __debugbreak();
     }
     UnitQuatToAxis(placement->base.quat, axis);
+#ifndef NDEBUG
     if (!Vec3IsNormalized(axis[0]))
     {
         v3 = Vec3Length(axis[0]);
@@ -409,6 +398,7 @@ void __cdecl R_ChangeObjectPlacement_Core(GfxCmdBufSourceState *source, const Gf
             v8))
             __debugbreak();
     }
+#endif
     matrix = R_GetActiveWorldMatrix(source);
     origin[0] = placement->base.origin[0] - source->eyeOffset[0];
     origin[1] = placement->base.origin[1] - source->eyeOffset[1];
@@ -1016,6 +1006,11 @@ void __cdecl R_ClearAllStreamSources(GfxCmdBufPrimState *state)
 
 void __cdecl R_DrawIndexedPrimitive(GfxCmdBufPrimState *state, const GfxDrawPrimArgs *args)
 {
+    R_DrawIndexedPrimitiveBaseVertex(state, args, 0);
+}
+
+void __cdecl R_DrawIndexedPrimitiveBaseVertex(GfxCmdBufPrimState *state, const GfxDrawPrimArgs *args, int baseVertexIndex)
+{
     const char *v2; // eax
     int hr; // [esp+4h] [ebp-Ch]
     int triCount; // [esp+8h] [ebp-8h]
@@ -1028,24 +1023,27 @@ void __cdecl R_DrawIndexedPrimitive(GfxCmdBufPrimState *state, const GfxDrawPrim
         if ( r_skipDrawTris->current.enabled )
             triCount = 1;
         device = state->device;
+#ifndef NDEBUG
         if ( !state->device
             && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_state.cpp", 1605, 0, "%s", "device") )
         {
             __debugbreak();
         }
+#endif
         RB_TrackDrawPrimCall(state, triCount);
         if ( r_logFile && r_logFile->current.integer )
-            RB_LogPrint("device->DrawIndexedPrimitive( D3DPT_TRIANGLELIST, 0, 0, args->vertexCount, args->baseIndex, triCount )\n");
-        hr = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, args->vertexCount, args->baseIndex, triCount);
+            RB_LogPrint("device->DrawIndexedPrimitive( D3DPT_TRIANGLELIST, baseVertexIndex, 0, args->vertexCount, args->baseIndex, triCount )\n");
+        hr = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, baseVertexIndex, 0, args->vertexCount, args->baseIndex, triCount);
         if ( hr < 0 )
         {
             ++g_disableRendering;
             v2 = R_ErrorDescription(hr);
             Com_Error(
                 ERR_FATAL,
-                "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_state.cpp (%i) device->DrawIndexedPrimitive( D3DPT_TRIANGLELIST, 0"
+                "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_state.cpp (%i) device->DrawIndexedPrimitive( D3DPT_TRIANGLELIST, %i"
                 ", 0, args->vertexCount, args->baseIndex, triCount ) failed: %s\n",
                 1617,
+                baseVertexIndex,
                 v2);
         }
     }
@@ -2281,7 +2279,6 @@ void __cdecl R_SetSamplerState(GfxCmdBufState *state, unsigned int samplerIndex,
 {
     unsigned int decodedSamplerState; // [esp+8h] [ebp-4h]
 
-    state->samplerTexture[samplerIndex] = 0;
     if ( (samplerState & 0x1F) == 0
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_state.cpp",
@@ -3278,7 +3275,6 @@ void R_DrawCall(
     GfxCmdBuf *cmdBufEA,
     GfxCmdBuf *prepassCmdBufEA)
 {
-    GfxCmdBufState prepassCmdBuf; // [esp-27D0h] [ebp-27DCh] BYREF
     GfxCmdBufState cmdBuf; // [esp-1400h] [ebp-140Ch] BYREF
     GfxCmdBufContext prepassContext; // [esp-14h] [ebp-20h]
     GfxCmdBufContext context;
@@ -3307,6 +3303,7 @@ void R_DrawCall(
 
     if (prepassCmdBufEA)
     {
+        GfxCmdBufState prepassCmdBuf;
         prepassContext.source = source;
         prepassContext.state = &prepassCmdBuf;
 

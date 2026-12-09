@@ -24,6 +24,7 @@ scrStringDebugGlob_t *gScrStringDebugGlob[2];
 
 char *__cdecl SL_ConvertToString(unsigned int stringValue, scriptInstance_t inst)
 {
+#ifndef NDEBUG
     if ( stringValue
         && gScrStringDebugGlob[inst]
         && !gScrStringDebugGlob[inst]->refCount[stringValue]
@@ -37,6 +38,7 @@ char *__cdecl SL_ConvertToString(unsigned int stringValue, scriptInstance_t inst
     {
         __debugbreak();
     }
+#endif
     if ( stringValue )
         return GetRefString(inst, stringValue)->str;
     else
@@ -45,6 +47,7 @@ char *__cdecl SL_ConvertToString(unsigned int stringValue, scriptInstance_t inst
 
 RefString *__cdecl GetRefString(scriptInstance_t inst, unsigned int stringValue)
 {
+#ifndef NDEBUG
     if ( !stringValue
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_stringlist.cpp",
@@ -65,6 +68,7 @@ RefString *__cdecl GetRefString(scriptInstance_t inst, unsigned int stringValue)
     {
         __debugbreak();
     }
+#endif
     return (RefString *)&gScrMemTreePub[inst].mt_buffer[16 * stringValue];
 }
 
@@ -92,6 +96,7 @@ int __cdecl SL_GetStringLen(scriptInstance_t inst, unsigned int stringValue)
 {
     RefString *refString; // [esp+0h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( !stringValue
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_stringlist.cpp",
@@ -102,6 +107,7 @@ int __cdecl SL_GetStringLen(scriptInstance_t inst, unsigned int stringValue)
     {
         __debugbreak();
     }
+#endif
     refString = GetRefString(inst, stringValue);
     return SL_GetRefStringLen(refString);
 }
@@ -118,6 +124,7 @@ int SL_GetRefStringLen(RefString *refString)
 
 RefString *__cdecl GetRefString_0(scriptInstance_t inst, char *str)
 {
+#ifndef NDEBUG
     if ((str < gScrMemTreePub[inst].mt_buffer || str >= gScrMemTreePub[inst].mt_buffer + 0x100000)
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_stringlist.cpp",
@@ -128,6 +135,7 @@ RefString *__cdecl GetRefString_0(scriptInstance_t inst, char *str)
     {
         __debugbreak();
     }
+#endif
     return (RefString *)(str - 4);
 }
 
@@ -135,11 +143,13 @@ int __cdecl SL_ConvertFromString(scriptInstance_t inst, char *str)
 {
     RefString *RefString_0; // eax
 
+#ifndef NDEBUG
     if ( !str
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_stringlist.cpp", 246, 0, "%s", "str") )
     {
         __debugbreak();
     }
+#endif
     RefString_0 = GetRefString_0(inst, str);
     return SL_ConvertFromRefString(inst, RefString_0);
 }
@@ -228,8 +238,11 @@ void __cdecl SL_Init(scriptInstance_t inst)
 void __cdecl SL_InitCheckLeaks(scriptInstance_t inst)
 {
     Scr_ResetScrStringDebugGlob(inst);
-    Com_Memset((unsigned int *)gScrStringDebugGlob[inst], 0, 0x40000);
-    gScrStringDebugGlob[inst]->totalRefCount = 0;
+    if ( gScrStringDebugGlob[inst] )
+    {
+        Com_Memset((unsigned int *)gScrStringDebugGlob[inst], 0, 0x40000);
+        gScrStringDebugGlob[inst]->totalRefCount = 0;
+    }
 }
 
 void __cdecl SL_Shutdown(scriptInstance_t inst)
@@ -277,11 +290,13 @@ unsigned int __cdecl SL_FindStringOfSize(scriptInstance_t inst, const char *str,
     unsigned int prev; // [esp+20h] [ebp-8h]
     HashEntry *newEntry; // [esp+24h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( !str
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_stringlist.cpp", 366, 0, "%s", "str") )
     {
         __debugbreak();
     }
+#endif
     hash = GetHashCode(inst, str, len);
     Sys_EnterCriticalSection(CRITSECT_SCRIPT_STRING);
     entry = &gScrStringGlob[inst].hashTable[hash];
@@ -301,6 +316,7 @@ LABEL_32:
                     newEntry != entry;
                     newEntry = &gScrStringGlob[inst].hashTable[newIndex] )
         {
+#ifndef NDEBUG
             if ( (newEntry->status_next & 0x30000) != 0x10000
                 && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_stringlist.cpp",
@@ -311,6 +327,7 @@ LABEL_32:
             {
                 __debugbreak();
             }
+#endif
             refStra = GetRefString(inst, newEntry->u.prev);
             //if ( (unsigned __int8)HIBYTE(*(unsigned int *)&refStra->0) == (unsigned __int8)len && !memcmp(refStra->str, str, len) )
             if ( refStra->byteLen == (unsigned __int8)len && !memcmp(refStra->str, str, len) )
@@ -322,6 +339,7 @@ LABEL_32:
                 stringValue = newEntry->u.prev;
                 newEntry->u.prev = entry->u.prev;
                 entry->u.prev = stringValue;
+#ifndef NDEBUG
                 if ( (newEntry->status_next & 0x30000) == 0
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_stringlist.cpp",
@@ -352,6 +370,7 @@ LABEL_32:
                 {
                     __debugbreak();
                 }
+#endif
                 goto END_CLEANUP;
             }
             prev = newIndex;
@@ -359,6 +378,7 @@ LABEL_32:
         }
         goto LABEL_32;
     }
+#ifndef NDEBUG
     if ( (entry->status_next & 0x30000) == 0
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_stringlist.cpp",
@@ -369,7 +389,9 @@ LABEL_32:
     {
         __debugbreak();
     }
+#endif
     stringValue = entry->u.prev;
+#ifndef NDEBUG
     if ( refStr->str != SL_ConvertToString(stringValue, inst)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_stringlist.cpp",
@@ -380,6 +402,7 @@ LABEL_32:
     {
         __debugbreak();
     }
+#endif
 END_CLEANUP:
     Sys_LeaveCriticalSection(CRITSECT_SCRIPT_STRING);
     return stringValue;
@@ -392,15 +415,25 @@ unsigned int __cdecl SL_FindString(const char *str, scriptInstance_t inst)
 
 unsigned int __cdecl SL_FindLowercaseString(const char *str, scriptInstance_t inst)
 {
-    char stra[8196]; // [esp+10h] [ebp-2010h] BYREF
-    unsigned int len; // [esp+2018h] [ebp-8h]
-    signed int i; // [esp+201Ch] [ebp-4h]
-
-    len = strlen(str) + 1;
-    if ( (int)len > 0x2000 )
-        return 0;
-    for ( i = 0; i < (int)len; ++i )
-        stra[i] = tolower(str[i]);
+    unsigned int len = 0;
+    bool hasUpper = false;
+    while ( str[len] )
+    {
+        const unsigned char c = static_cast<unsigned char>(str[len]);
+        if ( static_cast<unsigned char>(c - 'A') < 26u )
+            hasUpper = true;
+        if ( ++len >= 0x2000u )
+            return 0;
+    }
+    ++len; // include NUL
+    if ( !hasUpper )
+        return SL_FindStringOfSize(inst, str, len);
+    char stra[8196];
+    for ( unsigned int i = 0; i < len; ++i )
+    {
+        const unsigned char c = static_cast<unsigned char>(str[i]);
+        stra[i] = static_cast<char>(static_cast<unsigned char>(c - 'A') < 26u ? (c + 32u) : c);
+    }
     return SL_FindStringOfSize(inst, stra, len);
 }
 
@@ -812,13 +845,25 @@ unsigned int __cdecl SL_GetLowercaseStringOfSize(
                 unsigned int len,
                 int type)
 {
-    char stra[8192]; // [esp+0h] [ebp-2008h] BYREF
-    unsigned int i; // [esp+2004h] [ebp-4h]
-
     if ( len <= 0x2000 )
     {
-        for ( i = 0; i < len; ++i )
-            stra[i] = tolower(str[i]);
+        bool hasUpper = false;
+        for ( unsigned int i = 0; i < len; ++i )
+        {
+            if ( static_cast<unsigned char>(static_cast<unsigned char>(str[i]) - 'A') < 26u )
+            {
+                hasUpper = true;
+                break;
+            }
+        }
+        if ( !hasUpper )
+            return SL_GetStringOfSize(inst, const_cast<char *>(str), user, len, type);
+        char stra[8192];
+        for ( unsigned int i = 0; i < len; ++i )
+        {
+            const unsigned char c = static_cast<unsigned char>(str[i]);
+            stra[i] = static_cast<char>(static_cast<unsigned char>(c - 'A') < 26u ? (c + 32u) : c);
+        }
         return SL_GetStringOfSize(inst, stra, user, len, type);
     }
     else
@@ -951,19 +996,64 @@ void __cdecl SL_AddRefToString(unsigned int stringValue, scriptInstance_t inst)
         _InterlockedExchangeAdd(&gScrStringDebugGlob[inst]->refCount[stringValue], 1u);
     }
     refStr = GetRefString(inst, stringValue);
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_fetch_add(&refStr->data, 1u, __ATOMIC_RELAXED);
+#else
     _InterlockedExchangeAdd(&refStr->data, 1u);
+#endif
 
     iassert(refStr->refCount);
 }
 
 void __cdecl SL_RemoveRefToString(scriptInstance_t inst, unsigned int stringValue)
 {
-    RefString *refStr; // [esp+0h] [ebp-8h]
-    int len; // [esp+4h] [ebp-4h]
-
-    refStr = GetRefString(inst, stringValue);
-    len = SL_GetRefStringLen(refStr) + 1;
-    SL_RemoveRefToStringOfSize(inst, stringValue, len);
+    RefString *refStr = GetRefString(inst, stringValue);
+    // Compute string length while we still hold a live reference so refStr cannot be
+    // freed/reallocated by another thread before SL_GetRefStringLen reads refStr->str.
+    const unsigned int len = static_cast<unsigned int>(SL_GetRefStringLen(refStr) + 1);
+#if defined(__GNUC__) || defined(__clang__)
+    const unsigned int newData = __atomic_sub_fetch(&refStr->data, 1u, __ATOMIC_ACQ_REL);
+#else
+    const unsigned int newData = static_cast<unsigned int>(_InterlockedDecrement(&refStr->data));
+#endif
+    if ( newData & 0xFFFFu )
+    {
+        if ( gScrStringDebugGlob[inst] )
+        {
+#ifndef NDEBUG
+            if ( !gScrStringDebugGlob[inst]->totalRefCount || !gScrStringDebugGlob[inst]->refCount[stringValue] )
+            {
+                const char *v3 = SL_DebugConvertToString(stringValue, inst);
+                const char *v4 = va(
+                             "gScrStringDebugGlob[inst]->totalRefCount: %i, stringValue: %i, gScrStringDebugGlob[inst]->refCount[string"
+                             "Value]: %i, string: '%s'",
+                             gScrStringDebugGlob[inst]->totalRefCount,
+                             stringValue,
+                             gScrStringDebugGlob[inst]->refCount[stringValue],
+                             v3);
+                if ( !Assert_MyHandler(
+                                "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_stringlist.cpp",
+                                1020,
+                                0,
+                                "%s\n\t%s",
+                                "gScrStringDebugGlob[inst]->totalRefCount && gScrStringDebugGlob[inst]->refCount[stringValue]",
+                                v4) )
+                    __debugbreak();
+            }
+#endif
+            _InterlockedExchangeAdd(&gScrStringDebugGlob[inst]->totalRefCount, 0xFFFFFFFF);
+            _InterlockedExchangeAdd(&gScrStringDebugGlob[inst]->refCount[stringValue], 0xFFFFFFFF);
+        }
+    }
+    else
+    {
+        SL_FreeString(inst, stringValue, refStr, len);
+        if ( gScrStringDebugGlob[inst] )
+        {
+            _InterlockedExchangeAdd(&gScrStringDebugGlob[inst]->totalRefCount, 0xFFFFFFFF);
+            _InterlockedExchangeAdd(&gScrStringDebugGlob[inst]->refCount[stringValue], 0xFFFFFFFF);
+        }
+    }
 }
 
 void __cdecl SL_RemoveRefToStringOfSize(scriptInstance_t inst, unsigned int stringValue, unsigned int len)
@@ -977,7 +1067,11 @@ void __cdecl SL_RemoveRefToStringOfSize(scriptInstance_t inst, unsigned int stri
     RefString *refStr; // [esp+10h] [ebp-4h]
 
     refStr = GetRefString(inst, stringValue);
+#if defined(__GNUC__) || defined(__clang__)
+    if ( __atomic_sub_fetch(&refStr->data, 1u, __ATOMIC_ACQ_REL) & 0xFFFFu )
+#else
     if ( _InterlockedDecrement(&refStr->data) << 16 )
+#endif
     {
         if ( gScrStringDebugGlob[inst] )
         {

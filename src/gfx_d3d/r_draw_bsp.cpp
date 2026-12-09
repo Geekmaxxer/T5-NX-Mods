@@ -217,7 +217,10 @@ void __cdecl R_DrawTrianglesLit(
                 if ( baseVertex != bspSurf->tris.firstVertex )
                 {
                     baseVertex = bspSurf->tris.firstVertex;
-                    R_SetStreamsForBspSurface(primState, &bspSurf->tris);
+                    if ( g_layerDataStride[primState->vertDeclType] == 0 && bspSurf->tris.stream2ByteOffset < 0 )
+                        R_SetStreamSource(primState, g_worldDraw->vd.worldVb, 0, 0x2Cu);
+                    else
+                        R_SetStreamsForBspSurface(primState, &bspSurf->tris);
                 }
                 reflectionProbeIndex = bspSurf->reflectionProbeIndex;
                 lightmapIndex = bspSurf->lightmapIndex;
@@ -343,7 +346,10 @@ void __cdecl R_DrawTrianglesLit(
                 if ( baseVertex != bspSurf->tris.firstVertex )
                 {
                     baseVertex = bspSurf->tris.firstVertex;
-                    R_SetStreamsForBspSurface(primState, &bspSurf->tris);
+                    if ( g_layerDataStride[primState->vertDeclType] == 0 && bspSurf->tris.stream2ByteOffset < 0 )
+                        R_SetStreamSource(primState, g_worldDraw->vd.worldVb, 0, 0x2Cu);
+                    else
+                        R_SetStreamsForBspSurface(primState, &bspSurf->tris);
                 }
             }
             triCount += bspSurf->tris.triCount;
@@ -370,11 +376,31 @@ void __cdecl R_DrawTrianglesLit(
 void __cdecl R_DrawBspTris(GfxCmdBufPrimState *state, const srfTriangles_t *tris, unsigned int triCount)
 {
     GfxDrawPrimArgs args; // [esp+0h] [ebp-Ch] BYREF
+    IDirect3DIndexBuffer9 *worldIb;
 
     args.vertexCount = tris->vertexCount;
     args.triCount = triCount;
-    args.baseIndex = R_SetIndexData(state, (unsigned __int8 *)&g_worldDraw->indices[tris->baseIndex], triCount);
-    R_DrawIndexedPrimitive(state, &args);
+    worldIb = R_GetWorldStaticIndexBuffer();
+    if ( worldIb )
+    {
+        if ( state->indexBuffer != worldIb )
+            R_ChangeIndices(state, worldIb);
+        args.baseIndex = tris->baseIndex;
+    }
+    else
+    {
+        args.baseIndex = R_SetIndexData(state, (unsigned __int8 *)&g_worldDraw->indices[tris->baseIndex], triCount);
+    }
+    if ( g_layerDataStride[state->vertDeclType] == 0 && tris->stream2ByteOffset < 0 )
+    {
+        R_SetStreamSource(state, g_worldDraw->vd.worldVb, 0, 0x2Cu);
+        R_DrawIndexedPrimitiveBaseVertex(state, &args, tris->firstVertex);
+    }
+    else
+    {
+        R_SetStreamsForBspSurface(state, tris);
+        R_DrawIndexedPrimitive(state, &args);
+    }
     if ( state->primStats )
     {
         state->frameStats.geoIndexCount += 3 * triCount;
@@ -452,17 +478,27 @@ void __cdecl R_DrawPreTessTris(
 {
     GfxDrawPrimArgs args; // [esp+0h] [ebp-Ch] BYREF
 
-    R_SetStreamsForBspSurface(state, tris);
     args.vertexCount = tris->vertexCount;
     args.triCount = triCount;
     args.baseIndex = baseIndex;
-    R_DrawIndexedPrimitive(state, &args);
+    if ( g_layerDataStride[state->vertDeclType] == 0 && tris->stream2ByteOffset < 0 )
+    {
+        R_SetStreamSource(state, g_worldDraw->vd.worldVb, 0, 0x2Cu);
+        R_DrawIndexedPrimitiveBaseVertex(state, &args, tris->firstVertex);
+    }
+    else
+    {
+        R_SetStreamsForBspSurface(state, tris);
+        R_DrawIndexedPrimitive(state, &args);
+    }
     state->frameStats.geoIndexCount += 3 * triCount;
+#ifndef NDEBUG
     if ( !state->primStats
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_bsp.cpp", 393, 0, "%s", "state->primStats") )
     {
         __debugbreak();
     }
+#endif
     state->primStats->dynamicIndexCount += 3 * triCount;
 }
 
@@ -575,7 +611,10 @@ void __cdecl R_DrawTriangles(GfxTrianglesDrawStream *drawStream, GfxCmdBufPrimSt
                 if ( baseVertex != tris->tris.firstVertex )
                 {
                     baseVertex = tris->tris.firstVertex;
-                    R_SetStreamsForBspSurface(state, &tris->tris);
+                    if ( g_layerDataStride[state->vertDeclType] == 0 && tris->tris.stream2ByteOffset < 0 )
+                        R_SetStreamSource(state, g_worldDraw->vd.worldVb, 0, 0x2Cu);
+                    else
+                        R_SetStreamsForBspSurface(state, &tris->tris);
                 }
             }
             triCount += tris->tris.triCount;

@@ -242,42 +242,42 @@ int __cdecl XModelTraceLine(
                 for ( j = 0; j < csurf->numCollTris; ++j )
                 {
                     ctri = &csurf->collTris[j];
-                    endDist = (float)((float)((float)(boneExtents.end.vec.v[0] * ctri->plane[0])
-                                                                    + (float)(boneExtents.end.vec.v[1] * ctri->plane[1]))
-                                                    + (float)(boneExtents.end.vec.v[2] * ctri->plane[2]))
-                                    - ctri->plane[3];
-                    if ( endDist < 0.0 )
+                    endDist = (boneExtents.end.vec.v[0] * ctri->plane[0]
+                             + boneExtents.end.vec.v[1] * ctri->plane[1]
+                             + boneExtents.end.vec.v[2] * ctri->plane[2])
+                            - ctri->plane[3];
+                    if ( endDist < 0.0f )
                     {
-                        startDist = (float)((float)((float)(boneExtents.start.vec.v[0] * ctri->plane[0])
-                                                                            + (float)(boneExtents.start.vec.v[1] * ctri->plane[1]))
-                                                            + (float)(boneExtents.start.vec.v[2] * ctri->plane[2]))
-                                            - ctri->plane[3];
-                        if ( startDist > 0.0 )
+                        startDist = (boneExtents.start.vec.v[0] * ctri->plane[0]
+                                   + boneExtents.start.vec.v[1] * ctri->plane[1]
+                                   + boneExtents.start.vec.v[2] * ctri->plane[2])
+                                  - ctri->plane[3];
+                        if ( startDist > 0.0f )
                         {
-                            frac = (float)(startDist - 0.125) / (float)(startDist - endDist);
-                            v6 = (float)(frac - 0.0) < 0.0 ? 0.0f : frac;
+                            const float invDenom = 1.0f / (startDist - endDist);
+                            frac = (startDist - 0.125f) * invDenom;
+                            v6 = frac < 0.0f ? 0.0f : frac;
                             frac = v6;
                             if ( v6 < results->fraction )
                             {
-                                hitFrac = startDist / (float)(startDist - endDist);
-                                hit[0] = (float)(hitFrac * delta[0]) + boneExtents.start.vec.v[0];
-                                hit[1] = (float)(hitFrac * delta[1]) + boneExtents.start.vec.v[1];
-                                hit[2] = (float)(hitFrac * delta[2]) + boneExtents.start.vec.v[2];
-                                s = (float)((float)((float)(hit[0] * ctri->svec[0]) + (float)(hit[1] * ctri->svec[1]))
-                                                    + (float)(hit[2] * ctri->svec[2]))
+                                hitFrac = startDist * invDenom;
+                                hit[0] = hitFrac * delta[0] + boneExtents.start.vec.v[0];
+                                hit[1] = hitFrac * delta[1] + boneExtents.start.vec.v[1];
+                                hit[2] = hitFrac * delta[2] + boneExtents.start.vec.v[2];
+                                s = (hit[0] * ctri->svec[0] + hit[1] * ctri->svec[1] + hit[2] * ctri->svec[2])
                                     - ctri->svec[3];
-                                if ( s >= -0.001 && s <= 1.001 )
+                                if ( s >= -0.001f && s <= 1.001f )
                                 {
-                                    t = (float)((float)((float)(hit[0] * ctri->tvec[0]) + (float)(hit[1] * ctri->tvec[1]))
-                                                        + (float)(hit[2] * ctri->tvec[2]))
+                                    t = (hit[0] * ctri->tvec[0] + hit[1] * ctri->tvec[1] + hit[2] * ctri->tvec[2])
                                         - ctri->tvec[3];
-                                    if ( t >= -0.001 && (float)(s + t) <= 1.001 )
+                                    if ( t >= -0.001f && (s + t) <= 1.001f )
                                     {
                                         partIndex = csurf->boneIdx;
                                         results->startsolid = 0;
                                         results->allsolid = 0;
                                         results->fraction = frac;
-                                        if ( (results->fraction < 0.0 || results->fraction > 1.0)
+#ifndef NDEBUG
+                                        if ( (results->fraction < 0.0f || results->fraction > 1.0f)
                                             && !Assert_MyHandler(
                                                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xmodel.cpp",
                                                         687,
@@ -288,6 +288,7 @@ int __cdecl XModelTraceLine(
                                         {
                                             __debugbreak();
                                         }
+#endif
                                         results->sflags = csurf->surfFlags;
                                         results->cflags = csurf->contents;
                                         results->normal.vec.v[0] = ctri->plane[0];
@@ -417,36 +418,42 @@ int __cdecl XModelTraceLineAnimated(
                         for ( j = 0; j < csurf->numCollTris; ++j )
                         {
                             ctri = &csurf->collTris[j];
-                            endDist = (float)((float)((float)(boneExtents.end.vec.v[0] * ctri->plane[0])
-                                                                            + (float)(boneExtents.end.vec.v[1] * ctri->plane[1]))
-                                                            + (float)(boneExtents.end.vec.v[2] * ctri->plane[2]))
-                                            - ctri->plane[3];
-                            if ( endDist < 0.0 )
+                            endDist = (boneExtents.end.vec.v[0] * ctri->plane[0]
+                                     + boneExtents.end.vec.v[1] * ctri->plane[1]
+                                     + boneExtents.end.vec.v[2] * ctri->plane[2])
+                                    - ctri->plane[3];
+                            if ( endDist < 0.0f )
                             {
-                                v9 = phys_dot((const phys_vec3 *)&boneExtents, (const phys_vec3 *)ctri);
-                                startDist = v9 - ctri->plane[3];
-                                if ( startDist > 0.0 )
+                                startDist = (boneExtents.start.vec.v[0] * ctri->plane[0]
+                                           + boneExtents.start.vec.v[1] * ctri->plane[1]
+                                           + boneExtents.start.vec.v[2] * ctri->plane[2])
+                                          - ctri->plane[3];
+                                if ( startDist > 0.0f )
                                 {
-                                    frac = (float)(startDist - 0.125) / (float)(startDist - endDist);
-                                    v12 = (float)(frac - 0.0) < 0.0 ? 0.0f : frac;
+                                    const float invDenom = 1.0f / (startDist - endDist);
+                                    frac = (startDist - 0.125f) * invDenom;
+                                    v12 = frac < 0.0f ? 0.0f : frac;
                                     frac = v12;
                                     if ( v12 < results->fraction )
                                     {
-                                        hitFrac = startDist / (float)(startDist - endDist);
-                                        Vec3Mad(boneExtents.start.vec.v, hitFrac, delta, hit);
-                                        v10 = phys_dot((const phys_vec3 *)hit, (const phys_vec3 *)ctri->svec);
-                                        s = v10 - ctri->svec[3];
-                                        if ( s >= -0.001 && s <= 1.001 )
+                                        hitFrac = startDist * invDenom;
+                                        hit[0] = boneExtents.start.vec.v[0] + hitFrac * delta[0];
+                                        hit[1] = boneExtents.start.vec.v[1] + hitFrac * delta[1];
+                                        hit[2] = boneExtents.start.vec.v[2] + hitFrac * delta[2];
+                                        s = (hit[0] * ctri->svec[0] + hit[1] * ctri->svec[1] + hit[2] * ctri->svec[2])
+                                            - ctri->svec[3];
+                                        if ( s >= -0.001f && s <= 1.001f )
                                         {
-                                            v11 = phys_dot((const phys_vec3 *)hit, (const phys_vec3 *)ctri->tvec);
-                                            t = v11 - ctri->tvec[3];
-                                            if ( t >= -0.001 && (float)(s + t) <= 1.001 )
+                                            t = (hit[0] * ctri->tvec[0] + hit[1] * ctri->tvec[1] + hit[2] * ctri->tvec[2])
+                                                - ctri->tvec[3];
+                                            if ( t >= -0.001f && (s + t) <= 1.001f )
                                             {
                                                 partIndex = csurf->boneIdx;
                                                 results->startsolid = 0;
                                                 results->allsolid = 0;
                                                 results->fraction = frac;
-                                                if ( (results->fraction < 0.0 || results->fraction > 1.0)
+#ifndef NDEBUG
+                                                if ( (results->fraction < 0.0f || results->fraction > 1.0f)
                                                     && !Assert_MyHandler(
                                                                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xmodel.cpp",
                                                                 928,
@@ -457,6 +464,7 @@ int __cdecl XModelTraceLineAnimated(
                                                 {
                                                     __debugbreak();
                                                 }
+#endif
                                                 results->sflags = csurf->surfFlags;
                                                 results->cflags = csurf->contents;
                                                 Vec3Copy(ctri->plane, results->normal.vec.v);
@@ -780,18 +788,21 @@ void __cdecl XSurfaceVisitTrianglesInAabb_ConvertAabb(
 
 void __cdecl PrefetchArrayIndexed(char *mem, unsigned int elementCount, unsigned int index, unsigned int elementSize)
 {
-    unsigned int umem; // [esp+4h] [ebp-Ch]
-    const unsigned __int8 *memIter; // [esp+8h] [ebp-8h]
+    uintptr_t umem;
+    const unsigned __int8 *memIter;
+    const uintptr_t endAddr = ((uintptr_t)&mem[(size_t)elementSize * index] + (size_t)elementSize * elementCount - 1u) & ~(uintptr_t)0x3Fu;
 
-    umem = (unsigned int)&mem[elementSize * index];
+    umem = (uintptr_t)&mem[(size_t)elementSize * index];
+#ifndef NDEBUG
     if ( !elementCount
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xmodel.cpp", 1095, 0, "%s", "elementCount") )
     {
         __debugbreak();
     }
-    for ( memIter = (const unsigned __int8 *)(umem & 0xFFFFFF80);
-                (unsigned int)memIter <= ((umem + elementSize * elementCount - 1) & 0xFFFFFF80);
-                memIter += 128 )
+#endif
+    for ( memIter = (const unsigned __int8 *)(umem & ~(uintptr_t)0x3Fu);
+                (uintptr_t)memIter <= endAddr;
+                memIter += 64 )
     {
         _mm_prefetch((const char *)memIter, 1);
     }

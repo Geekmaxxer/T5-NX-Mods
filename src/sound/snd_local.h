@@ -18,7 +18,8 @@ int __cdecl SNDL_Play(
                 float *position,
                 const float *direction,
                 bool notify,
-                snd_playback *playback);
+                snd_playback *playback,
+                int timeshiftMs = 0);
 void __cdecl SNDL_StopSoundAliasOnEnt(SndEntHandle sndEnt, unsigned int name);
 void __cdecl StopSoundAliasesOnEnt(SndEntHandle sndEnt, unsigned int name);
 bool __cdecl SND_IsAliasStopOnDeath(const snd_alias_t *alias);

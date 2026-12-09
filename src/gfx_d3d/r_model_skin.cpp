@@ -5,6 +5,138 @@
 #include <qcommon/threads.h>
 #include <EffectsCore/fx_marks.h>
 #include <win32/win_main.h>
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
+
+#if defined(__aarch64__) && !defined(_MSC_VER)
+static inline float32x4_t R_TransformSkelMatVec(const float * __restrict__ in1, const DObjSkelMat * __restrict__ mat)
+{
+    const float32x4_t r0 = vld1q_f32(mat->axis[0]);
+    const float32x4_t r1 = vld1q_f32(mat->axis[1]);
+    const float32x4_t r2 = vld1q_f32(mat->axis[2]);
+    const float32x4_t r3 = vld1q_f32(mat->origin);
+    return vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(r3, r0, in1[0]), r1, in1[1]), r2, in1[2]);
+}
+
+static inline unsigned int R_PackUnitVecNeon(float32x4_t rot, float32x4_t v127, float32x4_t v127_5)
+{
+    const int32x4_t i32 = vsetq_lane_s32(63, vcvtq_s32_f32(vfmaq_f32(v127_5, rot, v127)), 3);
+    const int16x4_t i16 = vqmovn_s32(i32);
+    const uint8x8_t u8 = vqmovun_s16(vcombine_s16(i16, i16));
+    return vget_lane_u32(vreinterpret_u32_u8(u8), 0);
+}
+
+static inline void MatrixTransformBasisWithRows(
+                PackedUnitVec normal,
+                PackedUnitVec tangent,
+                float32x4_t r0,
+                float32x4_t r1,
+                float32x4_t r2,
+                GfxPackedVertex * __restrict__ vert)
+{
+    const float32x4_t v127 = vdupq_n_f32(127.0f);
+    const float32x4_t v127_5 = vdupq_n_f32(127.5f);
+    constexpr float invScale = 1.0f / 32385.0f;
+
+    const float nScale = ((float)normal.array[3] + 192.0f) * invScale;
+    const float nx = ((float)normal.array[0] - 127.0f) * nScale;
+    const float ny = ((float)normal.array[1] - 127.0f) * nScale;
+    const float nz = ((float)normal.array[2] - 127.0f) * nScale;
+    const float32x4_t nRot = vfmaq_n_f32(vfmaq_n_f32(vmulq_n_f32(r0, nx), r1, ny), r2, nz);
+    vert->normal.packed = R_PackUnitVecNeon(nRot, v127, v127_5);
+
+    const float tScale = ((float)tangent.array[3] + 192.0f) * invScale;
+    const float tx = ((float)tangent.array[0] - 127.0f) * tScale;
+    const float ty = ((float)tangent.array[1] - 127.0f) * tScale;
+    const float tz = ((float)tangent.array[2] - 127.0f) * tScale;
+    const float32x4_t tRot = vfmaq_n_f32(vfmaq_n_f32(vmulq_n_f32(r0, tx), r1, ty), r2, tz);
+    vert->tangent.packed = R_PackUnitVecNeon(tRot, v127, v127_5);
+}
+
+static inline void MatrixTransformBasisOnlyInline(
+                PackedUnitVec normal,
+                PackedUnitVec tangent,
+                const DObjSkelMat * __restrict__ mat,
+                GfxPackedVertex * __restrict__ vert)
+{
+    MatrixTransformBasisWithRows(normal, tangent, vld1q_f32(mat->axis[0]), vld1q_f32(mat->axis[1]), vld1q_f32(mat->axis[2]), vert);
+}
+#endif
+
+static inline void R_TransformSkelMatFast(const float * __restrict__ in1, const DObjSkelMat * __restrict__ mat, float * __restrict__ out)
+{
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t r0 = vld1q_f32(mat->axis[0]);
+    const float32x4_t r1 = vld1q_f32(mat->axis[1]);
+    const float32x4_t r2 = vld1q_f32(mat->axis[2]);
+    const float32x4_t r3 = vld1q_f32(mat->origin);
+    const float32x4_t p = vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(r3, r0, in1[0]), r1, in1[1]), r2, in1[2]);
+    out[0] = vgetq_lane_f32(p, 0);
+    out[1] = vgetq_lane_f32(p, 1);
+    out[2] = vgetq_lane_f32(p, 2);
+#else
+    out[0] = in1[0] * mat->axis[0][0] + in1[1] * mat->axis[1][0] + in1[2] * mat->axis[2][0] + mat->origin[0];
+    out[1] = in1[0] * mat->axis[0][1] + in1[1] * mat->axis[1][1] + in1[2] * mat->axis[2][1] + mat->origin[1];
+    out[2] = in1[0] * mat->axis[0][2] + in1[1] * mat->axis[1][2] + in1[2] * mat->axis[2][2] + mat->origin[2];
+#endif
+}
+
+static inline void MatrixTransformVertexAndBasisInline(
+                const float *offset,
+                float binormalSign,
+                PackedUnitVec normal,
+                PackedUnitVec tangent,
+                const DObjSkelMat *mat,
+                GfxPackedVertex *vert)
+{
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t r0 = vld1q_f32(mat->axis[0]);
+    const float32x4_t r1 = vld1q_f32(mat->axis[1]);
+    const float32x4_t r2 = vld1q_f32(mat->axis[2]);
+    const float32x4_t r3 = vld1q_f32(mat->origin);
+
+    const float32x4_t pos = vsetq_lane_f32(
+        binormalSign,
+        vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(r3, r0, offset[0]), r1, offset[1]), r2, offset[2]),
+        3);
+    vst1q_f32(vert->xyz, pos);
+    MatrixTransformBasisWithRows(normal, tangent, r0, r1, r2, vert);
+#else
+    vert->xyz[0] = offset[0] * mat->axis[0][0] + offset[1] * mat->axis[1][0] + offset[2] * mat->axis[2][0] + mat->origin[0];
+    vert->xyz[1] = offset[0] * mat->axis[0][1] + offset[1] * mat->axis[1][1] + offset[2] * mat->axis[2][1] + mat->origin[1];
+    vert->xyz[2] = offset[0] * mat->axis[0][2] + offset[1] * mat->axis[1][2] + offset[2] * mat->axis[2][2] + mat->origin[2];
+    vert->binormalSign = binormalSign;
+
+    const float nScale = ((float)normal.array[3] + 192.0f) / 32385.0f;
+    const float nx = ((float)normal.array[0] - 127.0f) * nScale;
+    const float ny = ((float)normal.array[1] - 127.0f) * nScale;
+    const float nz = ((float)normal.array[2] - 127.0f) * nScale;
+    const float nrx = nx * mat->axis[0][0] + ny * mat->axis[1][0] + nz * mat->axis[2][0];
+    const float nry = nx * mat->axis[0][1] + ny * mat->axis[1][1] + nz * mat->axis[2][1];
+    const float nrz = nx * mat->axis[0][2] + ny * mat->axis[1][2] + nz * mat->axis[2][2];
+    PackedUnitVec packedN;
+    packedN.array[0] = (unsigned __int8)(int)(nrx * 127.0f + 127.5f);
+    packedN.array[1] = (unsigned __int8)(int)(nry * 127.0f + 127.5f);
+    packedN.array[2] = (unsigned __int8)(int)(nrz * 127.0f + 127.5f);
+    packedN.array[3] = 63;
+    vert->normal = packedN;
+
+    const float tScale = ((float)tangent.array[3] + 192.0f) / 32385.0f;
+    const float tx = ((float)tangent.array[0] - 127.0f) * tScale;
+    const float ty = ((float)tangent.array[1] - 127.0f) * tScale;
+    const float tz = ((float)tangent.array[2] - 127.0f) * tScale;
+    const float trx = tx * mat->axis[0][0] + ty * mat->axis[1][0] + tz * mat->axis[2][0];
+    const float try_ = tx * mat->axis[0][1] + ty * mat->axis[1][1] + tz * mat->axis[2][1];
+    const float trz = tx * mat->axis[0][2] + ty * mat->axis[1][2] + tz * mat->axis[2][2];
+    PackedUnitVec packedT;
+    packedT.array[0] = (unsigned __int8)(int)(trx * 127.0f + 127.5f);
+    packedT.array[1] = (unsigned __int8)(int)(try_ * 127.0f + 127.5f);
+    packedT.array[2] = (unsigned __int8)(int)(trz * 127.0f + 127.5f);
+    packedT.array[3] = 63;
+    vert->tangent = packedT;
+#endif
+}
 
 bool TensionUsage[4];
 float TensionBuffer[4][4000];
@@ -27,36 +159,15 @@ void __cdecl R_SkinXSurfaceWeight(
                 const DObjSkelMat *boneMatrix,
                 GfxPackedVertex *outVerts)
 {
-    float v5; // [esp+0h] [ebp-28h]
-    int i; // [esp+4h] [ebp-24h]
     unsigned int numVerts; // [esp+8h] [ebp-20h]
-    int tensionBufferStage; // [esp+Ch] [ebp-1Ch]
     unsigned int iVert; // [esp+10h] [ebp-18h]
     const unsigned __int16 *vertsBlend; // [esp+18h] [ebp-10h]
     const GfxPackedVertex *pverts; // [esp+1Ch] [ebp-Ch]
     int vertIndex; // [esp+20h] [ebp-8h]
-    float *vertsTension; // [esp+24h] [ebp-4h]
 
     vertIndex = 0;
     vertsBlend = vertexInfo->vertsBlend;
     numVerts = vertexInfo->vertCount[3] + vertexInfo->vertCount[2] + vertexInfo->vertCount[1] + vertexInfo->vertCount[0];
-    tensionBufferStage = -1;
-    vertsTension = 0;
-    if ( numVerts <= 0x3E8 && vertexInfo->tensionData && r_tension_enable->current.enabled )
-    {
-        Sys_EnterCriticalSection(CRITSECT_TENSION);
-        for ( i = 0; i < 4; ++i )
-        {
-            if ( !TensionUsage[i] )
-            {
-                TensionUsage[i] = 1;
-                tensionBufferStage = i;
-                vertsTension = TensionBuffer[i];
-                break;
-            }
-        }
-        Sys_LeaveCriticalSection(CRITSECT_TENSION);
-    }
     pverts = inVerts;
     if ( numVerts )
     {
@@ -66,8 +177,6 @@ void __cdecl R_SkinXSurfaceWeight(
             pverts = &inVerts[vertexInfo->vertCount[0]];
             vertIndex = vertexInfo->vertCount[0];
             vertsBlend += vertIndex;
-            if ( vertsTension )
-                vertsTension += 4 * vertexInfo->vertCount[0];
         }
         if ( vertexInfo->vertCount[1] )
         {
@@ -75,8 +184,6 @@ void __cdecl R_SkinXSurfaceWeight(
             pverts += vertexInfo->vertCount[1];
             vertIndex += vertexInfo->vertCount[1];
             vertsBlend += 3 * vertexInfo->vertCount[1];
-            if ( vertsTension )
-                vertsTension += 4 * vertexInfo->vertCount[1];
         }
         if ( vertexInfo->vertCount[2] )
         {
@@ -84,59 +191,74 @@ void __cdecl R_SkinXSurfaceWeight(
             pverts += vertexInfo->vertCount[2];
             vertIndex += vertexInfo->vertCount[2];
             vertsBlend += 5 * vertexInfo->vertCount[2];
-            if ( vertsTension )
-                vertsTension += 4 * vertexInfo->vertCount[2];
         }
         if ( vertexInfo->vertCount[3] )
         {
             R_SkinXSurfaceWeight3(pverts, vertsBlend, vertexInfo->vertCount[3], boneMatrix, &outVerts[vertIndex]);
-            if ( vertsTension )
-                vertsTension += 4 * vertexInfo->vertCount[3];
         }
-        if ( numVerts > 0x3E8 || !vertexInfo->tensionData || vertsTension )
-        {
-            if ( tensionBufferStage != -1 )
-            {
-                //BLOPS_NULLSUB();
-                Sys_EnterCriticalSection(CRITSECT_TENSION);
-                TensionUsage[tensionBufferStage] = 0;
-                Sys_LeaveCriticalSection(CRITSECT_TENSION);
-            }
-        }
-        else
+        if ( numVerts <= 0x3E8 && vertexInfo->tensionData && !r_tension_enable->current.enabled )
         {
             for ( iVert = 0; iVert < numVerts; ++iVert )
             {
-                if ( outVerts->binormalSign >= 0.0 )
-                    v5 = 1.0f;
-                else
-                    v5 = -1.0f;
-                outVerts->binormalSign = v5;
-                ++inVerts;
-                ++outVerts;
+                outVerts[iVert].binormalSign = outVerts[iVert].binormalSign >= 0.0f ? 1.0f : -1.0f;
             }
         }
     }
 }
 
-void __cdecl R_SkinXSurfaceWeight0(
-                const GfxPackedVertex *vertsIn,
-                const unsigned __int16 *vertexBlend,
-                int vertCount,
-                const DObjSkelMat *boneMatrix,
-                GfxPackedVertex *vertsOut)
-{
-    int vertIndex; // [esp+1Ch] [ebp-4h]
+#ifndef KISAK_RESTRICT
+#if defined(_MSC_VER)
+#define KISAK_RESTRICT __restrict
+#else
+#define KISAK_RESTRICT __restrict__
+#endif
+#endif
 
+void __cdecl R_SkinXSurfaceWeight0(
+                const GfxPackedVertex * KISAK_RESTRICT vertsIn,
+                const unsigned __int16 * KISAK_RESTRICT vertexBlend,
+                int vertCount,
+                const DObjSkelMat * KISAK_RESTRICT boneMatrix,
+                GfxPackedVertex * KISAK_RESTRICT vertsOut)
+{
+    int vertIndex;
+
+#ifndef NDEBUG
     if ( !vertsOut
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_model_skin.cpp", 1067, 0, "%s", "vertsOut") )
     {
         __debugbreak();
     }
+#endif
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    unsigned int lastOffset = ~0u;
+    float32x4_t r0 = vdupq_n_f32(0.0f), r1 = r0, r2 = r0, r3 = r0;
+    for ( vertIndex = 0; vertIndex < vertCount; ++vertIndex, ++vertsIn, ++vertexBlend, ++vertsOut )
+    {
+        const unsigned int off = *vertexBlend;
+        if ( off != lastOffset )
+        {
+            lastOffset = off;
+            const DObjSkelMat *mat = (const DObjSkelMat *)((const char *)boneMatrix + off);
+            r0 = vld1q_f32(mat->axis[0]);
+            r1 = vld1q_f32(mat->axis[1]);
+            r2 = vld1q_f32(mat->axis[2]);
+            r3 = vld1q_f32(mat->origin);
+        }
+        const float32x4_t pos = vsetq_lane_f32(
+            vertsIn->binormalSign,
+            vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(r3, r0, vertsIn->xyz[0]), r1, vertsIn->xyz[1]), r2, vertsIn->xyz[2]),
+            3);
+        vst1q_f32(vertsOut->xyz, pos);
+        MatrixTransformBasisWithRows(vertsIn->normal, vertsIn->tangent, r0, r1, r2, vertsOut);
+        vertsOut->color.packed = vertsIn->color.packed;
+        vertsOut->texCoord.packed = vertsIn->texCoord.packed;
+    }
+#else
     vertIndex = 0;
     while ( vertIndex < vertCount )
     {
-        MatrixTransformVertexAndBasis(
+        MatrixTransformVertexAndBasisInline(
             vertsIn->xyz,
             vertsIn->binormalSign,
             vertsIn->normal,
@@ -150,6 +272,7 @@ void __cdecl R_SkinXSurfaceWeight0(
         ++vertexBlend;
         ++vertsOut;
     }
+#endif
 }
 
 void __cdecl MatrixTransformVertexAndBasis(
@@ -160,114 +283,46 @@ void __cdecl MatrixTransformVertexAndBasis(
                 const DObjSkelMat *mat,
                 GfxPackedVertex *vert)
 {
-    PackedUnitVec v6; // [esp+0h] [ebp-78h]
-    float v7[3]; // [esp+1Ch] [ebp-5Ch] BYREF
-    PackedUnitVec v8; // [esp+28h] [ebp-50h]
-    PackedUnitVec v9; // [esp+30h] [ebp-48h]
-    PackedUnitVec v10; // [esp+34h] [ebp-44h]
-    PackedUnitVec v11; // [esp+38h] [ebp-40h]
-    float v12; // [esp+3Ch] [ebp-3Ch]
-    float v13; // [esp+40h] [ebp-38h]
-    int v14; // [esp+44h] [ebp-34h]
-    float out[3]; // [esp+4Ch] [ebp-2Ch] BYREF
-    PackedUnitVec in; // [esp+58h] [ebp-20h]
-    float rotated[3]; // [esp+60h] [ebp-18h]
-    float unpacked[3]; // [esp+6Ch] [ebp-Ch]
-
-    vert->xyz[0] = (float)((float)((float)(*offset * mat->axis[0][0]) + (float)(offset[1] * mat->axis[1][0]))
-                                             + (float)(offset[2] * mat->axis[2][0]))
-                             + mat->origin[0];
-    vert->xyz[1] = (float)((float)((float)(*offset * mat->axis[0][1]) + (float)(offset[1] * mat->axis[1][1]))
-                                             + (float)(offset[2] * mat->axis[2][1]))
-                             + mat->origin[1];
-    vert->xyz[2] = (float)((float)((float)(*offset * mat->axis[0][2]) + (float)(offset[1] * mat->axis[1][2]))
-                                             + (float)(offset[2] * mat->axis[2][2]))
-                             + mat->origin[2];
-    vert->binormalSign = binormalSign;
-    out[0] = *(float *)&normal.packed;
-    out[1] = *(float *)&normal.packed;
-    out[2] = *(float *)&normal.packed;
-    in.packed = normal.packed;
-    Vec3UnpackUnitVec(normal, out);
-    in.packed = 0;
-    unpacked[0] = out[0];
-    unpacked[1] = out[1];
-    unpacked[2] = out[2];
-    rotated[0] = (float)((float)(out[0] * mat->axis[0][0]) + (float)(out[1] * mat->axis[1][0]))
-                         + (float)(out[2] * mat->axis[2][0]);
-    rotated[1] = (float)((float)(out[0] * mat->axis[0][1]) + (float)(out[1] * mat->axis[1][1]))
-                         + (float)(out[2] * mat->axis[2][1]);
-    rotated[2] = (float)((float)(out[0] * mat->axis[0][2]) + (float)(out[1] * mat->axis[1][2]))
-                         + (float)(out[2] * mat->axis[2][2]);
-    v12 = rotated[1];
-    v13 = rotated[2];
-    v14 = 0;
-    v9.array[0] = (int)(float)((float)(rotated[0] * 127.0) + 127.5);
-    v9.array[1] = (int)(float)((float)(rotated[1] * 127.0) + 127.5);
-    v9.array[2] = (int)(float)((float)(rotated[2] * 127.0) + 127.5);
-    v9.array[3] = 63;
-    v10.packed = v9.packed;
-    v11.packed = v9.packed;
-    vert->normal = v9;
-    v7[0] = *(float *)&tangent.packed;
-    v7[1] = *(float *)&tangent.packed;
-    v7[2] = *(float *)&tangent.packed;
-    v8.packed = tangent.packed;
-    Vec3UnpackUnitVec(tangent, v7);
-    v8.packed = 0;
-    unpacked[0] = v7[0];
-    unpacked[1] = v7[1];
-    unpacked[2] = v7[2];
-    rotated[0] = (float)((float)(v7[0] * mat->axis[0][0]) + (float)(v7[1] * mat->axis[1][0]))
-                         + (float)(v7[2] * mat->axis[2][0]);
-    rotated[1] = (float)((float)(v7[0] * mat->axis[0][1]) + (float)(v7[1] * mat->axis[1][1]))
-                         + (float)(v7[2] * mat->axis[2][1]);
-    rotated[2] = (float)((float)(v7[0] * mat->axis[0][2]) + (float)(v7[1] * mat->axis[1][2]))
-                         + (float)(v7[2] * mat->axis[2][2]);
-    v6.array[0] = (int)(float)((float)(rotated[0] * 127.0) + 127.5);
-    v6.array[1] = (int)(float)((float)(rotated[1] * 127.0) + 127.5);
-    v6.array[2] = (int)(float)((float)(rotated[2] * 127.0) + 127.5);
-    v6.array[3] = 63;
-    vert->tangent = v6;
+    MatrixTransformVertexAndBasisInline(offset, binormalSign, normal, tangent, mat, vert);
 }
 
 void __cdecl R_SkinXSurfaceWeight1(
-                const GfxPackedVertex *vertsIn,
-                const unsigned __int16 *vertexBlend,
+                const GfxPackedVertex * __restrict__ vertsIn,
+                const unsigned __int16 * __restrict__ vertexBlend,
                 int vertCount,
-                const DObjSkelMat *boneMatrix,
-                GfxPackedVertex *vertsOut)
+                const DObjSkelMat * __restrict__ boneMatrix,
+                GfxPackedVertex * __restrict__ vertsOut)
 {
-    const float4 *matrix; // [esp+14h] [ebp-1Ch]
-    float offset[3]; // [esp+1Ch] [ebp-14h] BYREF
-    float boneWeight; // [esp+28h] [ebp-8h]
-    int vertIndex; // [esp+2Ch] [ebp-4h]
+    int vertIndex;
 
+#ifndef NDEBUG
     if ( !vertsOut
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_model_skin.cpp", 1100, 0, "%s", "vertsOut") )
     {
         __debugbreak();
     }
+#endif
     vertIndex = 0;
     while ( vertIndex < vertCount )
     {
-        MatrixTransformVertexAndBasis(
-            vertsIn->xyz,
-            vertsIn->binormalSign,
-            vertsIn->normal,
-            vertsIn->tangent,
-            (const DObjSkelMat *)((char *)boneMatrix + *vertexBlend),
-            vertsOut);
-        matrix = (const float4 *)((char *)boneMatrix + vertexBlend[1]);
-        boneWeight = (float)vertexBlend[2] * 0.000015258789;
-        R_TransformSkelMat(vertsIn->xyz, matrix, offset);
-        offset[0] = boneWeight * offset[0];
-        offset[1] = boneWeight * offset[1];
-        offset[2] = boneWeight * offset[2];
-        boneWeight = 1.0 - boneWeight;
-        vertsOut->xyz[0] = (float)(boneWeight * vertsOut->xyz[0]) + offset[0];
-        vertsOut->xyz[1] = (float)(boneWeight * vertsOut->xyz[1]) + offset[1];
-        vertsOut->xyz[2] = (float)(boneWeight * vertsOut->xyz[2]) + offset[2];
+        const DObjSkelMat *m0 = (const DObjSkelMat *)((const char *)boneMatrix + vertexBlend[0]);
+        const DObjSkelMat *m1 = (const DObjSkelMat *)((const char *)boneMatrix + vertexBlend[1]);
+        const float w1 = (float)vertexBlend[2] * (1.0f / 65536.0f);
+        const float w0 = 1.0f - w1;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+        const float32x4_t p0 = R_TransformSkelMatVec(vertsIn->xyz, m0);
+        const float32x4_t p1 = R_TransformSkelMatVec(vertsIn->xyz, m1);
+        const float32x4_t pos = vsetq_lane_f32(vertsIn->binormalSign, vfmaq_n_f32(vmulq_n_f32(p0, w0), p1, w1), 3);
+        vst1q_f32(vertsOut->xyz, pos);
+        MatrixTransformBasisOnlyInline(vertsIn->normal, vertsIn->tangent, m0, vertsOut);
+#else
+        float offset[3];
+        MatrixTransformVertexAndBasisInline(vertsIn->xyz, vertsIn->binormalSign, vertsIn->normal, vertsIn->tangent, m0, vertsOut);
+        R_TransformSkelMatFast(vertsIn->xyz, m1, offset);
+        vertsOut->xyz[0] = w0 * vertsOut->xyz[0] + w1 * offset[0];
+        vertsOut->xyz[1] = w0 * vertsOut->xyz[1] + w1 * offset[1];
+        vertsOut->xyz[2] = w0 * vertsOut->xyz[2] + w1 * offset[2];
+#endif
         vertsOut->color.packed = vertsIn->color.packed;
         vertsOut->texCoord.packed = vertsIn->texCoord.packed;
         ++vertIndex;
@@ -278,52 +333,48 @@ void __cdecl R_SkinXSurfaceWeight1(
 }
 
 void __cdecl R_SkinXSurfaceWeight2(
-                const GfxPackedVertex *vertsIn,
-                const unsigned __int16 *vertexBlend,
+                const GfxPackedVertex * __restrict__ vertsIn,
+                const unsigned __int16 * __restrict__ vertexBlend,
                 int vertCount,
-                const DObjSkelMat *boneMatrix,
-                GfxPackedVertex *vertsOut)
+                const DObjSkelMat * __restrict__ boneMatrix,
+                GfxPackedVertex * __restrict__ vertsOut)
 {
-    const float4 *matrix; // [esp+14h] [ebp-2Ch]
-    const float4 *matrixa; // [esp+14h] [ebp-2Ch]
-    float offset[3]; // [esp+1Ch] [ebp-24h] BYREF
-    float boneWeight; // [esp+28h] [ebp-18h]
-    float totalOffset[3]; // [esp+2Ch] [ebp-14h] BYREF
-    int vertIndex; // [esp+38h] [ebp-8h]
-    float totalBoneWeight; // [esp+3Ch] [ebp-4h]
+    int vertIndex;
 
+#ifndef NDEBUG
     if ( !vertsOut
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_model_skin.cpp", 1152, 0, "%s", "vertsOut") )
     {
         __debugbreak();
     }
+#endif
     vertIndex = 0;
     while ( vertIndex < vertCount )
     {
-        MatrixTransformVertexAndBasis(
-            vertsIn->xyz,
-            vertsIn->binormalSign,
-            vertsIn->normal,
-            vertsIn->tangent,
-            (const DObjSkelMat *)((char *)boneMatrix + *vertexBlend),
-            vertsOut);
-        matrix = (const float4 *)((char *)boneMatrix + vertexBlend[1]);
-        totalBoneWeight = (float)vertexBlend[2] * 0.000015258789;
-        R_TransformSkelMat(vertsIn->xyz, matrix, totalOffset);
-        totalOffset[0] = totalBoneWeight * totalOffset[0];
-        totalOffset[1] = totalBoneWeight * totalOffset[1];
-        totalOffset[2] = totalBoneWeight * totalOffset[2];
-        matrixa = (const float4 *)((char *)boneMatrix + vertexBlend[3]);
-        boneWeight = (float)vertexBlend[4] * 0.000015258789;
-        totalBoneWeight = totalBoneWeight + boneWeight;
-        R_TransformSkelMat(vertsIn->xyz, matrixa, offset);
-        totalOffset[0] = (float)(boneWeight * offset[0]) + totalOffset[0];
-        totalOffset[1] = (float)(boneWeight * offset[1]) + totalOffset[1];
-        totalOffset[2] = (float)(boneWeight * offset[2]) + totalOffset[2];
-        boneWeight = 1.0 - totalBoneWeight;
-        vertsOut->xyz[0] = (float)((float)(1.0 - totalBoneWeight) * vertsOut->xyz[0]) + totalOffset[0];
-        vertsOut->xyz[1] = (float)(boneWeight * vertsOut->xyz[1]) + totalOffset[1];
-        vertsOut->xyz[2] = (float)(boneWeight * vertsOut->xyz[2]) + totalOffset[2];
+        const DObjSkelMat *m0 = (const DObjSkelMat *)((const char *)boneMatrix + vertexBlend[0]);
+        const DObjSkelMat *m1 = (const DObjSkelMat *)((const char *)boneMatrix + vertexBlend[1]);
+        const DObjSkelMat *m2 = (const DObjSkelMat *)((const char *)boneMatrix + vertexBlend[3]);
+        const float w1 = (float)vertexBlend[2] * (1.0f / 65536.0f);
+        const float w2 = (float)vertexBlend[4] * (1.0f / 65536.0f);
+        const float w0 = 1.0f - (w1 + w2);
+#if defined(__aarch64__) && !defined(_MSC_VER)
+        const float32x4_t p0 = R_TransformSkelMatVec(vertsIn->xyz, m0);
+        const float32x4_t p1 = R_TransformSkelMatVec(vertsIn->xyz, m1);
+        const float32x4_t p2 = R_TransformSkelMatVec(vertsIn->xyz, m2);
+        const float32x4_t sum = vfmaq_n_f32(vfmaq_n_f32(vmulq_n_f32(p0, w0), p1, w1), p2, w2);
+        vst1q_f32(vertsOut->xyz, vsetq_lane_f32(vertsIn->binormalSign, sum, 3));
+        MatrixTransformBasisOnlyInline(vertsIn->normal, vertsIn->tangent, m0, vertsOut);
+#else
+        float totalOffset[3], offset[3];
+        MatrixTransformVertexAndBasisInline(vertsIn->xyz, vertsIn->binormalSign, vertsIn->normal, vertsIn->tangent, m0, vertsOut);
+        R_TransformSkelMatFast(vertsIn->xyz, m1, totalOffset);
+        totalOffset[0] *= w1; totalOffset[1] *= w1; totalOffset[2] *= w1;
+        R_TransformSkelMatFast(vertsIn->xyz, m2, offset);
+        totalOffset[0] += w2 * offset[0]; totalOffset[1] += w2 * offset[1]; totalOffset[2] += w2 * offset[2];
+        vertsOut->xyz[0] = w0 * vertsOut->xyz[0] + totalOffset[0];
+        vertsOut->xyz[1] = w0 * vertsOut->xyz[1] + totalOffset[1];
+        vertsOut->xyz[2] = w0 * vertsOut->xyz[2] + totalOffset[2];
+#endif
         vertsOut->color.packed = vertsIn->color.packed;
         vertsOut->texCoord.packed = vertsIn->texCoord.packed;
         ++vertIndex;
@@ -334,60 +385,53 @@ void __cdecl R_SkinXSurfaceWeight2(
 }
 
 void __cdecl R_SkinXSurfaceWeight3(
-                const GfxPackedVertex *vertsIn,
-                const unsigned __int16 *vertexBlend,
+                const GfxPackedVertex * __restrict__ vertsIn,
+                const unsigned __int16 * __restrict__ vertexBlend,
                 int vertCount,
-                const DObjSkelMat *boneMatrix,
-                GfxPackedVertex *vertsOut)
+                const DObjSkelMat * __restrict__ boneMatrix,
+                GfxPackedVertex * __restrict__ vertsOut)
 {
-    const float4 *matrix; // [esp+14h] [ebp-2Ch]
-    const float4 *matrixa; // [esp+14h] [ebp-2Ch]
-    const float4 *matrixb; // [esp+14h] [ebp-2Ch]
-    float offset[3]; // [esp+1Ch] [ebp-24h] BYREF
-    float boneWeight; // [esp+28h] [ebp-18h]
-    float totalOffset[3]; // [esp+2Ch] [ebp-14h] BYREF
-    int vertIndex; // [esp+38h] [ebp-8h]
-    float totalBoneWeight; // [esp+3Ch] [ebp-4h]
+    int vertIndex;
 
+#ifndef NDEBUG
     if ( !vertsOut
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_model_skin.cpp", 1220, 0, "%s", "vertsOut") )
     {
         __debugbreak();
     }
+#endif
     vertIndex = 0;
     while ( vertIndex < vertCount )
     {
-        MatrixTransformVertexAndBasis(
-            vertsIn->xyz,
-            vertsIn->binormalSign,
-            vertsIn->normal,
-            vertsIn->tangent,
-            (const DObjSkelMat *)((char *)boneMatrix + *vertexBlend),
-            vertsOut);
-        matrix = (const float4 *)((char *)boneMatrix + vertexBlend[1]);
-        totalBoneWeight = (float)vertexBlend[2] * 0.000015258789;
-        R_TransformSkelMat(vertsIn->xyz, matrix, totalOffset);
-        totalOffset[0] = totalBoneWeight * totalOffset[0];
-        totalOffset[1] = totalBoneWeight * totalOffset[1];
-        totalOffset[2] = totalBoneWeight * totalOffset[2];
-        matrixa = (const float4 *)((char *)boneMatrix + vertexBlend[3]);
-        boneWeight = (float)vertexBlend[4] * 0.000015258789;
-        totalBoneWeight = totalBoneWeight + boneWeight;
-        R_TransformSkelMat(vertsIn->xyz, matrixa, offset);
-        totalOffset[0] = (float)(boneWeight * offset[0]) + totalOffset[0];
-        totalOffset[1] = (float)(boneWeight * offset[1]) + totalOffset[1];
-        totalOffset[2] = (float)(boneWeight * offset[2]) + totalOffset[2];
-        matrixb = (const float4 *)((char *)boneMatrix + vertexBlend[5]);
-        boneWeight = (float)vertexBlend[6] * 0.000015258789;
-        totalBoneWeight = totalBoneWeight + boneWeight;
-        R_TransformSkelMat(vertsIn->xyz, matrixb, offset);
-        totalOffset[0] = (float)(boneWeight * offset[0]) + totalOffset[0];
-        totalOffset[1] = (float)(boneWeight * offset[1]) + totalOffset[1];
-        totalOffset[2] = (float)(boneWeight * offset[2]) + totalOffset[2];
-        boneWeight = 1.0 - totalBoneWeight;
-        vertsOut->xyz[0] = (float)((float)(1.0 - totalBoneWeight) * vertsOut->xyz[0]) + totalOffset[0];
-        vertsOut->xyz[1] = (float)(boneWeight * vertsOut->xyz[1]) + totalOffset[1];
-        vertsOut->xyz[2] = (float)(boneWeight * vertsOut->xyz[2]) + totalOffset[2];
+        const DObjSkelMat *m0 = (const DObjSkelMat *)((const char *)boneMatrix + vertexBlend[0]);
+        const DObjSkelMat *m1 = (const DObjSkelMat *)((const char *)boneMatrix + vertexBlend[1]);
+        const DObjSkelMat *m2 = (const DObjSkelMat *)((const char *)boneMatrix + vertexBlend[3]);
+        const DObjSkelMat *m3 = (const DObjSkelMat *)((const char *)boneMatrix + vertexBlend[5]);
+        const float w1 = (float)vertexBlend[2] * (1.0f / 65536.0f);
+        const float w2 = (float)vertexBlend[4] * (1.0f / 65536.0f);
+        const float w3 = (float)vertexBlend[6] * (1.0f / 65536.0f);
+        const float w0 = 1.0f - (w1 + w2 + w3);
+#if defined(__aarch64__) && !defined(_MSC_VER)
+        const float32x4_t p0 = R_TransformSkelMatVec(vertsIn->xyz, m0);
+        const float32x4_t p1 = R_TransformSkelMatVec(vertsIn->xyz, m1);
+        const float32x4_t p2 = R_TransformSkelMatVec(vertsIn->xyz, m2);
+        const float32x4_t p3 = R_TransformSkelMatVec(vertsIn->xyz, m3);
+        const float32x4_t sum = vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(vmulq_n_f32(p0, w0), p1, w1), p2, w2), p3, w3);
+        vst1q_f32(vertsOut->xyz, vsetq_lane_f32(vertsIn->binormalSign, sum, 3));
+        MatrixTransformBasisOnlyInline(vertsIn->normal, vertsIn->tangent, m0, vertsOut);
+#else
+        float totalOffset[3], offset[3];
+        MatrixTransformVertexAndBasisInline(vertsIn->xyz, vertsIn->binormalSign, vertsIn->normal, vertsIn->tangent, m0, vertsOut);
+        R_TransformSkelMatFast(vertsIn->xyz, m1, totalOffset);
+        totalOffset[0] *= w1; totalOffset[1] *= w1; totalOffset[2] *= w1;
+        R_TransformSkelMatFast(vertsIn->xyz, m2, offset);
+        totalOffset[0] += w2 * offset[0]; totalOffset[1] += w2 * offset[1]; totalOffset[2] += w2 * offset[2];
+        R_TransformSkelMatFast(vertsIn->xyz, m3, offset);
+        totalOffset[0] += w3 * offset[0]; totalOffset[1] += w3 * offset[1]; totalOffset[2] += w3 * offset[2];
+        vertsOut->xyz[0] = w0 * vertsOut->xyz[0] + totalOffset[0];
+        vertsOut->xyz[1] = w0 * vertsOut->xyz[1] + totalOffset[1];
+        vertsOut->xyz[2] = w0 * vertsOut->xyz[2] + totalOffset[2];
+#endif
         vertsOut->color.packed = vertsIn->color.packed;
         vertsOut->texCoord.packed = vertsIn->texCoord.packed;
         ++vertIndex;
@@ -442,15 +486,33 @@ void __cdecl R_SkinXSurfaceRigid(
     {
         vertList = &surf->vertList[i];
         vertCount = vertList->vertCount;
-        bone = (const DObjSkelMat *)((char *)boneMatrix + vertList->boneOffset);
+        bone = (const DObjSkelMat *)((const char *)boneMatrix + vertList->boneOffset);
+#if defined(__aarch64__) && !defined(_MSC_VER)
+        const float32x4_t r0 = vld1q_f32(bone->axis[0]);
+        const float32x4_t r1 = vld1q_f32(bone->axis[1]);
+        const float32x4_t r2 = vld1q_f32(bone->axis[2]);
+        const float32x4_t r3 = vld1q_f32(bone->origin);
+        for ( vertIndex = 0; vertIndex < vertCount; ++vertIndex, ++v, ++vertex )
+        {
+            const float32x4_t pos = vsetq_lane_f32(
+                v->binormalSign,
+                vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(r3, r0, v->xyz[0]), r1, v->xyz[1]), r2, v->xyz[2]),
+                3);
+            vst1q_f32(vertex->xyz, pos);
+            MatrixTransformBasisWithRows(v->normal, v->tangent, r0, r1, r2, vertex);
+            vertex->color.packed = v->color.packed;
+            vertex->texCoord.packed = v->texCoord.packed;
+        }
+#else
         for ( vertIndex = 0; vertIndex < vertCount; ++vertIndex )
         {
-            MatrixTransformVertexAndBasis(v->xyz, v->binormalSign, v->normal, v->tangent, bone, vertex);
+            MatrixTransformVertexAndBasisInline(v->xyz, v->binormalSign, v->normal, v->tangent, bone, vertex);
             vertex->color.packed = v->color.packed;
             vertex->texCoord.packed = v->texCoord.packed;
             ++v;
             ++vertex;
         }
+#endif
     }
     if ( vertex - vertices != totalVertCount
         && !Assert_MyHandler(
@@ -1296,8 +1358,29 @@ void R_SkinXModelCmd(SkinXModelCmd *data)
     //    _m_empty();
 }
 
-void __cdecl R_MultiplySkelMat(const DObjSkelMat *mat0, const DObjSkelMat *mat1, DObjSkelMat *out)
+void __cdecl R_MultiplySkelMat(const DObjSkelMat * KISAK_RESTRICT mat0, const DObjSkelMat * KISAK_RESTRICT mat1, DObjSkelMat * KISAK_RESTRICT out)
 {
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t b0 = vld1q_f32(mat1->axis[0]);
+    const float32x4_t b1 = vld1q_f32(mat1->axis[1]);
+    const float32x4_t b2 = vld1q_f32(mat1->axis[2]);
+    const float32x4_t b3 = vld1q_f32(mat1->origin);
+    for ( int r = 0; r < 3; ++r )
+    {
+        const float32x4_t a = vld1q_f32(mat0->axis[r]);
+        float32x4_t res = vmulq_laneq_f32(b0, a, 0);
+        res = vfmaq_laneq_f32(res, b1, a, 1);
+        res = vfmaq_laneq_f32(res, b2, a, 2);
+        vst1q_f32(out->axis[r], res);
+    }
+    {
+        const float32x4_t a = vld1q_f32(mat0->origin);
+        float32x4_t res = vfmaq_laneq_f32(b3, b0, a, 0);
+        res = vfmaq_laneq_f32(res, b1, a, 1);
+        res = vfmaq_laneq_f32(res, b2, a, 2);
+        vst1q_f32(out->origin, res);
+    }
+#else
     out->axis[0][0] = (float)((float)(mat0->axis[0][0] * mat1->axis[0][0]) + (float)(mat0->axis[0][1] * mat1->axis[1][0]))
                                     + (float)(mat0->axis[0][2] * mat1->axis[2][0]);
     out->axis[0][1] = (float)((float)(mat0->axis[0][0] * mat1->axis[0][1]) + (float)(mat0->axis[0][1] * mat1->axis[1][1]))
@@ -1328,6 +1411,7 @@ void __cdecl R_MultiplySkelMat(const DObjSkelMat *mat0, const DObjSkelMat *mat1,
                                                                  + (float)(mat0->origin[1] * mat1->axis[1][2]))
                                                  + (float)(mat0->origin[2] * mat1->axis[2][2]))
                                  + mat1->origin[2];
+#endif
 }
 
 #ifdef KISAK_SSE_SKINNING

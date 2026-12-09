@@ -185,6 +185,7 @@ unsigned int __cdecl SND_CommandPush(snd_command *cmd)
 
 const snd_command *__cdecl SND_CommandPeek()
 {
+#ifndef NDEBUG
     if ( !g_snd.command_init
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_public_async_q.cpp",
@@ -215,6 +216,7 @@ const snd_command *__cdecl SND_CommandPeek()
     {
         __debugbreak();
     }
+#endif
     if ( g_snd.command_q_tail == SND_LoadAcquire(g_snd.command_q_head) )
         return 0;
     else
@@ -223,6 +225,7 @@ const snd_command *__cdecl SND_CommandPeek()
 
 void __cdecl SND_CommandPop()
 {
+#ifndef NDEBUG
     if (!g_snd.command_init
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_public_async_q.cpp",
@@ -273,6 +276,7 @@ void __cdecl SND_CommandPop()
     {
         __debugbreak();
     }
+#endif
     SND_StoreRelease(g_snd.command_q[g_snd.command_q_tail]->type, SND_COMMAND_NOP);
     g_snd.command_q[g_snd.command_q_tail] = 0;
     SND_StoreRelease(g_snd.command_q_tail, (unsigned int)SND_NextCommandIndex(g_snd.command_q_tail));
@@ -340,7 +344,8 @@ void __cdecl SND_CommandProcess(const snd_command *cmd)
                 (float*)cmd->context.play.position,
                 cmd->context.play.direction,
                 cmd->context.play.notify != 0,
-                cmd->context.play.playback);
+                cmd->context.play.playback,
+                cmd->context.play.timeshiftMs);
             //if ( g_DXDeviceThread == GetCurrentThreadId() )
                 goto LABEL_65;
             break;

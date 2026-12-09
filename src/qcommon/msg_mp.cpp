@@ -2866,8 +2866,7 @@ void __cdecl MSG_GotoBookmark(msg_t *msg, const msg_bookmark_t *bookmark)
 
 void __cdecl MSG_WriteBits(msg_t *msg, int value, unsigned int bits)
 {
-    int bit; // [esp+4h] [ebp-4h]
-
+#ifndef NDEBUG
     if ( bits > 0x20
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg_mp.cpp", 277, 0, "%s", "(unsigned)bits <= 32") )
     {
@@ -2878,31 +2877,35 @@ void __cdecl MSG_WriteBits(msg_t *msg, int value, unsigned int bits)
     {
         __debugbreak();
     }
+#endif
     if ( msg->maxsize - msg->cursize >= 4 )
     {
+        unsigned int uval = static_cast<unsigned int>(value);
 #ifdef KISAK_SP
         unsigned int wholeBits = bits & ~7u;
         bits &= 7u;
 #endif
         while ( bits )
         {
-            --bits;
-            bit = msg->bit & 7;
+            unsigned int bit = static_cast<unsigned int>(msg->bit) & 7u;
             if ( !bit )
             {
                 msg->bit = 8 * msg->cursize;
                 msg->data[msg->cursize++] = 0;
             }
-            if ( (value & 1) != 0 )
-                msg->data[msg->bit >> 3] |= 1 << bit;
-            ++msg->bit;
-            value >>= 1;
+            unsigned int avail = 8u - bit;
+            unsigned int take = bits < avail ? bits : avail;
+            unsigned int mask = (1u << take) - 1u;
+            msg->data[msg->bit >> 3] |= static_cast<unsigned __int8>((uval & mask) << bit);
+            msg->bit += static_cast<int>(take);
+            uval >>= take;
+            bits -= take;
         }
 #ifdef KISAK_SP
         while (wholeBits)
         {
-            msg->data[msg->cursize++] = (unsigned char)value;
-            value >>= 8;
+            msg->data[msg->cursize++] = static_cast<unsigned char>(uval);
+            uval >>= 8;
             wholeBits -= 8;
         }
 #endif
@@ -2915,11 +2918,13 @@ void __cdecl MSG_WriteBits(msg_t *msg, int value, unsigned int bits)
 
 void __cdecl MSG_WriteBit0(msg_t *msg)
 {
+#ifndef NDEBUG
     if ( msg->readOnly )
     {
         if ( !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg_mp.cpp", 309, 0, "%s", "!msg->readOnly") )
             __debugbreak();
     }
+#endif
     if ( (msg->bit & 7) == 0 )
     {
         if ( msg->cursize >= msg->maxsize )
@@ -2937,11 +2942,13 @@ void __cdecl MSG_WriteBit1(msg_t *msg)
 {
     int bit; // [esp+4h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( msg->readOnly )
     {
         if ( !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg_mp.cpp", 332, 0, "%s", "!msg->readOnly") )
             __debugbreak();
     }
+#endif
     bit = msg->bit & 7;
     if ( !bit )
     {
@@ -2958,39 +2965,46 @@ void __cdecl MSG_WriteBit1(msg_t *msg)
 
 int __cdecl MSG_ReadBits(msg_t *msg, unsigned int bits)
 {
-    unsigned int bit; // [esp+0h] [ebp-Ch]
-    int value; // [esp+8h] [ebp-4h]
-
+#ifndef NDEBUG
     iassert((unsigned)bits <= 32);
+#endif
 
-    value = 0;
+    unsigned int uval = 0;
+    unsigned int shift = 0;
 
 #ifdef KISAK_SP
     unsigned int partialBits = bits & 7u;
 #else
     unsigned int partialBits = bits;
 #endif
-    for (int i = 0; i < partialBits; ++i)
+    unsigned int rem = partialBits;
+    while ( rem )
     {
-        bit = msg->bit & 7;
-        if (!bit)
+        unsigned int bit = static_cast<unsigned int>(msg->bit) & 7u;
+        if ( !bit )
         {
-            if (msg->readcount >= msg->splitSize + msg->cursize)
+            if ( msg->readcount >= msg->splitSize + msg->cursize )
             {
                 msg->overflowed = 1;
                 return -1;
             }
             msg->bit = 8 * msg->readcount++;
         }
-        value |= ((MSG_GetByte(msg, msg->bit / 8) >> bit) & 1) << i;
-        ++msg->bit;
+        unsigned int avail = 8u - bit;
+        unsigned int take = rem < avail ? rem : avail;
+        unsigned int mask = (1u << take) - 1u;
+        unsigned int byteVal = static_cast<unsigned int>(MSG_GetByte(msg, msg->bit >> 3));
+        uval |= ((byteVal >> bit) & mask) << shift;
+        msg->bit += static_cast<int>(take);
+        shift += take;
+        rem -= take;
     }
 
 #ifdef KISAK_SP
     for (unsigned int i = partialBits; i < bits; i += 8)
-        value |= (unsigned int)MSG_ReadByte(msg) << i;
+        uval |= static_cast<unsigned int>(MSG_ReadByte(msg)) << i;
 #endif
-    return value;
+    return static_cast<int>(uval);
 }
 
 int __cdecl MSG_GetByte(msg_t *msg, int where)
@@ -2998,7 +3012,9 @@ int __cdecl MSG_GetByte(msg_t *msg, int where)
     if ( where < msg->cursize )
         return msg->data[where];
 
+#ifndef NDEBUG
     iassert(msg->splitData);
+#endif
 
     return msg->splitData[where - msg->cursize];
 }

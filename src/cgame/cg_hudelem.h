@@ -80,7 +80,11 @@ void __cdecl CG_Draw2dHudElemList(
 void __cdecl DrawSingleHudElem2d(int localClientNum, const hudelem_s *elem);
 void __cdecl GetHudElemInfo(int localClientNum, const hudelem_s *elem, cg_hudelem_t *cghe, char *hudElemString);
 void __cdecl SafeTranslateHudElemString(int localClientNum, int index, char *hudElemString);
-double __cdecl HudElemStringWidth(const char *string, const hudelem_s *elem, const cg_hudelem_t *cghe);
+double __cdecl HudElemStringWidth(
+                const ScreenPlacement *scrPlace,
+                const char *string,
+                const hudelem_s *elem,
+                const cg_hudelem_t *cghe);
 char *__cdecl HudElemTimerString(const hudelem_s *elem, int timeNow);
 int __cdecl GetHudElemTime(const hudelem_s *elem, int timeNow);
 char *__cdecl HudElemTenthsTimerString(const hudelem_s *elem, int timeNow);
@@ -112,7 +116,11 @@ void __cdecl GetHudElemOrg(
 double __cdecl AlignHudElemX(int alignOrg, float x, float width);
 double __cdecl AlignHudElemY(int alignOrg, float y, float height);
 double __cdecl HudElemMovementFrac(const hudelem_s *elem, int timeNow);
-void __cdecl ConsolidateHudElemText(const hudelem_s *elem, cg_hudelem_t *cghe, char *hudElemString);
+void __cdecl ConsolidateHudElemText(
+                const ScreenPlacement *scrPlace,
+                const hudelem_s *elem,
+                cg_hudelem_t *cghe,
+                char *hudElemString);
 void __cdecl CopyStringToHudElemString(char *string, char *hudElemString);
 void __cdecl HudElemColorToVec4(const hudelem_color_t *hudElemColor, float *resultColor);
 void __cdecl DrawHudElemString(

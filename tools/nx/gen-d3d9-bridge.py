@@ -93,17 +93,25 @@ for cls, body in classes:
         if ret == 'void':
             lines += ['    ' + call + ';']
         elif ret == 'HRESULT':
-            lines += ['    HRESULT result = ' + call + ';']
-            if output:
-                base, name = output
-                lines += [f'    if ({name}) *{name} = nullptr;',
-                          f'    if (SUCCEEDED(result) && nativeResult) result = wrap(nativeResult, {name});']
             if method == 'CreateDevice':
                 post += ['if (SUCCEEDED(result) && device && *device) onDeviceCreated(unwrap<::IDirect3DDevice9>(*device), pp);']
-            if method.startswith(('Create', 'Draw', 'Lock', 'Unlock', 'Update')) or method in ('Reset', 'Present', 'GetData'):
-                post += [f'reportFailure("{cls}::{method}", result);']
-            lines += ['    ' + v for v in post]
-            lines += ['    return result;']
+            # Hot per-draw state/draw methods without post-work tail-call directly
+            # into the native COM vtable (zero stack frame overhead per D3D9 call).
+            is_hot_draw = method.startswith('Draw') and not output
+            if is_hot_draw:
+                lines += ['    return ' + call + ';']
+            elif not output and not post and not (method.startswith(('Create', 'Lock', 'Unlock', 'Update')) or method in ('Reset', 'Present', 'GetData')):
+                lines += ['    return ' + call + ';']
+            else:
+                lines += ['    HRESULT result = ' + call + ';']
+                if output:
+                    base, name = output
+                    lines += [f'    if ({name}) *{name} = nullptr;',
+                              f'    if (SUCCEEDED(result) && nativeResult) result = wrap(nativeResult, {name});']
+                if method.startswith(('Create', 'Lock', 'Unlock', 'Update')) or method in ('Reset', 'Present', 'GetData'):
+                    post += [f'reportFailure("{cls}::{method}", result);']
+                lines += ['    ' + v for v in post]
+                lines += ['    return result;']
         else:
             lines += ['    return ' + (f'reinterpret_cast<HMONITOR>({call})' if ret == 'HMONITOR' else call) + ';']
         lines += ['}', '']

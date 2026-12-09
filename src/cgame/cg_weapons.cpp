@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include "cg_spawn.h"
 #include "cg_weapons.h"
@@ -216,6 +217,10 @@ void __cdecl CG_ResetWeaponAnimTrees(int localClientNum, const playerState_s *ps
     }
 }
 
+#if defined(KISAK_SP) && defined(KISAK_NX)
+constexpr int restoredWeaponPhaseView = 2;
+#endif
+
 void __cdecl StartWeaponAnim(
                 int localClientNum,
                 unsigned int weaponNum,
@@ -253,6 +258,39 @@ void __cdecl StartWeaponAnim(
     rate = GetWeaponAnimRate(localClientNum, weapVariantDef, anims, animIndex);
     if ( newPlayerstate )
         timeFrac = GetWeaponAnimTimeFrac(localClientNum, weapVariantDef, anims, animIndex);
+#if defined(KISAK_SP) && defined(KISAK_NX)
+    if (newPlayerstate == restoredWeaponPhaseView)
+    {
+        const auto *ps = CG_GetPredictedPlayerState(localClientNum);
+        const bool entering = ps->weaponstate == WEAPON_SPRINT_RAISE && (animIndex == 25 || animIndex == 28);
+        const bool exiting = ps->weaponstate == WEAPON_SPRINT_DROP && (animIndex == 27 || animIndex == 30);
+        float duration = entering ? static_cast<float>(weapDef->sprintInTime) : static_cast<float>(weapDef->sprintOutTime);
+        if (exiting && (ps->perks[1] & 0x4000))
+            duration *= perk_sprintRecoveryMultiplier->current.value;
+        if ((entering || exiting) && duration > 0)
+            timeFrac = std::clamp(1.0f - ps->weaponTime / duration, 0.0f, 1.0f);
+        if (ps->weaponstate == WEAPON_FIRING && (animIndex == 3 || animIndex == 5 || animIndex == 42 || animIndex == 43))
+        {
+            const auto fireType = weapDef->fireType;
+            const int lastShotThreshold = fireType >= WEAPON_FIRETYPE_BURSTFIRE2 && fireType <= WEAPON_FIRETYPE_BURSTFIRE4
+                ? fireType - WEAPON_FIRETYPE_BURSTFIRE2 + 2 : 1;
+            const int fireTime = BG_GetAmmoInClip(ps, weaponNum) < lastShotThreshold && weapDef->iLastFireTime
+                ? weapDef->iLastFireTime : weapDef->iFireTime;
+            const int length = XAnimGetLengthMsec(anims, animIndex);
+            if (length > 0)
+                timeFrac = std::clamp(static_cast<float>(fireTime - ps->weaponTime) / length, 0.0f, 1.0f);
+        }
+        if (weapDef->bDualWield && weapDef->dualWieldWeaponIndex && ps->weaponstateLeft == WEAPON_FIRING
+            && (animIndex == 58 || animIndex == 59))
+        {
+            const auto *left = BG_GetWeaponDef(weapDef->dualWieldWeaponIndex);
+            const int fireTime = animIndex == 59 && left->iLastFireTime ? left->iLastFireTime : left->iFireTime;
+            const int length = XAnimGetLengthMsec(anims, animIndex);
+            if (length > 0)
+                timeFrac = std::clamp(static_cast<float>(fireTime - ps->weaponTimeLeft) / length, 0.0f, 1.0f);
+        }
+    }
+#endif
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 #ifdef KISAK_SP
     const unsigned int reloadLevel = (cgameGlob->predictedPlayerState.perks[0] >> 6) & 3u;
@@ -2869,6 +2907,58 @@ void __cdecl Anim_DrawTags(int localClientNum, int entityNum, int weaponNum, cpo
     }
 }
 
+#if defined(KISAK_SP) && defined(KISAK_NX)
+namespace {
+struct QueuedWeaponPhaseView {
+    int weapon;
+    int rightAnim;
+    int rightState;
+    int leftAnim;
+    int clientTime;
+};
+QueuedWeaponPhaseView queuedWeaponPhaseView{};
+}
+
+void CG_QueueZMSaverWeaponPhaseView_SP(int weapon, int rightAnim, int rightState, int leftAnim)
+{
+    const auto anim = rightAnim & ~0x400;
+    const auto left = leftAnim & ~0x400;
+    const bool rightValid = (rightAnim == -1 && (rightState == WEAPON_READY || rightState == WEAPON_FIRING || rightState == WEAPON_OFFHAND_START))
+        || (anim >= 15 && anim <= 20 && rightState >= WEAPON_RELOADING && rightState <= WEAPON_RELOAD_END)
+        || ((anim == 6 || anim == 9) && (rightState == WEAPON_RECHAMBERING || rightState == WEAPON_RECHAMBERING_POST_BOLT))
+        || ((anim == 2 || anim == 4 || anim == 7 || anim == 8) && rightState == WEAPON_FIRING)
+        || ((anim == 13 || anim == 14 || anim == 24 || anim == 26) && rightState == WEAPON_RAISING)
+        || ((anim == 12 || anim == 25) && rightState == WEAPON_DROPPING)
+        || ((anim == 23 || anim == 25) && rightState == WEAPON_DROPPING_QUICK)
+        || (anim == 21 && rightState == WEAPON_DROPPING_ALTSWITCH)
+        || (anim == 22 && rightState == WEAPON_RAISING_ALTSWITCH)
+        || ((anim == 10 || anim == 11) && (rightState == WEAPON_MELEE_INIT || rightState == WEAPON_MELEE_FIRE))
+        || (anim == 24 && rightState == WEAPON_MELEE_END)
+        || ((anim == 27 || anim == 30) && rightState == WEAPON_SPRINT_RAISE)
+        || ((anim == 28 || anim == 31) && rightState == WEAPON_SPRINT_LOOP)
+        || ((anim == 29 || anim == 32) && rightState == WEAPON_SPRINT_DROP)
+        || (anim == 36 && rightState == WEAPON_CONT_FIRE_IN)
+        || (anim == 37 && rightState == WEAPON_CONT_FIRE_LOOP)
+        || (anim == 38 && rightState == WEAPON_CONT_FIRE_OUT)
+        || ((anim == 45 || anim == 48) && rightState == WEAPON_DTP_IN)
+        || ((anim == 46 || anim == 49) && rightState == WEAPON_DTP_LOOP)
+        || ((anim == 47 || anim == 50) && rightState == WEAPON_DTP_OUT)
+        || (anim == 12 && rightState == WEAPON_SWIM_IN)
+        || (anim == 13 && rightState == WEAPON_SWIM_OUT)
+        || (anim == 33 && rightState == WEAPON_NIGHTVISION_WEAR)
+        || (anim == 34 && rightState == WEAPON_NIGHTVISION_REMOVE)
+        || ((anim == 12 || anim == 23) && rightState == WEAPON_OFFHAND_INIT)
+        || (anim == 39 && rightState == WEAPON_OFFHAND_PREPARE)
+        || (anim == 2 && (rightState == WEAPON_OFFHAND_HOLD || rightState == WEAPON_OFFHAND))
+        || ((anim == 24 || anim == 26) && rightState == WEAPON_OFFHAND_END);
+    const bool leftValid = leftAnim == -1 || left == 15 || left == 16 || left == 2 || left == 4
+        || left == 12 || left == 13 || left == 14 || left == 23 || left == 24 || left == 25 || left == 26
+        || left == 39 || (left >= 45 && left <= 50) || left == 66;
+    if (weapon > 0 && weapon < BG_GetNumWeapons() && (rightAnim != -1 || leftAnim != -1) && rightValid && leftValid)
+        queuedWeaponPhaseView = {weapon, rightAnim, rightState, leftAnim, CG_GetLocalClientGlobals(0)->time};
+}
+#endif
+
 void __cdecl CG_UpdateViewWeaponAnim(int localClientNum, int newPlayerstate)
 {
     unsigned __int8 weaponModel; // [esp+17h] [ebp-625h]
@@ -2910,6 +3000,35 @@ void __cdecl CG_UpdateViewWeaponAnim(int localClientNum, int newPlayerstate)
             {
                 __debugbreak();
             }
+#if defined(KISAK_SP) && defined(KISAK_NX)
+            if (!localClientNum && queuedWeaponPhaseView.weapon)
+            {
+                const auto &queued = queuedWeaponPhaseView;
+                const auto age = static_cast<int64_t>(cgameGlob->time) - queued.clientTime;
+                const auto reloadState = [](int state) {
+                    return state >= WEAPON_RELOADING && state <= WEAPON_RELOAD_END;
+                };
+                const bool matchingPhase = ps->weaponstate == queued.rightState
+                    || (queued.rightState == WEAPON_RECHAMBERING && ps->weaponstate == WEAPON_RECHAMBERING_POST_BOLT)
+                    || (queued.rightState == WEAPON_MELEE_INIT && ps->weaponstate == WEAPON_MELEE_FIRE)
+                    || (queued.rightState == WEAPON_OFFHAND_HOLD && ps->weaponstate == WEAPON_OFFHAND)
+                    || (reloadState(queued.rightState) && reloadState(ps->weaponstate));
+                const int leftAnim = queued.leftAnim & ~0x400;
+                const auto leftState = leftAnim == 2 || leftAnim == 4 ? WEAPON_FIRING
+                    : (leftAnim == 15 || leftAnim == 16) ? WEAPON_RELOADING
+                    : static_cast<weaponstate_t>(queued.rightState);
+                if (age < 0 || age > 1000)
+                    queuedWeaponPhaseView = {};
+                else if (weaponIndex == queued.weapon && matchingPhase
+                    && (queued.rightAnim == -1 || ps->weapAnim == queued.rightAnim)
+                    && (queued.leftAnim == -1 || (ps->weapAnimLeft == queued.leftAnim
+                        && ps->weaponstateLeft == leftState)))
+                {
+                    newPlayerstate = restoredWeaponPhaseView;
+                    queuedWeaponPhaseView = {};
+                }
+            }
+#endif
             WeaponRunXModelAnims(localClientNum, ps, viewModelInfo, newPlayerstate);
             if ( !Sys_IsMainThread()
                 && !Assert_MyHandler(
@@ -2933,6 +3052,10 @@ void __cdecl CG_UpdateViewWeaponAnim(int localClientNum, int newPlayerstate)
     }
     else
     {
+#if defined(KISAK_SP) && defined(KISAK_NX)
+        if (!localClientNum)
+            queuedWeaponPhaseView = {};
+#endif
         CG_ResetWeaponAnimTrees(localClientNum, ps, newPlayerstate);
         if ( Demo_IsPlaying() )
             cgameGlob->prevViewmodelWeapon = 0;
@@ -4478,7 +4601,7 @@ unsigned int __cdecl CG_GetLastWeaponForAlt(const cg_s *cgameGlob, const playerS
         return cgameGlob->lastWeaponForAlt[heldWeaponIndex];
 }
 
-unsigned int __cdecl CG_GetAltWeapon(const cg_s *cgameGlob, unsigned int weapIndex)
+static unsigned int CG_GetAltWeaponForPlayerState(const cg_s *cgameGlob, const playerState_s *ps, unsigned int weapIndex)
 {
     const WeaponVariantDef *weapVarDef; // eax
     const WeaponVariantDef *weapVariantDef; // [esp+0h] [ebp-Ch]
@@ -4491,7 +4614,7 @@ unsigned int __cdecl CG_GetAltWeapon(const cg_s *cgameGlob, unsigned int weapInd
         return weapVariantDef->altWeaponIndex;
     if ( Demo_IsPlaying() )
     {
-        if ( weapIndex != cgameGlob->predictedPlayerState.weapon
+        if ( weapIndex != ps->weapon
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\cgame\\cg_weapons.cpp",
                         5392,
@@ -4501,11 +4624,11 @@ unsigned int __cdecl CG_GetAltWeapon(const cg_s *cgameGlob, unsigned int weapInd
         {
             __debugbreak();
         }
-        return cgameGlob->predictedPlayerState.lastWeaponAltModeSwitch;
+        return ps->lastWeaponAltModeSwitch;
     }
-    else if ( (cgameGlob->predictedPlayerState.otherFlags & 2) != 0 || cgameGlob->inKillCam )
+    else if ( (ps->otherFlags & 2) != 0 || cgameGlob->inKillCam )
     {
-        if ( weapIndex != cgameGlob->predictedPlayerState.weapon
+        if ( weapIndex != ps->weapon
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\cgame\\cg_weapons.cpp",
                         5399,
@@ -4515,11 +4638,11 @@ unsigned int __cdecl CG_GetAltWeapon(const cg_s *cgameGlob, unsigned int weapInd
         {
             __debugbreak();
         }
-        return cgameGlob->predictedPlayerState.lastWeaponAltModeSwitch;
+        return ps->lastWeaponAltModeSwitch;
     }
     else
     {
-        lastWeaponForAlt = CG_GetLastWeaponForAlt(cgameGlob, &cgameGlob->predictedPlayerState, weapIndex);
+        lastWeaponForAlt = CG_GetLastWeaponForAlt(cgameGlob, ps, weapIndex);
         weapVarDef = BG_GetWeaponVariantDef(lastWeaponForAlt);
         if ( BG_GetWeaponDef(weapVarDef->altWeaponIndex) != weapDef
             && !Assert_MyHandler(
@@ -4533,6 +4656,11 @@ unsigned int __cdecl CG_GetAltWeapon(const cg_s *cgameGlob, unsigned int weapInd
         }
         return lastWeaponForAlt;
     }
+}
+
+unsigned int __cdecl CG_GetAltWeapon(const cg_s *cgameGlob, unsigned int weapIndex)
+{
+    return CG_GetAltWeaponForPlayerState(cgameGlob, &cgameGlob->predictedPlayerState, weapIndex);
 }
 
 unsigned int __cdecl CG_AltWeaponToggleIndex(int localClientNum, const cg_s *cgameGlob, unsigned int *primaryWeapon)
@@ -7527,7 +7655,10 @@ void __cdecl CG_SetupWeaponDef()
 #endif
 }
 
-unsigned int __cdecl ValidLatestPrimaryWeapIdx(const cg_s *cgameGlob, unsigned int weaponIndex)
+static unsigned int ValidLatestPrimaryWeapIdxForPlayerState(
+    const cg_s *cgameGlob,
+    const playerState_s *ps,
+    unsigned int weaponIndex)
 {
     const WeaponDef *weapDef; // [esp+0h] [ebp-4h]
 
@@ -7539,11 +7670,16 @@ unsigned int __cdecl ValidLatestPrimaryWeapIdx(const cg_s *cgameGlob, unsigned i
     if ( weapDef->inventoryType == WEAPINVENTORY_PRIMARY )
         return weaponIndex;
     if ( weapDef->inventoryType == WEAPINVENTORY_ALTMODE )
-        weaponIndex = CG_GetAltWeapon(cgameGlob, weaponIndex);
+        weaponIndex = CG_GetAltWeaponForPlayerState(cgameGlob, ps, weaponIndex);
     if ( BG_GetWeaponDef(weaponIndex)->inventoryType )
         return 0;
     else
         return weaponIndex;
+}
+
+unsigned int __cdecl ValidLatestPrimaryWeapIdx(const cg_s *cgameGlob, unsigned int weaponIndex)
+{
+    return ValidLatestPrimaryWeapIdxForPlayerState(cgameGlob, &cgameGlob->predictedPlayerState, weaponIndex);
 }
 
 char __cdecl CG_SetLastWeaponForAlt(
@@ -7611,7 +7747,7 @@ void __cdecl CG_SelectWeaponIndex(int localClientNum, const playerState_s *ps, u
                      && CG_UpdateLastWeaponForAlt(cgameGlob, ps, cgameGlob->weaponSelect, weaponIndex)
                      && (newWeapDef->offhandClass == OFFHAND_CLASS_NONE || newWeapDef->offhandClass == OFFHAND_CLASS_GEAR) )
         {
-            altSwitch = BG_IsAltSwitch(&cgameGlob->predictedPlayerState, cgameGlob->weaponSelect, weaponIndex);
+            altSwitch = BG_IsAltSwitch(ps, cgameGlob->weaponSelect, weaponIndex);
             if ( lastValidWeapDef->bIsCarriedKillstreakWeapon && newWeapDef->offhandClass == OFFHAND_CLASS_GEAR )
             {
                 cgameGlob->weaponLatestPrimaryIdx = 0;
@@ -7622,7 +7758,7 @@ void __cdecl CG_SelectWeaponIndex(int localClientNum, const playerState_s *ps, u
                     weaponIndex = cgameGlob->weaponLatestPrimaryIdx;
                 cgameGlob->weaponLatestPrimaryIdx = 0;
             }
-            validLatest = ValidLatestPrimaryWeapIdx(cgameGlob, weaponIndex);
+            validLatest = ValidLatestPrimaryWeapIdxForPlayerState(cgameGlob, ps, weaponIndex);
             if ( validLatest )
                 cgameGlob->weaponLatestPrimaryIdx = validLatest;
             if ( (newWeapDef->offhandSlot == OFFHAND_SLOT_SPECIFIC_USE || newWeapDef->bCanUseInVehicle)

@@ -111,6 +111,9 @@ typedef struct
 	int	tmpPos,tmpSize;
 #ifdef KISAK_64BIT
     struct NxZipCache *cache;
+    unsigned char *central_dir_buf;
+    int owns_central_dir;
+    file_in_zip_read_info_s *cached_read_info;
 #endif
 } unz_s;
 

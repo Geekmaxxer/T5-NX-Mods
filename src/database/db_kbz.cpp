@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 
 #include <database/database.h>
 #include <bgame/bg_weapons.h>
@@ -81,8 +82,6 @@ void DB_FreeKbz(XZone *zone)
 }
 static XAssetHeader registerAsset(XAssetType type, XAssetHeader h)
 {
-    if (type == ASSET_TYPE_IMAGE)
-        RB_Resource_Flush();
     if (type == ASSET_TYPE_CLIPMAP)
         type = ASSET_TYPE_CLIPMAP_PVS;
 
@@ -116,7 +115,7 @@ struct KbzBuildCtx {
     uint8_t *const *block;
     const uint32_t *blockSize;
     uint32_t        nblk;
-    std::vector<std::pair<const void *, GfxImage *>> builtLoadDefs;
+    std::unordered_map<const void *, GfxImage *> builtLoadDefs;
     std::vector<GfxImage *> pendingImages;
     std::vector<KbzPendingFile> pendingFiles;
     std::vector<std::pair<GfxImage *, GfxImage *>> pendingDuplicates;
@@ -350,10 +349,11 @@ static void flushImages(KbzBuildCtx &ctx)
             DB_LoadedExternalData(pending.externalDataSize);
         }
         Image_Kbz_LockImageLoad(true);
-        Sys_KbzHoldDeviceLock(true);
-        for (size_t i = 0; i < ctx.pendingFiles.size(); ++i)
+        for (size_t i = 0; i < ctx.pendingFiles.size(); ++i) {
+            Sys_KbzHoldDeviceLock(true);
             Image_Kbz_CreateFromFileData(&ctx.pendingFiles[i].file);
-        Sys_KbzHoldDeviceLock(false);
+            Sys_KbzHoldDeviceLock(false);
+        }
         Image_Kbz_LockImageLoad(false);
         ctx.pendingFiles.clear();
         ctx.pendingFileBytes = 0;
@@ -362,11 +362,13 @@ static void flushImages(KbzBuildCtx &ctx)
         GfxImage *image = ctx.pendingImages[i];
         if (!image->texture.basemap)
             continue;
+#ifndef NDEBUG
         if (!Sys_KbzIsTexture(image->texture.basemap)) {
             Com_Error(ERR_DROP, "KBZ: image '%s' upload returned a non-texture %p\n",
                       image->name, (void *)image->texture.basemap);
             return;
         }
+#endif
         ++ctx.imagesBuilt;
     }
     ctx.pendingImages.clear();
@@ -416,12 +418,12 @@ static void queueImage(XAssetHeader h, KbzBuildCtx &ctx)
         Com_Error(ERR_DROP, "KBZ: cannot upload image '%s': no D3D device\n", image->name);
         return;
     }
-    for (size_t i = 0; i < ctx.builtLoadDefs.size(); ++i)
-        if (ctx.builtLoadDefs[i].first == loadDef) {
-            ctx.pendingDuplicates.push_back(std::make_pair(image, ctx.builtLoadDefs[i].second));
-            return;
-        }
-    ctx.builtLoadDefs.push_back(std::make_pair(loadDef, image));
+    auto it = ctx.builtLoadDefs.find(loadDef);
+    if (it != ctx.builtLoadDefs.end()) {
+        ctx.pendingDuplicates.push_back(std::make_pair(image, it->second));
+        return;
+    }
+    ctx.builtLoadDefs.emplace(loadDef, image);
     if (queueFileImage(image, ctx))
         return;
     const bool holdDevice = image->texture.loadDef->resourceSize != 0 || image->category == 5;
@@ -474,6 +476,7 @@ static void buildRuntimeObjects(const char *path,
                        path, built, bs->what, visited, (int)bs->type);
     }
 }
+#ifndef NDEBUG
 static void auditMaterialImages(const char *path, const std::vector<KbzRegistered> &registered,
                                 KbzBuildCtx &ctx)
 {
@@ -508,6 +511,7 @@ static void auditMaterialImages(const char *path, const std::vector<KbzRegistere
            path, checked, bad);
     fflush(stdout);
 }
+#endif
 struct KbzImageAudit { unsigned checked = 0, bad = 0; };
 
 static void auditDatabaseImage(XAssetHeader h, void *data)
@@ -657,11 +661,13 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
     const uint8_t *p = storage.metadata;
     const uint8_t *end = p + storage.metadataSize;
 
+#ifndef NDEBUG
     for (uint32_t i = 0; i < nblk; ++i)
         if (block[i])
             printf("[kbz] '%s' block %u = [%p, %p) %u bytes\n",
                    path, i, (void *)block[i], (void *)(block[i] + blockSize[i]), blockSize[i]);
     fflush(stdout);
+#endif
     const uint8_t *relocTable = p;
     for (uint32_t i = 0; i < relocCount; ++i) {
         if (p + 10 > end) break;
@@ -710,6 +716,7 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
         queueImage(h, ctx);
     }
     finishImages(ctx);
+    RB_Resource_Flush();
     const unsigned imagesBuilt = ctx.imagesBuilt;
     std::vector<KbzRegistered> registered;
     registered.reserve(assetCount);
@@ -735,7 +742,9 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
                    slots.assetsMoved(), slots.assetsUnreferenced());
     resolveFxRefs(path, fxRefSection, end, block, blockSize, nblk);
     buildRuntimeObjects(path, registered, ctx);
+#ifndef NDEBUG
     auditMaterialImages(path, registered, ctx);
+#endif
 
     Com_Printf(16, "DB_TryLoadKbz: loaded '%s' (%u assets, %u relocs)\n",
                path, assetCount, relocCount);

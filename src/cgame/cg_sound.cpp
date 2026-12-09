@@ -195,7 +195,8 @@ int __cdecl CG_PlaySoundWithHandle(
                 int fadeMs,
                 bool doNotify,
                 float volume,
-                unsigned int id)
+                unsigned int id,
+                int timeshiftMs)
 {
     SndEntHandle entHandle; // [esp+2Ch] [ebp-24h]
     float midpoint_4; // [esp+34h] [ebp-1Ch]
@@ -227,7 +228,7 @@ int __cdecl CG_PlaySoundWithHandle(
     if ( !id || !CG_ShouldPlaySoundOnLocalClient(localClientNum, entitynum, origin, id) )
         return -1;
     entHandle.field = CG_SndEntHandle(localClientNum, entitynum).field;
-    return SND_Playback(id, fadeMs, volume, entHandle, origin, 0, doNotify);
+    return SND_Playback(id, fadeMs, volume, entHandle, origin, 0, doNotify, timeshiftMs);
 }
 
 int __cdecl CG_PlaySoundWithHandle(

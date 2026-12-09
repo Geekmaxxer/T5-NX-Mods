@@ -352,6 +352,7 @@ void __cdecl R_AddSpotShadowModelEntities(int localClientNum, unsigned int prima
     cmd.light = light;
     for ( sceneEntIndex = 0; sceneEntIndex < scene.sceneDObjCount; ++sceneEntIndex )
     {
+        gfxEnt = nullptr;
         cmd.sceneEnt = &scene.sceneDObj[sceneEntIndex];
         if ( cmd.sceneEnt->gfxEntIndex )
         {

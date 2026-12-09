@@ -663,16 +663,12 @@ void __cdecl AddInstantForce(const GrassForce *force)
     {
         if (!g_foliageInfo[clientIdx].clientIsActive)
             continue;
-        volatile float dx = g_foliageInfo[clientIdx].clientPlayerPos[0] - force->worldPosition[0];
-        volatile float dz = g_foliageInfo[clientIdx].clientPlayerPos[2] - force->worldPosition[2];
-        volatile float dy = g_foliageInfo[clientIdx].clientPlayerPos[1] - force->worldPosition[1];
-        volatile float xx = dx * dx;
-        volatile float zz = dz * dz;
-        volatile float xz = xx + zz;
-        volatile float yy = dy * dy;
-        volatile float distanceSquared = xz + yy;
-        volatile float radius = force->radius + 250.0f;
-        volatile float radiusSquared = radius * radius;
+        const float dx = g_foliageInfo[clientIdx].clientPlayerPos[0] - force->worldPosition[0];
+        const float dy = g_foliageInfo[clientIdx].clientPlayerPos[1] - force->worldPosition[1];
+        const float dz = g_foliageInfo[clientIdx].clientPlayerPos[2] - force->worldPosition[2];
+        const float distanceSquared = dx * dx + dy * dy + dz * dz;
+        const float radius = force->radius + 250.0f;
+        const float radiusSquared = radius * radius;
         if (!(distanceSquared > radiusSquared))
         {
             PerFrameFoliageInfo *foliageInfo = &g_foliageInfo[clientIdx].perFrame[frame];
@@ -1355,6 +1351,7 @@ void __cdecl R_FoliageSetStaticModelShaderConstants(
     memset(zero, 0, sizeof(zero));
     if ( smodelDrawIndex < smodelState->maxDynSModelIndex )
     {
+#ifndef NDEBUG
         if ( !smodelClientView
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_foliage.cpp",
@@ -1375,6 +1372,7 @@ void __cdecl R_FoliageSetStaticModelShaderConstants(
         {
             __debugbreak();
         }
+#endif
         drawStateIndex = smodelClientView->drawStateIndex[smodelDrawIndex];
         updatedConstant = 0;
         if ( drawStateIndex == 0xFFFF )
@@ -1396,6 +1394,7 @@ void __cdecl R_FoliageSetStaticModelShaderConstants(
         }
         else
         {
+#ifndef NDEBUG
             if ( drawStateIndex >= smodelState->drawStateCount
                 && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_foliage.cpp",
@@ -1406,7 +1405,6 @@ void __cdecl R_FoliageSetStaticModelShaderConstants(
             {
                 __debugbreak();
             }
-            drawState = &smodelState->drawState[drawStateIndex];
             if ( smodelState->drawState[drawStateIndex].force0Index >= 0x19u
                 && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_foliage.cpp",
@@ -1417,7 +1415,7 @@ void __cdecl R_FoliageSetStaticModelShaderConstants(
             {
                 __debugbreak();
             }
-            if ( drawState->force1Index >= 0x19u
+            if ( smodelState->drawState[drawStateIndex].force1Index >= 0x19u
                 && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_foliage.cpp",
                             1791,
@@ -1427,6 +1425,8 @@ void __cdecl R_FoliageSetStaticModelShaderConstants(
             {
                 __debugbreak();
             }
+#endif
+            drawState = &smodelState->drawState[drawStateIndex];
             R_GetGrassParmShaderConstant(drawState->squash, constBlock.grassParms);
             v22 = smodelClientView->grassForceConstants[drawState->force0Index];
             constBlock.grassForce0[0] = *v22;
@@ -1452,7 +1452,7 @@ void __cdecl R_FoliageSetStaticModelShaderConstants(
             updatedConstant |= v12;
             v13 = R_UpdateCodeConstantFromVec4(context->source, CONST_SRC_CODE_GRASS_WIND_FORCE0, constBlock.windForce0);
             updatedConstant |= v13;
-            v14 = R_UpdateCodeConstant(context->source, CONST_SRC_CODE_CHARACTER_CHARRED_AMOUNT, drawState->squash / 0.5, 0.0, 0.0, 0.0);
+            v14 = R_UpdateCodeConstant(context->source, CONST_SRC_CODE_CHARACTER_CHARRED_AMOUNT, drawState->squash * 2.0f, 0.0f, 0.0f, 0.0f);
             updatedConstant |= v14;
         }
         if ( updatedConstant )

@@ -26,7 +26,8 @@ void __cdecl R_DrawSpotShadowMapCallback(const void *userData, GfxCmdBufContext 
         R_ClearScreen(context.state->prim.device, 3u, shadowmapClearColor, 1.0, 0, 0);
     if ( !gfxMetrics.hasHardwareShadowmap )
         R_DrawQuadMesh(context, rgp.shadowClearMaterial, spotShadow->clearMesh);
-    R_DrawSurfs(context, 0, drawList);
+    if ( drawList->drawSurfCount )
+        R_DrawSurfs(context, 0, drawList);
 }
 
 void __cdecl RB_SpotShadowMaps(const GfxBackEndData *data, const GfxViewInfo *viewInfo)
@@ -67,6 +68,8 @@ void    R_DrawSpotShadowMapArray(const GfxViewInfo *viewInfo, GfxCmdBuf *cmdBuf)
     {
         const GfxSpotShadow *shadow = &data->spotShadows[i];
         const GfxDrawSurfListInfo *list = &viewInfo->drawList[DRAWLIST_SPOT_SHADOW_MAP0 + i];
+        if ( list->drawSurfCount == 0 && !shadow->clearScreen && gfxMetrics.hasHardwareShadowmap )
+            continue;
 
         R_SetRenderTargetSize(&state, data->spotShadows[i].renderTargetId);
         R_UpdateCodeConstant(

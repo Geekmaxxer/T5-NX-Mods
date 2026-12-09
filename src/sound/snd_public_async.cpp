@@ -33,7 +33,8 @@ void __cdecl SND_PlayInternal(
                 const float *position,
                 const float *direction,
                 bool notify,
-                snd_playback *playback)
+                snd_playback *playback,
+                int timeshiftMs)
 {
     snd_command *cmd; // [esp+44h] [ebp-4h]
 
@@ -90,6 +91,7 @@ void __cdecl SND_PlayInternal(
             cmd->context.play.entHandle = entHandle;
             cmd->context.play.notify = notify;
             cmd->context.play.playback = playback;
+            cmd->context.play.timeshiftMs = timeshiftMs > 0 ? timeshiftMs : 0;
             if ( position )
             {
                 nanassertvec3(position);
@@ -152,12 +154,13 @@ int __cdecl SND_Playback(
                 SndEntHandle entHandle,
                 const float *position,
                 const float *direction,
-                bool notify)
+                bool notify,
+                int timeshiftMs)
 {
     if ( !SND_Active() )
         return SND_PLAYBACKID_NOTPLAYED;
     snd_playback *playback = SND_AllocatePlayback();
-    SND_PlayInternal(alias, fadeTimeMs, attenuation, entHandle, position, direction, notify, playback);
+    SND_PlayInternal(alias, fadeTimeMs, attenuation, entHandle, position, direction, notify, playback, timeshiftMs);
     if ( playback )
         return playback->id;
     else

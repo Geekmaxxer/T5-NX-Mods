@@ -2862,9 +2862,42 @@ void __cdecl FS_Restart(int localClientNum, int checksumFeed)
     if (!IsDedicatedServer())
     {
         SND_StopSounds(SND_EVERY_SINGLE_ONE_DONT_ASK_ANY_QUESTIONS);
+#ifndef KISAK_NX
         NET_Sleep(1000);
+#endif
         SND_StreamCloseFiles();
     }
+
+#ifdef KISAK_NX
+    // Fast-path when search roots and checksumFeed are unchanged: keep the
+    // already-parsed IWD central directories and hash tables alive across map
+    // loads and menu back-outs instead of tearing down and re-opening ~40 IWDs.
+    const bool sameRoots = (fs_searchpaths != nullptr)
+        && (checksumFeed == fs_checksumFeed)
+        && lastValidBase[0]
+        && !I_stricmp(fs_basepath->current.string, lastValidBase)
+        && !I_stricmp(fs_gameDirVar->current.string, lastValidGame)
+        && (!fs_restrict || !fs_restrict->current.enabled)
+        && (!fs_numServerIwds)
+        && (!fs_usermapDir || !fs_usermapDir->modified)
+        && (!fs_basegame || !fs_basegame->modified)
+        && (!fs_usedevdir || !fs_usedevdir->modified);
+    if ( sameRoots )
+    {
+        for (int i = 1; i < 70; ++i)
+        {
+            if (fsh[i].handleFiles.file.o && (fsh[i].zipFile || fsh[i].fileSize))
+                FS_FCloseFile(i);
+        }
+        FS_ResetFiles();
+        FS_ClearIwdReferences();
+        FS_ShutDownIwdPureCheckReferences();
+        SEH_UpdateLanguageInfo();
+        FS_SetRestrictions();
+        Dvar_ClearModified(fs_gameDirVar);
+        return;
+    }
+#endif
 
     FS_Shutdown();
     fs_checksumFeed = checksumFeed;

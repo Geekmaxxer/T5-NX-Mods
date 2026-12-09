@@ -53,7 +53,8 @@ void __cdecl CM_TracePointThroughTriangle(const traceWork_t *tw, const unsigned 
                     trace->walkable = 0;
                     Vec3NormalizeTo(triNormalScaledByAreaX2, trace->normal.vec.v);
                     trace->fraction = t / projTriAreaScaledByTraceLenX2;
-                    if ( (trace->fraction < 0.0 || trace->fraction > 1.0)
+#ifndef NDEBUG
+                    if ( (trace->fraction < 0.0f || trace->fraction > 1.0f)
                         && !Assert_MyHandler(
                                     "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_mesh.cpp",
                                     168,
@@ -64,6 +65,7 @@ void __cdecl CM_TracePointThroughTriangle(const traceWork_t *tw, const unsigned 
                     {
                         __debugbreak();
                     }
+#endif
                 }
             }
         }
@@ -138,14 +140,18 @@ void __cdecl CM_TraceThroughPartition(const traceWork_t *tw, int partitionIndex,
             else
             {
                 for ( triIndex = partition->firstTri; triIndex < partition->firstTri + partition->triCount; ++triIndex )
+                {
                     CM_TracePointThroughTriangle(tw, (const unsigned short*)&cm.triIndices[3 * triIndex], trace);
+                    if ( trace->fraction == 0.0f )
+                        break;
+                }
             }
         }
         else
         {
             for ( triIndex = partition->firstTri; triIndex < partition->firstTri + partition->triCount; ++triIndex )
                 CM_TraceCapsuleThroughTriangle(tw, triIndex, &cm.triIndices[3 * triIndex], trace);
-            if ( (tw->delta.vec.v[0] != 0.0 || tw->delta.vec.v[1] != 0.0) && tw->offsetZ != 0.0 )
+            if ( (tw->delta.vec.v[0] != 0.0f || tw->delta.vec.v[1] != 0.0f) && tw->offsetZ != 0.0f )
             {
                 for ( borderIndex = 0; borderIndex < partition->borderCount; ++borderIndex )
                     CM_TraceCapsuleThroughBorder(tw, &partition->borders[borderIndex], trace);
@@ -328,6 +334,7 @@ void __cdecl CM_TraceCapsuleThroughTriangle(
         {
             *(_QWORD *)trace->normal.vec.v = *(_QWORD *)normal;
             trace->normal.vec.v[2] = normal[2];
+#ifndef NDEBUG
             if ( !Vec3IsNormalized(trace->normal.vec.v) )
             {
                 v4 = Vec3Length(trace->normal.vec.v);
@@ -341,14 +348,12 @@ void __cdecl CM_TraceCapsuleThroughTriangle(
                                 v5) )
                     __debugbreak();
             }
+#endif
             trace->walkable = 0;
-            if ( (float)(0.0 - hitFrac) < 0.0 )
-                v6 = hitFrac;
-            else
-                v6 = 0.0f;
-            trace->fraction = v6;
+            trace->fraction = hitFrac > 0.0f ? hitFrac : 0.0f;
             trace->startsolid = startSolid;
-            if ( (trace->fraction < 0.0 || trace->fraction > 1.0)
+#ifndef NDEBUG
+            if ( (trace->fraction < 0.0f || trace->fraction > 1.0f)
                 && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_mesh.cpp",
                             596,
@@ -359,6 +364,7 @@ void __cdecl CM_TraceCapsuleThroughTriangle(
             {
                 __debugbreak();
             }
+#endif
         }
     }
 }
@@ -1820,15 +1826,15 @@ bool __cdecl CM_DoesCapsuleIntersectTriangle(
     float fraction; // xmm0_4
     const float *v0; // [esp+B4h] [ebp-B0h]
     float v2_v0[3]; // [esp+B8h] [ebp-ACh] BYREF
-    long double a01; // [esp+C4h] [ebp-A0h]
+    double a01; // [esp+C4h] [ebp-A0h]
     float scaledPlaneNormal[3]; // [esp+CCh] [ebp-98h] BYREF
     bool isEndCloseEnough; // [esp+DBh] [ebp-89h]
     float distSqToEdge; // [esp+DCh] [ebp-88h]
     float delta[3]; // [esp+E0h] [ebp-84h] BYREF
-    long double a11; // [esp+ECh] [ebp-78h]
+    double a11; // [esp+ECh] [ebp-78h]
     double scaledPlaneDist; // [esp+F4h] [ebp-70h]
     bool isStartCloseEnough; // [esp+103h] [ebp-61h]
-    long double a00; // [esp+104h] [ebp-60h]
+    double a00; // [esp+104h] [ebp-60h]
     double det; // [esp+10Ch] [ebp-58h]
     const float *v2; // [esp+118h] [ebp-4Ch]
     float v1_v0[3]; // [esp+11Ch] [ebp-48h] BYREF
@@ -1837,7 +1843,7 @@ bool __cdecl CM_DoesCapsuleIntersectTriangle(
     float pt[3]; // [esp+138h] [ebp-2Ch] BYREF
     double cutoffDistSq; // [esp+144h] [ebp-20h]
     double scaleSq; // [esp+14Ch] [ebp-18h]
-    long double scaledDist[2]; // [esp+154h] [ebp-10h]
+    double scaledDist[2]; // [esp+154h] [ebp-10h]
 
     v0 = cm.verts[*indices];
     v1 = cm.verts[indices[1]];
@@ -1914,9 +1920,9 @@ bool __cdecl CM_IsPointOverTriangle(
                 const float *v0,
                 const float *e0,
                 const float *e1,
-                long double a00,
-                long double a01,
-                long double a11,
+                double a00,
+                double a01,
+                double a11,
                 double det)
 {
     double b1; // [esp+4h] [ebp-30h]

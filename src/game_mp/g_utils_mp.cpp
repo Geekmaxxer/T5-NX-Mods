@@ -2180,6 +2180,22 @@ void __cdecl G_PrintEntities()
     }
 }
 
+#ifdef KISAK_SP
+bool G_HasEntitySlots_SP(unsigned count)
+{
+    if (level.num_entities < level.maxclients || level.num_entities > ENTITYNUM_WORLD)
+        return false;
+    const unsigned appendable = ENTITYNUM_WORLD - level.num_entities;
+    if (count <= appendable)
+        return true;
+    unsigned reusableNeeded = count - appendable;
+    for (const auto *slot = level.firstFreeEnt; slot; slot = slot->nextFree)
+        if (!--reusableNeeded)
+            return true;
+    return false;
+}
+#endif
+
 gentity_s *__cdecl G_Spawn()
 {
     gentity_s *e; // [esp+0h] [ebp-4h]
@@ -2198,7 +2214,7 @@ gentity_s *__cdecl G_Spawn()
     }
     else
     {
-        if ( level.num_entities == 1022 )
+        if ( level.num_entities == ENTITYNUM_WORLD )
         {
             G_PrintEntities();
 #ifdef KISAK_SP
@@ -2980,6 +2996,11 @@ unsigned int holdrand = 2309737967u;
 void __cdecl G_srand(unsigned int seed)
 {
     holdrand = seed;
+}
+
+unsigned int G_GetRandomSeed()
+{
+    return holdrand;
 }
 
 int __cdecl G_rand()

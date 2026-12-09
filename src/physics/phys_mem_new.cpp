@@ -5,13 +5,33 @@
 #include <universal/q_shared.h>
 #include <stdint.h>
 #include <atomic>
+#ifdef KISAK_NX
+extern "C" {
+#include <switch/kernel/mutex.h>
+#include <switch/kernel/svc.h>
+}
+#endif
 
 // nx-port: a slot ends with its extra_info (two pointers, 16 bytes here, 8 on
 // x86). NX_SLOT_ALLOCATED marks an allocated slot; a free one holds its pool.
 #define NX_SLOT_ALLOCATED ((void *)(uintptr_t)0xFEDCBA98u)
+#ifdef KISAK_NX
+static Mutex s_nxSlotMutex;
+static inline void nx_slot_lock() { mutexLock(&s_nxSlotMutex); }
+static inline void nx_slot_unlock() { mutexUnlock(&s_nxSlotMutex); }
+#else
 static int s_nxSlotLock;
-static inline void nx_slot_lock() { while (std::atomic_ref<int>(s_nxSlotLock).exchange(1, std::memory_order_acquire)) {} }
+static inline void nx_slot_lock()
+{
+    for (;;)
+    {
+        if (!std::atomic_ref<int>(s_nxSlotLock).load(std::memory_order_relaxed)
+            && !std::atomic_ref<int>(s_nxSlotLock).exchange(1, std::memory_order_acquire))
+            return;
+    }
+}
 static inline void nx_slot_unlock() { std::atomic_ref<int>(s_nxSlotLock).store(0, std::memory_order_release); }
+#endif
 static inline phys_slot_pool::extra_info *nx_slot_extra_info(const phys_slot_pool *pool, char *slot)
 {
     return (phys_slot_pool::extra_info *)(slot + (unsigned __int16)pool->m_map_key - sizeof(phys_slot_pool::extra_info));
@@ -86,8 +106,33 @@ phys_slot_pool *phys_memory_manager::allocate_slot_pool()
     volatile unsigned int Target; // [esp+Ch] [ebp-4h] BYREF
 
     p_m_slot_pool_allocate_mutex = &this->m_slot_pool_allocate_mutex;
-    while ( _InterlockedCompareExchange((volatile unsigned __int32 *)p_m_slot_pool_allocate_mutex, 1, 0) )
-        ;
+    {
+        unsigned int spins = 0;
+        while ( _InterlockedCompareExchange((volatile unsigned __int32 *)p_m_slot_pool_allocate_mutex, 1, 0) )
+        {
+#ifdef KISAK_NX
+            if (spins < 16u)
+            {
+                ++spins;
+                __asm__ __volatile__("yield" ::: "memory");
+            }
+            else if (spins < 32u)
+            {
+                ++spins;
+                svcSleepThread(YieldType_WithCoreMigration);
+            }
+            else if (spins < 48u)
+            {
+                ++spins;
+                svcSleepThread(YieldType_ToAnyThread);
+            }
+            else
+            {
+                svcSleepThread(50000ll);
+            }
+#endif
+        }
+    }
     Target = 0;
     InterlockedExchange(&Target, 0);
     m_list_preallocated_slot_pools_count = this->m_list_preallocated_slot_pools_count;
@@ -240,10 +285,16 @@ phys_slot_pool *__cdecl GET_PHYS_SLOT_POOL(unsigned int size, unsigned int align
 
 void __cdecl PMM_VALIDATE(char *ptr, unsigned int size, unsigned int alignment)
 {
+#ifndef NDEBUG
     phys_slot_pool *slot_pool; // eax
 
     slot_pool = g_phys_memory_manager->get_slot_pool(size, alignment);
     slot_pool->validate_slot(ptr);
+#else
+    (void)ptr;
+    (void)size;
+    (void)alignment;
+#endif
 }
 
 phys_memory_manager::phys_memory_manager(char *memory_buffer, int memory_buffer_size)
@@ -448,7 +499,9 @@ void __thiscall phys_slot_pool::extra_info_free(unsigned __int8 *slot)
     if (!slot && _tlAssert("source/phys_mem_new.cpp", 323, "slot", ""))
         __debugbreak();
     phys_slot_pool::extra_info *ei = nx_slot_extra_info(this, (char *)slot);
+#ifndef NDEBUG
     memset(slot, 0xFFu, (char *)ei - (char *)slot);
+#endif
     if (ei->m_slot_pool_owner != this
         && _tlAssert(
             "source/phys_mem_new.cpp",

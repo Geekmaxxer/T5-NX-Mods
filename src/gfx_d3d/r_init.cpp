@@ -1,4 +1,5 @@
 #include "r_init.h"
+#include "r_screenshot.h"
 #ifdef KISAK_NX2
 #include <nx/nx_display.h>
 #endif
@@ -215,9 +216,14 @@ void __cdecl R_ReleaseForShutdownOrReset()
         } while (alwaysfails);
     }
 
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    R_ReleaseZMSaverThumbnailImage();
+#endif
     R_ShutdownRenderTargets();
     R_ShutdownModelLightingImage();
     R_ShutdownStaticModelCache();
+    R_ShutdownQuadMeshStaticIb();
+    R_InvalidateConstShadowCache();
     R_DestroyDynamicBuffers();
     R_DestroyParticleCloudBuffer();
 
@@ -918,7 +924,14 @@ void __cdecl R_Init()
     R_InitGraphicsApi();
     RB_RegisterBackendAssets();
     R_InitWater();
+#ifdef KISAK_NX
+    static int s_cachedSunSpriteSamples = -1;
+    if ( s_cachedSunSpriteSamples < 0 )
+        s_cachedSunSpriteSamples = RB_CalcSunSpriteSamples();
+    dx.sunSpriteSamples = s_cachedSunSpriteSamples;
+#else
     dx.sunSpriteSamples = RB_CalcSunSpriteSamples();
+#endif
     if ( !dx.sunSpriteSamples )
     {
         Com_Printf(8, "Sun sprite occlusion query calibration failed; reverting to low-quality sun visibility test");
@@ -1695,7 +1708,8 @@ void __cdecl R_ShutdownInternal()
         R_SaveLightVisHistory();
         R_ShutdownLightDefs();
         R_ShutdownWorld();
-        R_ShutdownModels();
+        if ( g_destroy_window || !useFastFile->current.enabled )
+            R_ShutdownModels();
         if ( !useFastFile->current.enabled )
         {
             R_ShutdownLoadWater();

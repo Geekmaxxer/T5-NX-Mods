@@ -583,7 +583,7 @@ unsigned int __cdecl PM_GroundSurfaceType(playerState_s *ps, pml_t *pml)
         __debugbreak();
     if ( (pml->groundTrace.sflags & 0x2000) != 0 )
         return 0;
-    iSurfType = (unsigned __int8)((int)(0x3F00000 & pml->groundTrace.sflags) >> 20);
+    iSurfType = PM_GroundTypeFromFlags(pml->groundTrace.sflags);
     if ( iSurfType >= 0x1F
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\bgame\\bg_pmove.cpp",
@@ -3446,7 +3446,7 @@ void __cdecl PM_GroundTrace(pmove_t *pm, pml_t *pml)
     else
         PM_playerTrace(pm, &trace, start, pm->mins, pm->maxs, point, ps->clientNum, pm->tracemask);
     memcpy(&pml->groundTrace, &trace, sizeof(pml->groundTrace));
-    ps->groundType = (unsigned __int8)((int)(0x3F00000 & trace.sflags) >> 20);
+    ps->groundType = PM_GroundTypeFromFlags(trace.sflags);
     if ( (pml->groundTrace.sflags & 2) != 0 )
     {
         ps->pm_flags |= 0x800000;

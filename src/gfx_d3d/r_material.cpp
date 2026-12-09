@@ -801,7 +801,7 @@ void __cdecl Material_ReleasePassResources(MaterialPass *pass)
 
     if ( r_loadForRenderer && r_loadForRenderer->current.enabled )
     {
-        if ( Sys_IsRenderThread() )
+        if ( Sys_CanCreateDeviceResourcesInline() )
         {
             if ( !pass->pixelShader
                 && !Assert_MyHandler(

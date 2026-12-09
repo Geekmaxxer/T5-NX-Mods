@@ -109,7 +109,7 @@ else()
 endif()
 if(NX_SP)
     set(NX_GAME_MODE KISAK_SP)
-    set(NX_NRO_NAME "${NX_NRO_BASE}")
+    set(NX_NRO_NAME "ZMS-${NX_NRO_BASE}")
 else()
     set(NX_GAME_MODE KISAK_MP)
     set(NX_NRO_NAME "${NX_NRO_BASE}-MP")
@@ -149,10 +149,16 @@ target_include_directories(${BIN_NAME} PUBLIC
 set(NX_COMMON_FLAGS
     -fsigned-char
     -fno-strict-aliasing
+    -fno-math-errno
+    -fno-trapping-math
     -fwrapv
     -fms-extensions
+    -fvisibility=hidden
+    $<$<COMPILE_LANGUAGE:CXX>:-fvisibility-inlines-hidden>
+    -fno-semantic-interposition
     -ffunction-sections
     -fdata-sections
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
     "SHELL:-include \"${NX_DIR}/compat/nx_prefix.h\""
 )
 target_compile_options(${BIN_NAME} PRIVATE
@@ -211,15 +217,157 @@ list(APPEND NX_SANITIZED_SOURCES
 get_target_property(NX_UNSANITIZED_SOURCES ${BIN_NAME} SOURCES)
 list(REMOVE_ITEM NX_UNSANITIZED_SOURCES ${NX_SANITIZED_SOURCES})
 
-set_source_files_properties(${NX_UNSANITIZED_SOURCES} PROPERTIES
-    COMPILE_OPTIONS "-w;-fpermissive;-Wno-narrowing")
+foreach(_nx_unsan_src IN LISTS NX_UNSANITIZED_SOURCES)
+    set_property(SOURCE "${_nx_unsan_src}" APPEND PROPERTY
+        COMPILE_OPTIONS "-w" "-fpermissive" "-Wno-narrowing")
+endforeach()
 
 set(NX_SANITIZED_C_SOURCES ${NX_SANITIZED_SOURCES})
 list(FILTER NX_SANITIZED_C_SOURCES INCLUDE REGEX "\.c$")
 if(NX_SANITIZED_C_SOURCES)
-    set_source_files_properties(${NX_SANITIZED_C_SOURCES} PROPERTIES
-        COMPILE_OPTIONS "-Werror=pointer-to-int-cast;-Werror=int-to-pointer-cast")
+    foreach(_nx_san_c IN LISTS NX_SANITIZED_C_SOURCES)
+        set_property(SOURCE "${_nx_san_c}" APPEND PROPERTY
+            COMPILE_OPTIONS "-Werror=pointer-to-int-cast" "-Werror=int-to-pointer-cast")
+    endforeach()
 endif()
+
+# Hot CPU/SIMD engine translation units benefit measurably from -O3 vectorization
+# and inlining on Cortex-A57. Applied AFTER the per-file warning policy loop so
+# -O3 is never overwritten.
+set(NX_HOT_O3_SOURCES
+    # Renderer frontend, culling, sorting, skinning, lighting & backend
+    "${SRC_DIR}/gfx_d3d/r_model_skin.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dobj_skin.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs_static.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs_sceneent.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs_entity.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs_dynmodel.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs.cpp"
+    "${SRC_DIR}/gfx_d3d/r_model_pose.cpp"
+    "${SRC_DIR}/gfx_d3d/r_water.cpp"
+    "${SRC_DIR}/gfx_d3d/r_water_sim.cpp"
+    "${SRC_DIR}/gfx_d3d/r_shade.cpp"
+    "${SRC_DIR}/gfx_d3d/r_state.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_staticmodel.cpp"
+    "${SRC_DIR}/gfx_d3d/r_add_staticmodel.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_bsp.cpp"
+    "${SRC_DIR}/gfx_d3d/r_add_bsp.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_xmodel.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_lit.cpp"
+    "${SRC_DIR}/gfx_d3d/r_drawsurf.cpp"
+    "${SRC_DIR}/gfx_d3d/r_primarylights.cpp"
+    "${SRC_DIR}/gfx_d3d/r_spotshadow.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_sunshadow.cpp"
+    "${SRC_DIR}/gfx_d3d/r_scene.cpp"
+    "${SRC_DIR}/gfx_d3d/r_rendercmds.cpp"
+    "${SRC_DIR}/gfx_d3d/r_foliage.cpp"
+    "${SRC_DIR}/gfx_d3d/r_font.cpp"
+    "${SRC_DIR}/gfx_d3d/r_meshdata.cpp"
+    "${SRC_DIR}/gfx_d3d/r_sprite.cpp"
+    "${SRC_DIR}/gfx_d3d/r_pointlights.cpp"
+    "${SRC_DIR}/gfx_d3d/r_model_lighting.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_backend.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_shade.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_tess.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_light.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_postfx.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_draw3d.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_fog.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_spotshadow.cpp"
+    # EffectsCore & glass
+    "${SRC_DIR}/EffectsCore/fx_sprite.cpp"
+    "${SRC_DIR}/EffectsCore/fx_draw.cpp"
+    "${SRC_DIR}/EffectsCore/fx_update.cpp"
+    "${SRC_DIR}/EffectsCore/fx_update_util.cpp"
+    "${SRC_DIR}/EffectsCore/fx_marks.cpp"
+    "${SRC_DIR}/EffectsCore/fx_postlight.cpp"
+    "${SRC_DIR}/EffectsCore/fx_sort.cpp"
+    "${SRC_DIR}/EffectsCore/fx_system.cpp"
+    "${SRC_DIR}/EffectsCore/fx_beam.cpp"
+    "${SRC_DIR}/EffectsCore/fx_archive.cpp"
+    "${SRC_DIR}/EffectsCore/fx_random.cpp"
+    "${SRC_DIR}/EffectsCore/fx_shared_guest.cpp"
+    "${SRC_DIR}/EffectsCore/fx_unique_handle.cpp"
+    "${SRC_DIR}/glass/glass_renderer.cpp"
+    "${SRC_DIR}/glass/glass_shard.cpp"
+    # XAnim, DObj, XModel
+    "${SRC_DIR}/xanim/xanim_calc.cpp"
+    "${SRC_DIR}/xanim/dobj_skel.cpp"
+    "${SRC_DIR}/xanim/dobj_utils.cpp"
+    "${SRC_DIR}/xanim/xmodel.cpp"
+    # Collision & Physics
+    "${SRC_DIR}/qcommon/cm_trace.cpp"
+    "${SRC_DIR}/qcommon/cm_tracebox.cpp"
+    "${SRC_DIR}/qcommon/cm_mesh.cpp"
+    "${SRC_DIR}/qcommon/cm_world.cpp"
+    "${SRC_DIR}/physics/phys_constraint_solver_multithreaded.cpp"
+    "${SRC_DIR}/physics/phys_broad_phase.cpp"
+    "${SRC_DIR}/physics/phys_mem_new.cpp"
+    "${SRC_DIR}/physics/phys_util.cpp"
+    "${SRC_DIR}/physics/physics_system_internal.cpp"
+    "${SRC_DIR}/physics/phys_main.cpp"
+    "${SRC_DIR}/ragdoll/ragdoll_controller.cpp"
+    # Core math, strings, expressions, UI, script VM, AI, CGame, Snapshots
+    "${SRC_DIR}/universal/com_math.cpp"
+    "${SRC_DIR}/universal/com_math_anglevectors.cpp"
+    "${SRC_DIR}/universal/com_shared.cpp"
+    "${SRC_DIR}/universal/q_shared.cpp"
+    "${SRC_DIR}/universal/com_expressions_eval.cpp"
+    "${SRC_DIR}/ui/ui_shared.cpp"
+    "${SRC_DIR}/clientscript/cscr_vm.cpp"
+    "${SRC_DIR}/clientscript/cscr_variable.cpp"
+    "${SRC_DIR}/clientscript/cscr_stringlist.cpp"
+    "${SRC_DIR}/cgame_mp/cg_actors_mp.cpp"
+    "${SRC_DIR}/cgame_mp/cg_ents_mp.cpp"
+    "${SRC_DIR}/cgame_mp/cg_world.cpp"
+    "${SRC_DIR}/game/actor_physics.cpp"
+    "${SRC_DIR}/game/actor_navigation.cpp"
+    "${SRC_DIR}/game/actor_threat.cpp"
+    "${SRC_DIR}/game/actor_senses.cpp"
+    "${SRC_DIR}/server_mp/sv_world.cpp"
+    "${SRC_DIR}/server_mp/sv_snapshot_mp.cpp"
+    "${SRC_DIR}/server_mp/sv_msg_write_mp.cpp"
+    "${SRC_DIR}/qcommon/msg_mp.cpp"
+    "${SRC_DIR}/qcommon/msg.cpp"
+    "${SRC_DIR}/qcommon/huffman.cpp"
+    # Sound, Bink, FastFile/KBZ, zlib & JobQueue
+    "${NX_DIR}/nx_snd.cpp"
+    "${SRC_DIR}/sound/snd.cpp"
+    "${SRC_DIR}/sound/snd_bank.cpp"
+    "${SRC_DIR}/sound/snd_occlusion.cpp"
+    "${SRC_DIR}/sound/snd_utils.cpp"
+    "${SRC_DIR}/binklib/bink_ffmpeg.cpp"
+    "${SRC_DIR}/database/db_kbz.cpp"
+    "${SRC_DIR}/database/db_kbz_storage.cpp"
+    "${SRC_DIR}/database/db_registry.cpp"
+    "${SRC_DIR}/gfx_d3d/r_image_load_obj.cpp"
+    "${SRC_DIR}/zlib/inflate.c"
+    "${SRC_DIR}/zlib/inffast.c"
+    "${SRC_DIR}/zlib/crc32.c"
+    "${SRC_DIR}/zlib/adler32.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tl/jobqueue/jobqueue_all.cpp"
+)
+foreach(_nx_hot_src IN LISTS NX_HOT_O3_SOURCES)
+    if(EXISTS "${_nx_hot_src}")
+        set_property(SOURCE "${_nx_hot_src}" APPEND PROPERTY COMPILE_OPTIONS "-O3")
+    endif()
+endforeach()
+
+# Selective -fno-wrapv strictly on clean hand-written audio/video/zlib TUs
+# (never on decompiled engine TUs that may rely on wrapping signed integer arithmetic).
+set(NX_NOWRAPV_SOURCES
+    "${SRC_DIR}/binklib/bink_ffmpeg.cpp"
+    "${NX_DIR}/nx_snd.cpp"
+    "${SRC_DIR}/zlib/inflate.c"
+    "${SRC_DIR}/zlib/inffast.c"
+    "${SRC_DIR}/zlib/crc32.c"
+    "${SRC_DIR}/zlib/adler32.c"
+)
+foreach(_nx_nw_src IN LISTS NX_NOWRAPV_SOURCES)
+    if(EXISTS "${_nx_nw_src}")
+        set_property(SOURCE "${_nx_nw_src}" APPEND PROPERTY COMPILE_OPTIONS "-fno-wrapv")
+    endif()
+endforeach()
 
 list(LENGTH NX_SANITIZED_SOURCES NX_SANITIZED_COUNT)
 list(LENGTH NX_UNSANITIZED_SOURCES NX_UNSANITIZED_COUNT)
@@ -235,10 +383,12 @@ target_link_options(${BIN_NAME} PRIVATE
     -Wl,--wrap=remove
     -Wl,--wrap=rename
 )
-# Switch 1 only (nx_wincompat.cpp): heap growth logging (__wrap__sbrk_r) and
-# guard pages after large blocks (__wrap_malloc). Switch 2's allocator
-# (mimalloc) never calls sbrk and keeps no block header.
-if(NOT NINTENDO_SWITCH2)
+# Switch 1 debug aid (opt-in): heap growth logging (__wrap__sbrk_r) and
+# guard pages after large blocks (__wrap_malloc). Disabled by default in
+# Release so 2 MiB Horizon page blocks stay intact (no 4 KiB TLB thrashing).
+option(NX_HEAP_GUARDS "Enable Switch 1 guard-page malloc/sbrk wrappers" OFF)
+if(NOT NINTENDO_SWITCH2 AND NX_HEAP_GUARDS)
+    target_compile_definitions(${BIN_NAME} PUBLIC NX_HEAP_GUARDS)
     target_link_options(${BIN_NAME} PRIVATE
         -Wl,--wrap=_sbrk_r
         -Wl,--wrap=malloc
@@ -266,16 +416,28 @@ if(NX_DXVK)
     else()
         include("${CMAKE_CURRENT_LIST_DIR}/dxvk-sarek.cmake")
     endif()
-    # Mesa NVK from each console's Horizon Mesa 26.2.7 SDK in build-nx/deps. The
+    # Mesa NVK from each console's Horizon Mesa SDK in build-nx/deps. The
     # Switch 2 one also needs zstd, expat and zlib from the Switch 1 portlibs.
     if(NINTENDO_SWITCH2)
-        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.2.7-switch2/opt/devkitpro/portlibs/switch2"
-            CACHE PATH "Switch 2 Horizon Mesa 26.2.7 SDK")
+        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.3.1-switch2/opt/devkitpro/portlibs/switch2"
+            CACHE PATH "Switch 2 Horizon Mesa 26.3.1 SDK")
     else()
-        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.2.7/opt/devkitpro/portlibs/switch"
-            CACHE PATH "Unified Horizon Mesa 26.2.7 SDK")
+        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.3.1/opt/devkitpro/portlibs/switch"
+            CACHE PATH "Unified Horizon Mesa 26.3.1 SDK")
+        # The unified SDK can include the optional CUDA binary importer.
+        # The D3D9 renderer does not enable it and devkitPro omits libelf.
+        find_library(NX_MESA_LIBELF NAMES elf HINTS "${NX_MESA_SDK}/lib")
+        if(NX_MESA_LIBELF)
+            set(_VULKAN_SWITCH_ELF_LIBRARY "${NX_MESA_LIBELF}")
+        else()
+            add_library(nx_mesa_cubin_disabled STATIC "${CMAKE_SOURCE_DIR}/src/nx/dxvk/mesa_cubin_disabled.c")
+            set(_VULKAN_SWITCH_ELF_LIBRARY nx_mesa_cubin_disabled)
+        endif()
     endif()
     find_package(Vulkan REQUIRED CONFIG PATHS "${NX_MESA_SDK}/lib/cmake/Vulkan" NO_DEFAULT_PATH)
+    if(NOT Vulkan_VERSION VERSION_EQUAL "26.3.1")
+        message(FATAL_ERROR "Use a Mesa 26.3.1 Horizon SDK for this console, or configure a fresh build directory")
+    endif()
     target_link_libraries(${BIN_NAME} PRIVATE nx_d3d9_bridge Vulkan::Vulkan)
     if(NINTENDO_SWITCH2)
         target_link_directories(${BIN_NAME} PRIVATE "${NX_MESA_SDK}/lib" "${NX_PORTLIBS}/lib")
@@ -386,10 +548,23 @@ file(MAKE_DIRECTORY "${OPENBLOPS_NX_OUTPUT_DIR}")
 set(NX_APP_VERSION "1.1.1")
 set_property(SOURCE "${NX_DIR}/nx_update.cpp" APPEND PROPERTY
     COMPILE_DEFINITIONS "NX_APP_VERSION=\"${NX_APP_VERSION}\"")
+if(NX_SP)
+    if(NINTENDO_SWITCH2)
+        set(NX_NACP_NAME "OpenBlops-NX2: ZMSaver")
+    else()
+        set(NX_NACP_NAME "OpenBlops-NX: ZMSaver")
+    endif()
+    set(NX_NACP_AUTHOR "HDErick, NaGa, TheGabr0, Geekmaxxer")
+    set(NX_NACP_VERSION "1.0.0")
+else()
+    set(NX_NACP_NAME "${NX_NRO_NAME}")
+    set(NX_NACP_AUTHOR "HDErick, NaGa, TheGabr0")
+    set(NX_NACP_VERSION "${NX_APP_VERSION}")
+endif()
 nx_generate_nacp("${NX_NRO_NAME}.nacp"
-    NAME    "${NX_NRO_NAME}"
-    AUTHOR  "HDErick, NaGa, TheGabr0"
-    VERSION "${NX_APP_VERSION}"
+    NAME    "${NX_NACP_NAME}"
+    AUTHOR  "${NX_NACP_AUTHOR}"
+    VERSION "${NX_NACP_VERSION}"
 )
 # The homebrew menu's icon, a 256x256 JPEG. The repository holds none (no game
 # data goes in it); without NX_ICON the NROs carry libnx's default icon.

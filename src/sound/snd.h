@@ -668,6 +668,7 @@ struct snd_play_context // sizeof=0x30
         float position[3];
         float direction[3];
         snd_playback *playback;
+        int timeshiftMs;
 };
 
 struct snd_stop_alias_context // sizeof=0x8

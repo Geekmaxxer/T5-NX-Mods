@@ -9,6 +9,7 @@
 #include "cscr_memorytree.h"
 
 #include <cstring>
+#include <cstdint>
 #include <xmmintrin.h>
 #include <qcommon/common.h>
 #include <minwindef.h>
@@ -17,11 +18,17 @@
 #include <csetjmp>
 #include <cgame/cg_scr_main.h>
 #include <game_mp/g_spawn_mp.h>
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <game_mp/g_zmsaver_sp.h>
+#endif
 #include <win32/win_shared.h>
 #include <monkey/monkey.h>
 #include <gfx_d3d/r_draw_cmdbuf.h>
 #ifdef KISAK_NX
 #include <nx/nx_script_timeout.h>
+#ifdef KISAK_SP
+#include <game_mp/g_main_mp.h>
+#endif
 #endif
 
 #undef GetObject
@@ -30,6 +37,7 @@ scrVmGlob_t gScrVmGlob[2];
 #ifdef KISAK_NX
 static unsigned int s_scrTimeoutCheck[2];   // NX_ScriptRunTime's last check, per instance
 #endif
+static unsigned int s_jumpbackPoll[2] = { 0, 0 };
 scrVmPub_t gScrVmPub[2];
 scrVmDebugPub_t gScrVmDebugPub[2];
 
@@ -1019,19 +1027,19 @@ void __cdecl Scr_NotifyNum_Internal(
     SL_CheckExists(inst, stringValue);
 }
 
-void __cdecl Scr_NotifyLevel(scriptInstance_t inst, unsigned int stringValue)
+void __cdecl Scr_NotifyLevel(scriptInstance_t inst, unsigned int stringValue, unsigned int paramcount)
 {
-    // Scr_NotifyNum_Internal with the level object and no parameters.
+    // The level uses the same stack convention as an entity notification.
     const unsigned int id = gScrVarPub[inst].levelId;
-    if (!id || !gScrVarPub[inst].timeArrayId)
+    if (!id || !gScrVarPub[inst].timeArrayId || paramcount > gScrVmPub[inst].inparamcount)
         return;
     SL_CheckExists(inst, stringValue);
     const char *varUsagePos = gScrVarPub[inst].varUsagePos;
     if (!varUsagePos)
         gScrVarPub[inst].varUsagePos = "<script notify variable>";
     Scr_ClearOutParams(inst);
-    VariableValue *startTop = gScrVmPub[inst].top;
-    const unsigned int inparamcount = gScrVmPub[inst].inparamcount;
+    VariableValue *startTop = gScrVmPub[inst].top - paramcount;
+    const unsigned int inparamcount = gScrVmPub[inst].inparamcount - paramcount;
     const int type = startTop->type;
     startTop->type = 8;
     gScrVmPub[inst].inparamcount = 0;
@@ -1079,6 +1087,69 @@ void __cdecl VM_Notify(
     unsigned int selfId; // [esp+94h] [ebp-8h]
     unsigned int notifyListEntry; // [esp+98h] [ebp-4h]
 
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (inst == SCRIPTINSTANCE_SERVER && zombiemode && zombiemode->current.enabled)
+    {
+        struct NotifyIds {
+            unsigned levelId = 0;
+            unsigned end_game = 0, trigger = 0, reel_set = 0, exploding = 0, trap_piece_returned = 0;
+            unsigned zipDone = 0, bonfire_on = 0, bonfire_off = 0, moon_reveal = 0;
+            unsigned begin_spawning = 0, between_round_over = 0, start_of_round = 0, end_of_round = 0;
+            unsigned power_on = 0, junk_purchased = 0, left_switch_pulled = 0, right_switch_pulled = 0;
+            unsigned spawn_zombies = 0, door_opened = 0;
+        };
+        static NotifyIds ids;
+        const unsigned curLevel = gScrVarPub[inst].levelId;
+        if (curLevel && ids.levelId != curLevel)
+        {
+            ids.levelId = curLevel;
+            ids.end_game = SL_FindString("end_game", inst);
+            ids.trigger = SL_FindString("trigger", inst);
+            ids.reel_set = SL_FindString("reel_set", inst);
+            ids.exploding = SL_FindString("exploding", inst);
+            ids.trap_piece_returned = SL_FindString("trap_piece_returned", inst);
+            ids.zipDone = SL_FindString("zipDone", inst);
+            ids.bonfire_on = SL_FindString("powerup bonfire sale", inst);
+            ids.bonfire_off = SL_FindString("bonfire_sale_off", inst);
+            ids.moon_reveal = SL_FindString("moon_sidequest_reveal_achieved", inst);
+            ids.begin_spawning = SL_FindString("begin_spawning", inst);
+            ids.between_round_over = SL_FindString("between_round_over", inst);
+            ids.start_of_round = SL_FindString("start_of_round", inst);
+            ids.end_of_round = SL_FindString("end_of_round", inst);
+            ids.power_on = SL_FindString("power_on", inst);
+            ids.junk_purchased = SL_FindString("junk purchased", inst);
+            ids.left_switch_pulled = SL_FindString("left_switch_pulled", inst);
+            ids.right_switch_pulled = SL_FindString("right_switch_pulled", inst);
+            ids.spawn_zombies = SL_FindString("spawn_zombies", inst);
+            ids.door_opened = SL_FindString("door_opened", inst);
+        }
+        if (notifyListOwnerId == curLevel && stringValue == ids.end_game)
+            G_MarkZombiesIntermission_SP();
+        if (stringValue == ids.trigger && G_ZMSaverWaterfallHoldsTrigger_SP(notifyListOwnerId))
+            return;
+        if (stringValue == ids.trigger || stringValue == ids.reel_set || stringValue == ids.exploding
+            || stringValue == ids.trap_piece_returned || stringValue == ids.zipDone
+            || stringValue == ids.bonfire_on || stringValue == ids.bonfire_off
+            || stringValue == ids.moon_reveal)
+            G_ZMSaverObserveNotify_SP(notifyListOwnerId, stringValue);
+        if (notifyListOwnerId == curLevel)
+        {
+            if (stringValue == ids.begin_spawning || stringValue == ids.between_round_over)
+                G_ZMSaverNotifyBeforeFirstWave_SP();
+            else if (stringValue == ids.start_of_round)
+                G_ZMSaverNotifyRoundStart_SP();
+            else if (stringValue == ids.end_of_round)
+                G_ZMSaverNotifyRoundEnd_SP();
+            else if (stringValue == ids.power_on || stringValue == ids.junk_purchased
+                || stringValue == ids.left_switch_pulled || stringValue == ids.right_switch_pulled)
+                G_ZMSaverNotifyWorldChanged_SP();
+            else if (stringValue == ids.spawn_zombies && G_ZMSaverHoldSpawnSignal_SP())
+                return;
+        }
+        else if (stringValue == ids.door_opened)
+            G_ZMSaverNotifyWorldChanged_SP();
+    }
+#endif
     if (inst == SCRIPTINSTANCE_SERVER && (stringValue == scr_const.death || stringValue == scr_const.disconnect))
         VM_Notify(SCRIPTINSTANCE_SERVER, notifyListOwnerId, scr_const.death_or_disconnect, top);
     notifyListId = FindVariable(inst, notifyListOwnerId, 0x17FFEu);
@@ -1695,6 +1766,117 @@ void __cdecl Scr_NotifyNum(
     Scr_NotifyNum_Internal(SCRIPTINSTANCE_SERVER, 0, entnum, classnum, stringValue, paramcount);
 }
 
+static unsigned Scr_NotifyWaiters(scriptInstance_t inst, unsigned owner, unsigned event)
+{
+    if (!owner || !event)
+        return 0;
+    constexpr unsigned objectNotifyList = 0x17FFE;
+    const auto id = FindVariable(inst, owner, objectNotifyList);
+    const auto list = id ? FindObject(inst, id) : 0;
+    const auto entry = list ? FindVariable(inst, list, event) : 0;
+    return entry ? FindObject(inst, entry) : 0;
+}
+
+bool Scr_HasNotifyWaiters(scriptInstance_t inst, unsigned int owner, unsigned int event)
+{
+    const auto waiters = Scr_NotifyWaiters(inst, owner, event);
+    return waiters && FindFirstSibling(inst, waiters);
+}
+
+#if defined(KISAK_NX) && defined(KISAK_SP)
+unsigned Scr_CountNotifyWaiters(scriptInstance_t inst, unsigned int owner, unsigned int event)
+{
+    const auto waiters = Scr_NotifyWaiters(inst, owner, event);
+    unsigned count = 0;
+    for (unsigned entry = waiters ? FindFirstSibling(inst, waiters) : 0; entry; entry = FindNextSibling(inst, entry))
+        ++count;
+    return count;
+}
+
+unsigned Scr_FindRootNotifyWaiter(scriptInstance_t inst, unsigned owner, unsigned event, unsigned self,
+    int functionStart, int functionEnd, bool allowNested, unsigned *matchCount)
+{
+    if (matchCount)
+        *matchCount = 0;
+    const auto *program = gScrVarPub[inst].programBuffer;
+    if (!program || !self || functionStart <= 0 || functionEnd <= functionStart)
+        return 0;
+    const auto waiters = Scr_NotifyWaiters(inst, owner, event);
+    const auto base = reinterpret_cast<std::uintptr_t>(program);
+    unsigned result = 0;
+    for (unsigned entry = waiters ? FindFirstSibling(inst, waiters) : 0; entry; entry = FindNextSibling(inst, entry))
+    {
+        if (GetValueType(inst, entry) != VAR_STACK)
+            continue;
+        const auto name = GetVariableName(inst, entry);
+        const auto *stack = GetVariableValueAddress(inst, entry)->u.stackValue;
+        if (!stack || name < 0x10000)
+            continue;
+        const auto root = name - 0x10000;
+        const char *resume = stack->pos;
+        if (stack->localId != root)
+        {
+            if (!allowNested || SCR_STACKBUF_HEADER + stack->size * SCR_STACKBUF_ENTRY > stack->bufLen
+                || GetStartLocalId(inst, stack->localId) != root)
+                continue;
+            resume = nullptr;
+            for (unsigned i = 0; i < stack->size; ++i)
+            {
+                const auto *entry = stack->buf + i * SCR_STACKBUF_ENTRY;
+                if (static_cast<unsigned char>(*entry) != VAR_CODEPOS)
+                    continue;
+                // The first archived return address belongs to the root frame.
+                VariableUnion value;
+                std::memcpy(&value, entry + 1, sizeof(value));
+                resume = value.codePosValue;
+                break;
+            }
+        }
+        const auto pos = reinterpret_cast<std::uintptr_t>(resume);
+        if (pos < base + functionStart || pos >= base + functionEnd
+            || GetObjectType(inst, root) != VAR_NOTIFY_THREAD || Scr_GetSelf(inst, root) != self)
+            continue;
+        if (matchCount)
+            ++*matchCount;
+        else if (result)
+            return 0;
+        result = root;
+    }
+    return matchCount && *matchCount != 1 ? 0 : result;
+}
+
+bool Scr_MatchesNotifyWaitFrame(scriptInstance_t inst, unsigned owner, unsigned event, unsigned root,
+    int leafStart, int leafEnd, int callerStart, int callerEnd)
+{
+    const auto base = reinterpret_cast<std::uintptr_t>(gScrVarPub[inst].programBuffer);
+    if (!base || !owner || !event || !root || leafStart <= 0 || leafEnd <= leafStart
+        || callerStart <= 0 || callerEnd <= callerStart)
+        return false;
+    const auto waiters = Scr_NotifyWaiters(inst, owner, event);
+    const auto entry = waiters ? FindObjectVariable(inst, waiters, root) : 0;
+    if (!entry || GetValueType(inst, entry) != VAR_STACK)
+        return false;
+    const auto *stack = GetVariableValueAddress(inst, entry)->u.stackValue;
+    if (!stack || stack->localId == root || GetStartLocalId(inst, stack->localId) != root
+        || SCR_STACKBUF_HEADER + stack->size * SCR_STACKBUF_ENTRY > stack->bufLen)
+        return false;
+    const auto leaf = reinterpret_cast<std::uintptr_t>(stack->pos);
+    if (leaf < base + leafStart || leaf >= base + leafEnd)
+        return false;
+    for (unsigned i = stack->size; i > 0; --i)
+    {
+        const auto *value = stack->buf + (i - 1) * SCR_STACKBUF_ENTRY;
+        if (static_cast<unsigned char>(*value) != VAR_CODEPOS)
+            continue;
+        VariableUnion frame;
+        std::memcpy(&frame, value + 1, sizeof(frame));
+        const auto caller = reinterpret_cast<std::uintptr_t>(frame.codePosValue);
+        return caller >= base + callerStart && caller < base + callerEnd;
+    }
+    return false;
+}
+#endif
+
 void __cdecl CScr_NotifyNum(
                 int clientNum,
                 unsigned int entnum,
@@ -2279,19 +2461,20 @@ VariableStackBuffer *__cdecl VM_ArchiveStack(scriptInstance_t inst, function_sta
     return (VariableStackBuffer *)stackValue;
 }
 
-unsigned __int16 __cdecl Scr_ExecEntThreadNum(
+static unsigned __int16 ExecBoundObjectThread(
     scriptInstance_t inst,
+    unsigned int objId,
+    bool resolveEntity,
     unsigned int entnum,
     unsigned int classnum,
+    unsigned __int16 localClientNum,
     int handle,
-    unsigned int paramcount,
-    unsigned __int16 localClientNum)
+    unsigned int paramcount)
 {
-    unsigned int v6; // eax
-    char *pos; // [esp+14h] [ebp-10h]
-    const char *varUsagePos; // [esp+18h] [ebp-Ch]
-    unsigned int objId; // [esp+1Ch] [ebp-8h]
-    unsigned int id; // [esp+20h] [ebp-4h]
+    unsigned int v6;
+    char *pos;
+    const char *varUsagePos;
+    unsigned int id;
 
     pos = (char *)&gScrVarPub[inst].programBuffer[handle];
     _mm_prefetch(pos, 1);
@@ -2337,7 +2520,8 @@ unsigned __int16 __cdecl Scr_ExecEntThreadNum(
     }
     varUsagePos = gScrVarPub[inst].varUsagePos;
     gScrVarPub[inst].varUsagePos = pos + 1;
-    objId = Scr_GetEntityId(inst, entnum, classnum, localClientNum);
+    if (resolveEntity)
+        objId = Scr_GetEntityId(inst, entnum, classnum, localClientNum);
     AddRefToObject(inst, objId);
     v6 = AllocThread(inst, objId);
     id = VM_Execute(inst, v6, pos, paramcount);
@@ -2360,6 +2544,28 @@ unsigned __int16 __cdecl Scr_ExecEntThreadNum(
         __debugbreak();
     }
     return id;
+}
+
+#if defined(KISAK_NX) && defined(KISAK_SP)
+unsigned __int16 __cdecl Scr_ExecObjectThread(
+    scriptInstance_t inst,
+    unsigned int objId,
+    int handle,
+    unsigned int paramcount)
+{
+    return ExecBoundObjectThread(inst, objId, false, 0, 0, 0, handle, paramcount);
+}
+#endif
+
+unsigned __int16 __cdecl Scr_ExecEntThreadNum(
+    scriptInstance_t inst,
+    unsigned int entnum,
+    unsigned int classnum,
+    int handle,
+    unsigned int paramcount,
+    unsigned __int16 localClientNum)
+{
+    return ExecBoundObjectThread(inst, 0, true, entnum, classnum, localClientNum, handle, paramcount);
 }
 
 void __cdecl Scr_AddExecThread(scriptInstance_t inst, int handle, unsigned int paramcount)
@@ -4306,6 +4512,7 @@ void __cdecl Scr_ResetTimeout(scriptInstance_t inst)
 #ifdef KISAK_NX
     s_scrTimeoutCheck[inst] = gScrVmGlob[inst].starttime;
 #endif
+    s_jumpbackPoll[inst] = 0;
 
     iassert(logScriptTimes);
     
@@ -4758,7 +4965,12 @@ scriptmethodthreadcallpointer:
 
         gOpcode[inst] = (unsigned __int8)*localFs.pos++;
 interrupt_return:
+#ifndef NDEBUG
         gScrVarPub[inst].varUsagePos = localFs.pos;
+#else
+        if (gScrVarDebugPub[inst])
+            gScrVarPub[inst].varUsagePos = localFs.pos;
+#endif
 
         switch (gOpcode[inst])
         {
@@ -5488,6 +5700,7 @@ CallBuiltin:
             localFs.pos += 2;
             builtinIndex = v70;
             gScrVmPub[inst].function_frame->fs.pos = localFs.pos;
+#ifndef NDEBUG
             if (gScrVmDebugPub[inst].func_table[builtinIndex].breakpointCount)
             {
                 outparamcount = gScrVmPub[inst].outparamcount;
@@ -5501,6 +5714,7 @@ CallBuiltin:
                     outparamcount);
                 gScrVmPub[inst].outparamcount = outparamcount;
             }
+#endif
             gScrVmPub[inst].top = localFs.top;
             ((void (*)(void))gScrCompilePub[inst].func_table[builtinIndex])();
             goto post_builtin;
@@ -5583,6 +5797,16 @@ WAIT:
 
                 if ((unsigned int)waitTime < 0xFFFFFF)
                 {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                    const int originalWaitTime = waitTime;
+                    if (inst == SCRIPTINSTANCE_SERVER)
+                        waitTime = G_ZMSaverAdjustScriptWait_SP(localFs.localId, localFs.pos, waitTime);
+                    if (waitTime == -1)
+                    {
+                        --localFs.top;
+                        continue;
+                    }
+#endif
                     if (waitTime)
                         Scr_ResetTimeout(inst);
                     waitTime = (waitTime + gScrVarPub[inst].time) & 0xFFFFFF;
@@ -5593,6 +5817,13 @@ WAIT:
                     stackId = GetNewObjectVariable(inst, id, localFs.localId);
                     SetNewVariableValue(inst, stackId, &stackValue);
                     Scr_SetThreadWaitTime(inst, localFs.localId, waitTime);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                    if (inst == SCRIPTINSTANCE_SERVER)
+                        G_ZMSaverObserveScriptWait_SP(localFs.localId, stackValue.u.stackValue->localId,
+                            stackValue.u.stackValue->pos, waitTime, originalWaitTime);
+                    else if (inst == SCRIPTINSTANCE_CLIENT)
+                        CG_ZMSaverObserveScriptWait_SP(localFs.localId, stackValue.u.stackValue->pos, waitTime);
+#endif
                     goto thread_end;
                 }
 
@@ -5615,6 +5846,11 @@ negWait:
                 stackId = GetNewObjectVariableReverse(inst, id, localFs.localId);
                 SetNewVariableValue(inst, stackId, &stackValue);
                 Scr_SetThreadWaitTime(inst, localFs.localId, gScrVarPub[inst].time);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                if (inst == SCRIPTINSTANCE_SERVER)
+                    G_ZMSaverObserveScriptWait_SP(localFs.localId, stackValue.u.stackValue->localId,
+                        stackValue.u.stackValue->pos, gScrVarPub[inst].time, 0);
+#endif
                 goto thread_end;
             }
             entref = Scr_GetEntityIdRef(inst, objectId);
@@ -5622,6 +5858,7 @@ negWait:
             gScrVmPub[inst].function_frame->fs.pos = localFs.pos;
             if (gScrVmGlob[inst].recordPlace)
                 Scr_GetFileAndLine(inst, localFs.pos, (char **)&gScrVmGlob[inst].lastFileName, &gScrVmGlob[inst].lastLine);
+#ifndef NDEBUG
             if (gScrVmDebugPub[inst].func_table[builtinIndex].breakpointCount)
             {
                 iassert(gScrVmPub[inst].top == localFs.top - 1);
@@ -5630,6 +5867,7 @@ negWait:
                 gScrVmPub[inst].outparamcount = v105;
                 gScrVmPub[inst].top = localFs.top - 1;
             }
+#endif
             gFs[inst] = localFs;
             //LOWORD(v63) = entref.client;
             //((void(__cdecl *)(_DWORD, int))gScrCompilePub[inst].func_table[builtinIndex])(*(_DWORD *)&entref.entnum, entref.client);
@@ -5763,13 +6001,28 @@ $LN202_0:
             $LN187:
                 if (gScrVmPub[inst].function_count < 31)
                 {
+                    const char *afterCall = localFs.pos;
+                    const char *target = Scr_ReadCodePos(inst, &afterCall);
+                    const int parameters = Scr_ReadInt(&afterCall);
                     selfId = Scr_GetSelf(inst, localFs.localId);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                    if (inst == SCRIPTINSTANCE_SERVER && parameters >= 0 && parameters <= 4
+                        && localFs.top - localFs.startTop >= parameters
+                        && G_ZMSaverSkipRoundOpeningThread_SP(localFs.pos, target, selfId, parameters))
+                    {
+                        for (int i = 0; i < parameters; ++i)
+                            RemoveRefToValue(inst, localFs.top--);
+                        (++localFs.top)->type = VAR_UNDEFINED;
+                        localFs.pos = afterCall;
+                        continue;
+                    }
+#endif
                     AddRefToObject(inst, selfId);
                     localFs.localId = AllocThread(inst, selfId);
-                    gScrVmPub[inst].function_frame->fs.pos = localFs.pos;
+                    gScrVmPub[inst].function_frame->fs.pos = afterCall;
                     gScrVmPub[inst].function_frame->fs.startTop = localFs.startTop;
-                    localFs.pos = Scr_ReadCodePos(inst, &gScrVmPub[inst].function_frame->fs.pos);
-                    localFs.startTop = &localFs.top[-(int)Scr_ReadInt(&gScrVmPub[inst].function_frame->fs.pos)];
+                    localFs.pos = target;
+                    localFs.startTop = &localFs.top[-parameters];
                     goto thread_call;
                 }
                 gScrVarPub[inst].error_index = 1;
@@ -5802,12 +6055,30 @@ $LN202_0:
                 {
                     if (gScrVmPub[inst].function_count < 31)
                     {
+                        const char *afterCall = localFs.pos;
+                        const char *target = Scr_ReadCodePos(inst, &afterCall);
+                        const int parameters = Scr_ReadInt(&afterCall);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                        // Resume a saved wave without dispatching its one-shot
+                        // opening calls. Return the same undefined result as a
+                        // stock thread that exits without a value.
+                        if (inst == SCRIPTINSTANCE_SERVER && parameters >= 0 && parameters <= 4
+                            && localFs.top - localFs.startTop > parameters
+                            && G_ZMSaverSkipRoundOpeningThread_SP(localFs.pos, target, localFs.top->u.pointerValue, parameters))
+                        {
+                            for (int i = 0; i <= parameters; ++i)
+                                RemoveRefToValue(inst, localFs.top--);
+                            (++localFs.top)->type = VAR_UNDEFINED;
+                            localFs.pos = afterCall;
+                            continue;
+                        }
+#endif
                         localFs.localId = AllocThread(inst, localFs.top->u.stringValue);
                         --localFs.top;
-                        gScrVmPub[inst].function_frame->fs.pos = localFs.pos;
+                        gScrVmPub[inst].function_frame->fs.pos = afterCall;
                         gScrVmPub[inst].function_frame->fs.startTop = localFs.startTop;
-                        localFs.pos = Scr_ReadCodePos(inst, &gScrVmPub[inst].function_frame->fs.pos);
-                        localFs.startTop = &localFs.top[-(int)Scr_ReadInt(&gScrVmPub[inst].function_frame->fs.pos)];
+                        localFs.pos = target;
+                        localFs.startTop = &localFs.top[-parameters];
                         goto thread_call;
                     }
                     gScrVarPub[inst].error_index = 1;
@@ -5932,11 +6203,15 @@ function_call:
                 }
                 Sys_Error((char*)"exceeded maximum number of script variables");
             }
+            // Amortize Sys_Milliseconds() watchdog to 1 in 16 backward jumps so slow-body
+            // loops cannot trip NX_ScriptRunTime's 1000ms suspend-gap detector while still cutting calls 16x.
+            if ((++s_jumpbackPoll[inst] & 0xFu) == 0 &&
 #ifdef KISAK_NX
-            if (NX_ScriptRunTime(&gScrVmGlob[inst].starttime, &s_scrTimeoutCheck[inst], Sys_Milliseconds()) >= 2500)
+                NX_ScriptRunTime(&gScrVmGlob[inst].starttime, &s_scrTimeoutCheck[inst], Sys_Milliseconds()) >= 2500
 #else
-            if ((int)(Sys_Milliseconds() - gScrVmGlob[inst].starttime) >= 2500)
+                (int)(Sys_Milliseconds() - gScrVmGlob[inst].starttime) >= 2500
 #endif
+                )
             {
                 iassert(logScriptTimes);
 
@@ -6053,7 +6328,7 @@ function_call:
             else
             {
                 gScrVmDebugPub[inst].jumpbackHistory[gScrVmDebugPub[inst].jumpbackHistoryIndex] = localFs.pos;
-                gScrVmDebugPub[inst].jumpbackHistoryIndex = (gScrVmDebugPub[inst].jumpbackHistoryIndex + 1) % 0x80u;
+                gScrVmDebugPub[inst].jumpbackHistoryIndex = (gScrVmDebugPub[inst].jumpbackHistoryIndex + 1) & 0x7Fu;
                 jumpOffset = Scr_ReadUnsignedShort(&localFs.pos);
                 localFs.pos -= jumpOffset;
             }
@@ -6071,23 +6346,123 @@ function_call:
             Scr_EvalAnd(inst, localFs.top - 1, localFs.top);
             goto loop_dec_top;
         case OP_equality:
-            Scr_EvalEquality(inst, localFs.top - 1, localFs.top);
+        {
+            VariableValue *lhs = localFs.top - 1;
+            VariableValue *rhs = localFs.top;
+            if (lhs->type == VAR_INTEGER && rhs->type == VAR_INTEGER)
+                lhs->u.intValue = (lhs->u.intValue == rhs->u.intValue);
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_FLOAT)
+            {
+                lhs->type = VAR_INTEGER;
+                lhs->u.intValue = fabs(static_cast<double>(lhs->u.floatValue) - static_cast<double>(rhs->u.floatValue)) < 0.000001;
+            }
+            else
+                Scr_EvalEquality(inst, lhs, rhs);
             goto loop_dec_top;
+        }
         case OP_inequality:
-            Scr_EvalInequality(inst, localFs.top - 1, localFs.top);
+        {
+            VariableValue *lhs = localFs.top - 1;
+            VariableValue *rhs = localFs.top;
+            if (lhs->type == VAR_INTEGER && rhs->type == VAR_INTEGER)
+                lhs->u.intValue = (lhs->u.intValue != rhs->u.intValue);
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_FLOAT)
+            {
+                lhs->type = VAR_INTEGER;
+                lhs->u.intValue = !(fabs(static_cast<double>(lhs->u.floatValue) - static_cast<double>(rhs->u.floatValue)) < 0.000001);
+            }
+            else
+                Scr_EvalInequality(inst, lhs, rhs);
             goto loop_dec_top;
+        }
         case OP_less:
-            Scr_EvalLess(inst, localFs.top - 1, localFs.top);
+        {
+            VariableValue *lhs = localFs.top - 1;
+            VariableValue *rhs = localFs.top;
+            if (lhs->type == VAR_INTEGER && rhs->type == VAR_INTEGER)
+                lhs->u.intValue = (lhs->u.intValue < rhs->u.intValue);
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_FLOAT)
+            {
+                lhs->type = VAR_INTEGER;
+                lhs->u.intValue = (rhs->u.floatValue > lhs->u.floatValue);
+            }
+            else if (lhs->type == VAR_INTEGER && rhs->type == VAR_FLOAT)
+                lhs->u.intValue = (rhs->u.floatValue > static_cast<float>(lhs->u.intValue));
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_INTEGER)
+            {
+                lhs->type = VAR_INTEGER;
+                lhs->u.intValue = (static_cast<float>(rhs->u.intValue) > lhs->u.floatValue);
+            }
+            else
+                Scr_EvalLess(inst, lhs, rhs);
             goto loop_dec_top;
+        }
         case OP_greater:
-            Scr_EvalGreater(inst, localFs.top - 1, localFs.top);
+        {
+            VariableValue *lhs = localFs.top - 1;
+            VariableValue *rhs = localFs.top;
+            if (lhs->type == VAR_INTEGER && rhs->type == VAR_INTEGER)
+                lhs->u.intValue = (lhs->u.intValue > rhs->u.intValue);
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_FLOAT)
+            {
+                lhs->type = VAR_INTEGER;
+                lhs->u.intValue = (lhs->u.floatValue > rhs->u.floatValue);
+            }
+            else if (lhs->type == VAR_INTEGER && rhs->type == VAR_FLOAT)
+                lhs->u.intValue = (static_cast<float>(lhs->u.intValue) > rhs->u.floatValue);
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_INTEGER)
+            {
+                lhs->type = VAR_INTEGER;
+                lhs->u.intValue = (lhs->u.floatValue > static_cast<float>(rhs->u.intValue));
+            }
+            else
+                Scr_EvalGreater(inst, lhs, rhs);
             goto loop_dec_top;
+        }
         case OP_less_equal:
-            Scr_EvalLessEqual(inst, localFs.top - 1, localFs.top);
+        {
+            VariableValue *lhs = localFs.top - 1;
+            VariableValue *rhs = localFs.top;
+            if (lhs->type == VAR_INTEGER && rhs->type == VAR_INTEGER)
+                lhs->u.intValue = (lhs->u.intValue <= rhs->u.intValue);
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_FLOAT)
+            {
+                lhs->type = VAR_INTEGER;
+                lhs->u.intValue = !(lhs->u.floatValue > rhs->u.floatValue);
+            }
+            else if (lhs->type == VAR_INTEGER && rhs->type == VAR_FLOAT)
+                lhs->u.intValue = !(static_cast<float>(lhs->u.intValue) > rhs->u.floatValue);
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_INTEGER)
+            {
+                lhs->type = VAR_INTEGER;
+                lhs->u.intValue = !(lhs->u.floatValue > static_cast<float>(rhs->u.intValue));
+            }
+            else
+                Scr_EvalLessEqual(inst, lhs, rhs);
             goto loop_dec_top;
+        }
         case OP_greater_equal:
-            Scr_EvalGreaterEqual(inst, localFs.top - 1, localFs.top);
+        {
+            VariableValue *lhs = localFs.top - 1;
+            VariableValue *rhs = localFs.top;
+            if (lhs->type == VAR_INTEGER && rhs->type == VAR_INTEGER)
+                lhs->u.intValue = (lhs->u.intValue >= rhs->u.intValue);
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_FLOAT)
+            {
+                lhs->type = VAR_INTEGER;
+                lhs->u.intValue = !(rhs->u.floatValue > lhs->u.floatValue);
+            }
+            else if (lhs->type == VAR_INTEGER && rhs->type == VAR_FLOAT)
+                lhs->u.intValue = !(rhs->u.floatValue > static_cast<float>(lhs->u.intValue));
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_INTEGER)
+            {
+                lhs->type = VAR_INTEGER;
+                lhs->u.intValue = !(static_cast<float>(rhs->u.intValue) > lhs->u.floatValue);
+            }
+            else
+                Scr_EvalGreaterEqual(inst, lhs, rhs);
             goto loop_dec_top;
+        }
         case OP_shift_left:
             Scr_EvalShiftLeft(inst, localFs.top - 1, localFs.top);
             goto loop_dec_top;
@@ -6095,17 +6470,84 @@ function_call:
             Scr_EvalShiftRight(inst, localFs.top - 1, localFs.top);
             goto loop_dec_top;
         case OP_plus:
-            Scr_EvalPlus(inst, localFs.top - 1, localFs.top);
+        {
+            VariableValue *lhs = localFs.top - 1;
+            VariableValue *rhs = localFs.top;
+            if (lhs->type == VAR_INTEGER && rhs->type == VAR_INTEGER)
+                lhs->u.intValue += rhs->u.intValue;
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_FLOAT)
+                lhs->u.floatValue += rhs->u.floatValue;
+            else if (lhs->type == VAR_INTEGER && rhs->type == VAR_FLOAT)
+            {
+                lhs->type = VAR_FLOAT;
+                lhs->u.floatValue = static_cast<float>(lhs->u.intValue) + rhs->u.floatValue;
+            }
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_INTEGER)
+                lhs->u.floatValue += static_cast<float>(rhs->u.intValue);
+            else
+                Scr_EvalPlus(inst, lhs, rhs);
             goto loop_dec_top;
+        }
         case OP_minus:
-            Scr_EvalMinus(inst, localFs.top - 1, localFs.top);
+        {
+            VariableValue *lhs = localFs.top - 1;
+            VariableValue *rhs = localFs.top;
+            if (lhs->type == VAR_INTEGER && rhs->type == VAR_INTEGER)
+                lhs->u.intValue -= rhs->u.intValue;
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_FLOAT)
+                lhs->u.floatValue -= rhs->u.floatValue;
+            else if (lhs->type == VAR_INTEGER && rhs->type == VAR_FLOAT)
+            {
+                lhs->type = VAR_FLOAT;
+                lhs->u.floatValue = static_cast<float>(lhs->u.intValue) - rhs->u.floatValue;
+            }
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_INTEGER)
+                lhs->u.floatValue -= static_cast<float>(rhs->u.intValue);
+            else
+                Scr_EvalMinus(inst, lhs, rhs);
             goto loop_dec_top;
+        }
         case OP_multiply:
-            Scr_EvalMultiply(inst, localFs.top - 1, localFs.top);
+        {
+            VariableValue *lhs = localFs.top - 1;
+            VariableValue *rhs = localFs.top;
+            if (lhs->type == VAR_INTEGER && rhs->type == VAR_INTEGER)
+                lhs->u.intValue *= rhs->u.intValue;
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_FLOAT)
+                lhs->u.floatValue *= rhs->u.floatValue;
+            else if (lhs->type == VAR_INTEGER && rhs->type == VAR_FLOAT)
+            {
+                lhs->type = VAR_FLOAT;
+                lhs->u.floatValue = static_cast<float>(lhs->u.intValue) * rhs->u.floatValue;
+            }
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_INTEGER)
+                lhs->u.floatValue *= static_cast<float>(rhs->u.intValue);
+            else
+                Scr_EvalMultiply(inst, lhs, rhs);
             goto loop_dec_top;
+        }
         case OP_divide:
-            Scr_EvalDivide(inst, localFs.top - 1, localFs.top);
+        {
+            VariableValue *lhs = localFs.top - 1;
+            VariableValue *rhs = localFs.top;
+            if (lhs->type == VAR_FLOAT && rhs->type == VAR_FLOAT && rhs->u.floatValue != 0.0f)
+                lhs->u.floatValue /= rhs->u.floatValue;
+            else if (lhs->type == VAR_INTEGER && rhs->type == VAR_INTEGER && rhs->u.intValue != 0)
+            {
+                lhs->type = VAR_FLOAT;
+                lhs->u.floatValue = static_cast<float>(lhs->u.intValue) / static_cast<float>(rhs->u.intValue);
+            }
+            else if (lhs->type == VAR_INTEGER && rhs->type == VAR_FLOAT && rhs->u.floatValue != 0.0f)
+            {
+                lhs->type = VAR_FLOAT;
+                lhs->u.floatValue = static_cast<float>(lhs->u.intValue) / rhs->u.floatValue;
+            }
+            else if (lhs->type == VAR_FLOAT && rhs->type == VAR_INTEGER && rhs->u.intValue != 0)
+                lhs->u.floatValue /= static_cast<float>(rhs->u.intValue);
+            else
+                Scr_EvalDivide(inst, lhs, rhs);
             goto loop_dec_top;
+        }
         case OP_mod:
             Scr_EvalMod(inst, localFs.top - 1, localFs.top);
             goto loop_dec_top;
@@ -6179,8 +6621,10 @@ function_call:
             }
             stringValue = localFs.top->u.stringValue;
             --localFs.top;
+#ifndef NDEBUG
             if (gScrVmDebugPub[inst].checkBreakon)
                 Scr_CheckBreakonNotify(inst, id, stringValue, localFs.top, localFs.pos, localFs.localId);
+#endif
             gScrVmPub[inst].function_frame->fs.pos = localFs.pos;
             VM_Notify(inst, id, stringValue, localFs.top);
             localFs.pos = gScrVmPub[inst].function_frame->fs.pos;

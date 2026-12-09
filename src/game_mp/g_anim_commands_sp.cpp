@@ -52,6 +52,38 @@ AnimCommandList_SP g_freeAnimCommands_SP;
 AnimCommandList_SP g_usedAnimCommands_SP;
 int g_lastAnimCommandSnapshotTime_SP;
 unsigned char g_animCommandReuse_SP[SP_ANIM_COMMAND_CAPACITY];
+// Compact 512-byte bitset tracking which of the 4096 AnimCommandReference_SP slots have expiry >= 0,
+// allowing G_UpdateAnimCommandReferences_SP() to return in O(1) when empty and touch only active slots.
+unsigned long long g_pendingAnimRefBits_SP[SP_ANIM_COMMAND_REFERENCE_CAPACITY / 64];
+unsigned int g_pendingAnimRefCount_SP;
+
+static inline void G_ResetPendingAnimRefBits_SP()
+{
+    memset(g_pendingAnimRefBits_SP, 0, sizeof(g_pendingAnimRefBits_SP));
+    g_pendingAnimRefCount_SP = 0;
+}
+
+static inline void G_SetPendingAnimRefBit_SP(unsigned int idx)
+{
+    const unsigned long long mask = 1ULL << (idx & 63u);
+    unsigned long long &word = g_pendingAnimRefBits_SP[idx >> 6];
+    if ((word & mask) == 0)
+    {
+        word |= mask;
+        ++g_pendingAnimRefCount_SP;
+    }
+}
+
+static inline void G_ClearPendingAnimRefBit_SP(unsigned int idx)
+{
+    const unsigned long long mask = 1ULL << (idx & 63u);
+    unsigned long long &word = g_pendingAnimRefBits_SP[idx >> 6];
+    if ((word & mask) != 0)
+    {
+        word &= ~mask;
+        --g_pendingAnimRefCount_SP;
+    }
+}
 
 void G_MoveAnimCommand_SP(AnimCommandList_SP &from, AnimCommandList_SP &to, int index)
 {
@@ -100,10 +132,11 @@ int G_MinAnimCommandSnapshotTime_SP()
 void G_RemoveAnimCommandReferences_SP(int index)
 {
     int count = g_animCommandRefCounts_SP[index];
-    for (AnimCommandReference_SP &reference : g_animCommandReferences_SP)
+    for (unsigned int idx = 0; idx < SP_ANIM_COMMAND_REFERENCE_CAPACITY; ++idx)
     {
         if (count <= 0)
             return;
+        AnimCommandReference_SP &reference = g_animCommandReferences_SP[idx];
         if (reference.primary == index)
         {
             if (reference.pending != -1)
@@ -111,6 +144,7 @@ void G_RemoveAnimCommandReferences_SP(int index)
                 reference.primary = reference.pending;
                 reference.pending = -1;
                 reference.expiry = -1;
+                G_ClearPendingAnimRefBit_SP(idx);
             }
             else
                 reference.primary = -1;
@@ -304,6 +338,7 @@ void __cdecl G_InitAnimCommands_SP()
         reference.primary = reference.dependent = reference.pending = -1;
         reference.expiry = -1;
     }
+    G_ResetPendingAnimRefBits_SP();
 }
 
 void __cdecl G_AddAnimCommandReference_SP(short commandIndex, short infoIndex, int expiry)
@@ -318,6 +353,7 @@ void __cdecl G_AddAnimCommandReference_SP(short commandIndex, short infoIndex, i
         if (pending != -1)
             --g_animCommandRefCounts_SP[pending];
         reference.expiry = -1;
+        G_ClearPendingAnimRefBit_SP(static_cast<unsigned int>(infoIndex));
         reference.primary = reference.pending = -1;
         return;
     }
@@ -331,6 +367,7 @@ void __cdecl G_AddAnimCommandReference_SP(short commandIndex, short infoIndex, i
         reference.primary = pending;
         reference.pending = -1;
         reference.expiry = -1;
+        G_ClearPendingAnimRefBit_SP(static_cast<unsigned int>(infoIndex));
         primary = pending;
     }
     if (svs.time <= expiry && (reference.primary == -1
@@ -340,6 +377,7 @@ void __cdecl G_AddAnimCommandReference_SP(short commandIndex, short infoIndex, i
         if (primary != -1)
             --g_animCommandRefCounts_SP[primary];
         reference.expiry = -1;
+        G_ClearPendingAnimRefBit_SP(static_cast<unsigned int>(infoIndex));
         reference.primary = commandIndex;
         reference.pending = -1;
     }
@@ -347,6 +385,10 @@ void __cdecl G_AddAnimCommandReference_SP(short commandIndex, short infoIndex, i
     {
         reference.pending = commandIndex;
         reference.expiry = expiry;
+        if (expiry >= 0)
+            G_SetPendingAnimRefBit_SP(static_cast<unsigned int>(infoIndex));
+        else
+            G_ClearPendingAnimRefBit_SP(static_cast<unsigned int>(infoIndex));
     }
     ++g_animCommandRefCounts_SP[commandIndex];
 }
@@ -365,18 +407,38 @@ void __cdecl G_AddAnimCommandDependent_SP(short commandIndex, short infoIndex)
 
 void __cdecl G_UpdateAnimCommandReferences_SP()
 {
+    if (g_pendingAnimRefCount_SP == 0)
+        return;
     const int snapshotTime = G_MinAnimCommandSnapshotTime_SP();
-    for (AnimCommandReference_SP &reference : g_animCommandReferences_SP)
-        if (reference.expiry >= level_bgs.time && (reference.primary == -1
-            || reference.expiry == g_animCommands_SP[reference.primary].serverTime
-            || g_animCommands_SP[reference.primary].serverTime <= snapshotTime))
+    const int curTime = level_bgs.time;
+    for (unsigned int w = 0; w < SP_ANIM_COMMAND_REFERENCE_CAPACITY / 64; ++w)
+    {
+        unsigned long long word = g_pendingAnimRefBits_SP[w];
+        while (word)
         {
-            if (reference.primary != -1)
-                --g_animCommandRefCounts_SP[reference.primary];
-            reference.primary = reference.pending;
-            reference.pending = -1;
-            reference.expiry = -1;
+#if defined(_MSC_VER)
+            unsigned long bitIdx = 0;
+            _BitScanForward64(&bitIdx, word);
+            const unsigned int bit = static_cast<unsigned int>(bitIdx);
+#else
+            const unsigned int bit = static_cast<unsigned int>(__builtin_ctzll(word));
+#endif
+            word &= word - 1;
+            const unsigned int idx = (w << 6) | bit;
+            AnimCommandReference_SP &reference = g_animCommandReferences_SP[idx];
+            if (reference.expiry >= curTime && (reference.primary == -1
+                || reference.expiry == g_animCommands_SP[reference.primary].serverTime
+                || g_animCommands_SP[reference.primary].serverTime <= snapshotTime))
+            {
+                if (reference.primary != -1)
+                    --g_animCommandRefCounts_SP[reference.primary];
+                reference.primary = reference.pending;
+                reference.pending = -1;
+                reference.expiry = -1;
+                G_ClearPendingAnimRefBit_SP(idx);
+            }
         }
+    }
 }
 
 AnimCommand_SP *__cdecl G_GetAnimCommandsBase_SP()
@@ -693,6 +755,7 @@ void G_CheckpointApplyAnimCommands_SP(const std::vector<std::uint8_t>& bytes,con
     if(!apply)return;
     std::memcpy(g_animCommands_SP,state->commands,sizeof(state->commands));std::memcpy(g_animCommandSequences_SP,state->sequences,sizeof(state->sequences));std::memcpy(g_animCommandNodes_SP,state->nodes,sizeof(state->nodes));std::memcpy(g_animCommandReuse_SP,state->reuse,sizeof(state->reuse));g_freeAnimCommands_SP=state->free;g_usedAnimCommands_SP=state->used;g_lastAnimCommandSnapshotTime_SP=state->lastTime;
     std::memset(g_animCommandRefCounts_SP,0,sizeof(g_animCommandRefCounts_SP));
-    for(unsigned old=1;old<4096;++old)if(old<remap.size()&&remap[old]){const auto& saved=state->references[old];g_animCommandReferences_SP[remap[old]]=saved;for(int command:{saved.primary,saved.pending})if(command!=-1)++g_animCommandRefCounts_SP[command];}
+    G_ResetPendingAnimRefBits_SP();
+    for(unsigned old=1;old<4096;++old)if(old<remap.size()&&remap[old]){const auto& saved=state->references[old];g_animCommandReferences_SP[remap[old]]=saved;if(saved.expiry>=0)G_SetPendingAnimRefBit_SP(remap[old]);for(int command:{saved.primary,saved.pending})if(command!=-1)++g_animCommandRefCounts_SP[command];}
 }
 #endif

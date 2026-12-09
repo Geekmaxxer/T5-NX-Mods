@@ -28,14 +28,16 @@ struct NxProfSite
     NxProfSite *next;
     uint64_t ticks[NX_PROF_THREADS];
     uint32_t calls[NX_PROF_THREADS];
-    int gpuScope;   // >= 0: also timed on the GPU (NxProf_GpuScopeName), -1 not
-    explicit NxProfSite(const char *siteName);
+    int gpuScope;      // >= 0: also timed on the GPU (NxProf_GpuScopeName), -1 not
+    int registered;    // 0: unregistered, 1: registering, 2: registered
 };
 
+void NxProf_RegisterSite(NxProfSite *site);
 int NxProf_ThreadSlot();
 void NxProf_SetThreadName(const char *threadName);
 void NxProf_FrameMark();
 bool NxProf_Enabled();
+extern bool g_nxProfEnabled;
 // GPU timestamps around the render scopes listed in nx_prof.cpp; implemented
 // by the GL layer (nx_d3d9_null.cpp), which ignores calls off its thread.
 void NxProf_GpuBegin(int scope);
@@ -64,10 +66,12 @@ struct NxProfZone
     uint64_t start;
     int slot;
     bool active;
-    explicit NxProfZone(NxProfSite *s) : site(s), start(0), slot(-1), active(NxProf_Enabled())
+    explicit NxProfZone(NxProfSite *s) : site(s), start(0), slot(-1), active(__atomic_load_n(&g_nxProfEnabled, __ATOMIC_RELAXED))
     {
-        if ( !active )
+        if ( __builtin_expect(!active, 1) )
             return;
+        if ( __builtin_expect(__atomic_load_n(&site->registered, __ATOMIC_ACQUIRE) != 2, 0) )
+            NxProf_RegisterSite(site);
         start = NxProf_Now();
         slot = NxProf_ThreadSlot();
         if ( site->gpuScope >= 0 )
@@ -82,7 +86,7 @@ struct NxProfZone
     }
     ~NxProfZone()
     {
-        if ( !active )
+        if ( __builtin_expect(!active, 1) )
             return;
         if ( site->gpuScope >= 0 )
             NxProf_GpuEnd(site->gpuScope);
@@ -97,8 +101,9 @@ struct NxProfZone
 
 #define NX_PROF_CAT2(a, b) a##b
 #define NX_PROF_CAT(a, b) NX_PROF_CAT2(a, b)
+// Constant-initialized POD static eliminates __cxa_guard_acquire on all ~600 PROF_SCOPED sites.
 #define PROF_SCOPED(name) \
-    static NxProfSite NX_PROF_CAT(nxProfSite_, __LINE__)(name); \
+    static NxProfSite NX_PROF_CAT(nxProfSite_, __LINE__) = { name, nullptr, {}, {}, -1, 0 }; \
     NxProfZone NX_PROF_CAT(nxProfZone_, __LINE__)(&NX_PROF_CAT(nxProfSite_, __LINE__))
 #define PROF_SCOPED_RUNTIME_NAME(name)
 #define PROFLOAD_SCOPED(name) PROF_SCOPED(name)

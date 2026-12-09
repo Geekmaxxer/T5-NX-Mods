@@ -259,15 +259,14 @@ double __cdecl randomhash(int value)
 
 void __cdecl PointInCircleFromUniformDeviates(float radiusDeviate, float yawDeviate, float *point)
 {
-    long double v3; // st7
     float r; // [esp+8h] [ebp-14h]
     float sinYaw; // [esp+14h] [ebp-8h]
     float cosYaw; // [esp+18h] [ebp-4h]
 
     r = sqrtf(radiusDeviate);
-    v3 = (float)(6.2831855 * yawDeviate);
-    cosYaw = cos(v3);
-    sinYaw = sin(v3);
+    const float v3 = 6.2831855f * yawDeviate;
+    cosYaw = cosf(v3);
+    sinYaw = sinf(v3);
     *point = r * cosYaw;
     point[1] = r * sinYaw;
 }
@@ -1206,69 +1205,34 @@ void __cdecl MatrixMultiply43(const float (*in1)[3], const float (*in2)[3], floa
 
 void __cdecl MatrixMultiply44(const float (*in1)[4], const float (*in2)[4], float (*out)[4])
 {
-    if ( in1 == out
-        && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\com_math.cpp", 1488, 0, "%s", "in1 != out") )
+#ifndef NDEBUG
+    iassert(in1 != out);
+    iassert(in2 != out);
+#endif
+#ifdef __aarch64__
+    const float32x4_t b0 = vld1q_f32(in2[0]);
+    const float32x4_t b1 = vld1q_f32(in2[1]);
+    const float32x4_t b2 = vld1q_f32(in2[2]);
+    const float32x4_t b3 = vld1q_f32(in2[3]);
+    for (int r = 0; r < 4; ++r)
     {
-        __debugbreak();
+        const float32x4_t a = vld1q_f32(in1[r]);
+        float32x4_t res = vmulq_laneq_f32(b0, a, 0);
+        res = vmlaq_laneq_f32(res, b1, a, 1);
+        res = vmlaq_laneq_f32(res, b2, a, 2);
+        res = vmlaq_laneq_f32(res, b3, a, 3);
+        vst1q_f32(out[r], res);
     }
-    if ( in2 == out
-        && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\com_math.cpp", 1489, 0, "%s", "in2 != out") )
+#else
+    for (int r = 0; r < 4; ++r)
     {
-        __debugbreak();
+        const float a0 = in1[r][0], a1 = in1[r][1], a2 = in1[r][2], a3 = in1[r][3];
+        out[r][0] = a0 * in2[0][0] + a1 * in2[1][0] + a2 * in2[2][0] + a3 * in2[3][0];
+        out[r][1] = a0 * in2[0][1] + a1 * in2[1][1] + a2 * in2[2][1] + a3 * in2[3][1];
+        out[r][2] = a0 * in2[0][2] + a1 * in2[1][2] + a2 * in2[2][2] + a3 * in2[3][2];
+        out[r][3] = a0 * in2[0][3] + a1 * in2[1][3] + a2 * in2[2][3] + a3 * in2[3][3];
     }
-    (*out)[0] = (float)((float)((float)((*in1)[0] * (*in2)[0]) + (float)((float)(*in1)[1] * (float)(*in2)[4]))
-                                        + (float)((float)(*in1)[2] * (float)(*in2)[8]))
-                        + (float)((float)(*in1)[3] * (float)(*in2)[12]);
-    (*out)[1] = (float)((float)((float)((*in1)[0] * (float)(*in2)[1]) + (float)((float)(*in1)[1] * (float)(*in2)[5]))
-                                        + (float)((float)(*in1)[2] * (float)(*in2)[9]))
-                        + (float)((float)(*in1)[3] * (float)(*in2)[13]);
-    (*out)[2] = (float)((float)((float)((*in1)[0] * (float)(*in2)[2]) + (float)((float)(*in1)[1] * (float)(*in2)[6]))
-                                        + (float)((float)(*in1)[2] * (float)(*in2)[10]))
-                        + (float)((float)(*in1)[3] * (float)(*in2)[14]);
-    (*out)[3] = (float)((float)((float)((*in1)[0] * (float)(*in2)[3]) + (float)((float)(*in1)[1] * (float)(*in2)[7]))
-                                        + (float)((float)(*in1)[2] * (float)(*in2)[11]))
-                        + (float)((float)(*in1)[3] * (float)(*in2)[15]);
-    (*out)[4] = (float)((float)((float)((float)(*in1)[4] * (*in2)[0]) + (float)((float)(*in1)[5] * (float)(*in2)[4]))
-                                        + (float)((float)(*in1)[6] * (float)(*in2)[8]))
-                        + (float)((float)(*in1)[7] * (float)(*in2)[12]);
-    (*out)[5] = (float)((float)((float)((float)(*in1)[4] * (float)(*in2)[1]) + (float)((float)(*in1)[5] * (float)(*in2)[5]))
-                                        + (float)((float)(*in1)[6] * (float)(*in2)[9]))
-                        + (float)((float)(*in1)[7] * (float)(*in2)[13]);
-    (*out)[6] = (float)((float)((float)((float)(*in1)[4] * (float)(*in2)[2]) + (float)((float)(*in1)[5] * (float)(*in2)[6]))
-                                        + (float)((float)(*in1)[6] * (float)(*in2)[10]))
-                        + (float)((float)(*in1)[7] * (float)(*in2)[14]);
-    (*out)[7] = (float)((float)((float)((float)(*in1)[4] * (float)(*in2)[3]) + (float)((float)(*in1)[5] * (float)(*in2)[7]))
-                                        + (float)((float)(*in1)[6] * (float)(*in2)[11]))
-                        + (float)((float)(*in1)[7] * (float)(*in2)[15]);
-    (*out)[8] = (float)((float)((float)((float)(*in1)[8] * (*in2)[0]) + (float)((float)(*in1)[9] * (float)(*in2)[4]))
-                                        + (float)((float)(*in1)[10] * (float)(*in2)[8]))
-                        + (float)((float)(*in1)[11] * (float)(*in2)[12]);
-    (*out)[9] = (float)((float)((float)((float)(*in1)[8] * (float)(*in2)[1]) + (float)((float)(*in1)[9] * (float)(*in2)[5]))
-                                        + (float)((float)(*in1)[10] * (float)(*in2)[9]))
-                        + (float)((float)(*in1)[11] * (float)(*in2)[13]);
-    (*out)[10] = (float)((float)((float)((float)(*in1)[8] * (float)(*in2)[2])
-                                                         + (float)((float)(*in1)[9] * (float)(*in2)[6]))
-                                         + (float)((float)(*in1)[10] * (float)(*in2)[10]))
-                         + (float)((float)(*in1)[11] * (float)(*in2)[14]);
-    (*out)[11] = (float)((float)((float)((float)(*in1)[8] * (float)(*in2)[3])
-                                                         + (float)((float)(*in1)[9] * (float)(*in2)[7]))
-                                         + (float)((float)(*in1)[10] * (float)(*in2)[11]))
-                         + (float)((float)(*in1)[11] * (float)(*in2)[15]);
-    (*out)[12] = (float)((float)((float)((float)(*in1)[12] * (*in2)[0]) + (float)((float)(*in1)[13] * (float)(*in2)[4]))
-                                         + (float)((float)(*in1)[14] * (float)(*in2)[8]))
-                         + (float)((float)(*in1)[15] * (float)(*in2)[12]);
-    (*out)[13] = (float)((float)((float)((float)(*in1)[12] * (float)(*in2)[1])
-                                                         + (float)((float)(*in1)[13] * (float)(*in2)[5]))
-                                         + (float)((float)(*in1)[14] * (float)(*in2)[9]))
-                         + (float)((float)(*in1)[15] * (float)(*in2)[13]);
-    (*out)[14] = (float)((float)((float)((float)(*in1)[12] * (float)(*in2)[2])
-                                                         + (float)((float)(*in1)[13] * (float)(*in2)[6]))
-                                         + (float)((float)(*in1)[14] * (float)(*in2)[10]))
-                         + (float)((float)(*in1)[15] * (float)(*in2)[14]);
-    (*out)[15] = (float)((float)((float)((float)(*in1)[12] * (float)(*in2)[3])
-                                                         + (float)((float)(*in1)[13] * (float)(*in2)[7]))
-                                         + (float)((float)(*in1)[14] * (float)(*in2)[11]))
-                         + (float)((float)(*in1)[15] * (float)(*in2)[15]);
+#endif
 }
 
 void __cdecl MatrixTranspose(const float (*in)[3], float (*out)[3])
@@ -1511,7 +1475,7 @@ void __cdecl MatrixTransformVector43Equals(float *out, const float *in)
 
 void __cdecl VectorAngleMultiply(float *vec, float angle)
 {
-    long double v2; // st7
+    float v2;
     float temp; // [esp+Ch] [ebp-Ch]
     float x; // [esp+10h] [ebp-8h]
     float y; // [esp+14h] [ebp-4h]
@@ -1540,6 +1504,7 @@ void __cdecl UnitQuatToAxis(const float *quat, float (*axis)[3])
     float xx; // [esp+4Ch] [ebp-8h]
     float xw; // [esp+50h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( !Vec4IsNormalized(quat) )
     {
         v2 = va("%g %g %g %g", *quat, quat[1], quat[2], quat[3]);
@@ -1552,6 +1517,7 @@ void __cdecl UnitQuatToAxis(const float *quat, float (*axis)[3])
                         v2) )
             __debugbreak();
     }
+#endif
     scaledX = *quat + *quat;
     xx = scaledX * *quat;
     xy = scaledX * quat[1];
@@ -1564,21 +1530,22 @@ void __cdecl UnitQuatToAxis(const float *quat, float (*axis)[3])
     scaledZ = quat[2] + quat[2];
     zw = scaledZ * quat[3];
     zz = scaledZ * quat[2];
-    (*axis)[0] = 1.0 - (float)(yy + zz);
+    (*axis)[0] = 1.0f - (yy + zz);
     (*axis)[1] = xy + zw;
     (*axis)[2] = xz - yw;
     (*axis)[3] = xy - zw;
-    (*axis)[4] = 1.0 - (float)(xx + zz);
+    (*axis)[4] = 1.0f - (xx + zz);
     (*axis)[5] = yz + xw;
     (*axis)[6] = xz + yw;
     (*axis)[7] = yz - xw;
-    (*axis)[8] = 1.0 - (float)(xx + yy);
+    (*axis)[8] = 1.0f - (xx + yy);
 }
 
 void __cdecl UnitQuatToForward(const float *quat, float *forward)
 {
     const char *v2; // eax
 
+#ifndef NDEBUG
     if ( !Vec4IsNormalized(quat) )
     {
         v2 = va("%g %g %g %g", *quat, quat[1], quat[2], quat[3]);
@@ -1591,9 +1558,10 @@ void __cdecl UnitQuatToForward(const float *quat, float *forward)
                         v2) )
             __debugbreak();
     }
-    *forward = 1.0 - (float)((float)((float)(quat[1] * quat[1]) + (float)(quat[2] * quat[2])) * 2.0);
-    forward[1] = (float)((float)(*quat * quat[1]) + (float)(quat[2] * quat[3])) * 2.0;
-    forward[2] = (float)((float)(*quat * quat[2]) - (float)(quat[1] * quat[3])) * 2.0;
+#endif
+    *forward = 1.0f - ((quat[1] * quat[1] + quat[2] * quat[2]) * 2.0f);
+    forward[1] = (*quat * quat[1] + quat[2] * quat[3]) * 2.0f;
+    forward[2] = (*quat * quat[2] - quat[1] * quat[3]) * 2.0f;
 }
 
 void __cdecl QuatMultiplyInverse(const float *in1, const float *in2, float *out)
@@ -2881,22 +2849,7 @@ int __cdecl irand(int min, int max)
     return (((holdrand_0 >> 17) * (__int64)(max - min)) >> 15) + min;
 }
 
-#ifdef KISAK_SP
-float __cdecl I_sqrt(float value)
-{
-#if (defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))) || defined(__SSE__)
-    return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(value)));
-#elif defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
-    float result;
-    __asm__ __volatile__("fsqrt %s0, %s1" : "=w"(result) : "w"(value));
-    return result;
-#elif defined(__GNUC__) || defined(__clang__)
-    return __builtin_sqrtf(value);
-#else
-    return sqrtf(value);
-#endif
-}
-#endif
+// I_sqrt is now inline in com_math.h
 
 void __cdecl AxisToQuat(const float (*mat)[3], float *out)
 {
@@ -2907,12 +2860,12 @@ void __cdecl AxisToQuat(const float (*mat)[3], float *out)
     float test[4][4];
     float testSizeSq;
     int best;
-    volatile float product0, product1, product2, product3, sum0, sum1;
+    float product0, product1, product2, product3, sum0, sum1;
     test[0][0] = m12 - m21;
     test[0][1] = m20 - m02;
     test[0][2] = m01 - m10;
-    const volatile float trace01 = m00 + m11;
-    const volatile float trace012 = trace01 + m22;
+    const float trace01 = m00 + m11;
+    const float trace012 = trace01 + m22;
     test[0][3] = trace012 + 1.0f;
     product0 = test[0][3] * test[0][3];
     product1 = test[0][0] * test[0][0];
@@ -2925,8 +2878,8 @@ void __cdecl AxisToQuat(const float (*mat)[3], float *out)
     {
         test[1][0] = m02 + m20;
         test[1][1] = m21 + m12;
-        const volatile float difference21 = m22 - m11;
-        const volatile float difference210 = difference21 - m00;
+        const float difference21 = m22 - m11;
+        const float difference210 = difference21 - m00;
         test[1][2] = difference210 + 1.0f;
         test[1][3] = test[0][2];
         product0 = test[1][2] * test[1][2];
@@ -2938,8 +2891,8 @@ void __cdecl AxisToQuat(const float (*mat)[3], float *out)
         testSizeSq = sum1 + product3;
         if (!(testSizeSq >= 1.0f))
         {
-            const volatile float difference01 = m00 - m11;
-            const volatile float difference012 = difference01 - m22;
+            const float difference01 = m00 - m11;
+            const float difference012 = difference01 - m22;
             test[2][0] = difference012 + 1.0f;
             test[2][1] = m10 + m01;
             test[2][2] = test[1][0];
@@ -2954,8 +2907,8 @@ void __cdecl AxisToQuat(const float (*mat)[3], float *out)
             if (!(testSizeSq >= 1.0f))
             {
                 test[3][0] = test[2][1];
-                const volatile float difference10 = m11 - m00;
-                const volatile float difference102 = difference10 - m22;
+                const float difference10 = m11 - m00;
+                const float difference102 = difference10 - m22;
                 test[3][1] = difference102 + 1.0f;
                 test[3][2] = test[1][1];
                 test[3][3] = test[0][1];
@@ -2998,8 +2951,8 @@ void __cdecl AxisToQuat(const float (*mat)[3], float *out)
     {
         __debugbreak();
     }
-    const volatile float length = I_sqrt(testSizeSq);
-    const volatile float invLength = 1.0f / length;
+    const float length = I_sqrt(testSizeSq);
+    const float invLength = 1.0f / length;
     out[0] = test[best][0] * invLength;
     out[1] = test[best][1] * invLength;
     out[2] = test[best][2] * invLength;
@@ -3081,12 +3034,12 @@ void __cdecl QuatLerp(const float *qa, const float *qb, float frac, float *out)
 #ifdef KISAK_SP
     const float firstA = qa[0];
     const float firstB = qb[0];
-    const volatile float productZ = qa[2] * qb[2];
-    const volatile float productY = qa[1] * qb[1];
-    const volatile float sumZY = productZ + productY;
-    const volatile float productW = qb[3] * qa[3];
-    const volatile float sumZYW = sumZY + productW;
-    const volatile float productX = firstB * firstA;
+    const float productZ = qa[2] * qb[2];
+    const float productY = qa[1] * qb[1];
+    const float sumZY = productZ + productY;
+    const float productW = qb[3] * qa[3];
+    const float sumZYW = sumZY + productW;
+    const float productX = firstB * firstA;
     const float dot = sumZYW + productX;
     const float *target = qb;
     float start = firstA;
@@ -3101,15 +3054,15 @@ void __cdecl QuatLerp(const float *qa, const float *qb, float frac, float *out)
         start = qa[0];
         end = out[0];
     }
-    const volatile float delta = end - start;
-    const volatile float scaled = delta * frac;
+    const float delta = end - start;
+    const float scaled = delta * frac;
     out[0] = scaled + start;
     for (int component = 1; component < 4; ++component)
     {
         const float from = qa[component];
         const float to = target[component];
-        const volatile float difference = to - from;
-        const volatile float product = difference * frac;
+        const float difference = to - from;
+        const float product = difference * frac;
         out[component] = product + from;
     }
 #else
@@ -3667,7 +3620,7 @@ float Vec3Normalize(float *v)
         float ilength; // [esp+Ch] [ebp-8h]
         float length; // [esp+10h] [ebp-4h]
 
-        length = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        length = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 
 #ifdef KISAK_SP
         if (!(-length >= 0.0f))
@@ -3695,7 +3648,7 @@ float __cdecl Vec2Normalize(float *v)
         float ilength; // [esp+Ch] [ebp-8h]
         float length; // [esp+10h] [ebp-4h]
 
-        length = sqrt(v[0] * v[0] + v[1] * v[1]);
+        length = sqrtf(v[0] * v[0] + v[1] * v[1]);
 
         if (length > 0.0f)
                 ilength = 1.0f / length;
@@ -3791,12 +3744,8 @@ float __cdecl Vec3NormalizeTo(const vec3r v, vec3r out)
     float length; // [esp+10h] [ebp-4h]
 
     length = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    v4 = sqrt(length);
-    if (-v4 < 0.0)
-        v3 = v4;
-    else
-        v3 = 1.0;
-    ilength = 1.0 / v3;
+    v4 = sqrtf(length);
+    ilength = (v4 > 0.0f) ? (1.0f / v4) : 1.0f;
 
     out[0] = v[0] * ilength;
     out[1] = v[1] * ilength;
@@ -3816,10 +3765,10 @@ float __cdecl Vec4Normalize(float *v)
     float length; // [esp+8h] [ebp-4h]
 
     length = *v * *v + v[1] * v[1] + v[2] * v[2] + v[3] * v[3];
-    v2 = sqrt(length);
-    if (v2 != 0.0)
+    v2 = sqrtf(length);
+    if (v2 != 0.0f)
     {
-        ilength = 1.0 / v2;
+        ilength = 1.0f / v2;
         *v = *v * ilength;
         v[1] = v[1] * ilength;
         v[2] = v[2] * ilength;
@@ -4056,9 +4005,4 @@ void __cdecl Vec2NormalizeFast(float *v)
     v[1] = v[1] * invLength;
 }
 
-float Q_fabs(float f)
-{
-    int tmp = *(int *)&f;
-    tmp &= 0x7FFFFFFF;
-    return *(float *)&tmp;
-}
+// Q_fabs is now inline in com_math.h

@@ -81,16 +81,17 @@ const phys_vec3 *__cdecl construct_orth_ud(phys_vec3 *result, const phys_vec3 *u
 
 void __cdecl PHYS_ASSERT_UNIT(const phys_vec3 *v)
 {
+#ifndef NDEBUG
   float va; // [esp+8h] [ebp+8h]
   float vb; // [esp+8h] [ebp+8h]
   float vc; // [esp+8h] [ebp+8h]
   float vd; // [esp+8h] [ebp+8h]
 
   va = v->y * v->y + v->x * v->x + v->z * v->z;
-  vb = sqrt(va);
-  vc = vb - 1.0;
-  vd = fabs(vc);
-  if ( vd >= 0.001 )
+  vb = sqrtf(va);
+  vc = vb - 1.0f;
+  vd = fabsf(vc);
+  if ( vd >= 0.001f )
   {
     if ( _tlAssert(
            "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\phys_math.h",
@@ -101,16 +102,20 @@ void __cdecl PHYS_ASSERT_UNIT(const phys_vec3 *v)
       __debugbreak();
     }
   }
+#else
+  (void)v;
+#endif
 }
 
 void __cdecl PHYS_ASSERT_ORTHOGONAL(const phys_vec3 *v1, const phys_vec3 *v2)
 {
+#ifndef NDEBUG
   float v1a; // [esp+8h] [ebp+8h]
   float v1b; // [esp+8h] [ebp+8h]
 
   v1a = v1->y * v2->y + v1->x * v2->x + v1->z * v2->z;
-  v1b = fabs(v1a);
-  if ( v1b >= 0.001 )
+  v1b = fabsf(v1a);
+  if ( v1b >= 0.001f )
   {
     if ( _tlAssert(
            "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\phys_math.h",
@@ -121,10 +126,15 @@ void __cdecl PHYS_ASSERT_ORTHOGONAL(const phys_vec3 *v1, const phys_vec3 *v2)
       __debugbreak();
     }
   }
+#else
+  (void)v1;
+  (void)v2;
+#endif
 }
 
 void __cdecl PHYS_ASSERT_ORTHONORMAL(const phys_mat44 *m)
 {
+#ifndef NDEBUG
   float dyz; // [esp+4h] [ebp-14h]
   float dxz; // [esp+8h] [ebp-10h]
   float dxy; // [esp+Ch] [ebp-Ch]
@@ -147,19 +157,19 @@ void __cdecl PHYS_ASSERT_ORTHONORMAL(const phys_mat44 *m)
   float mo; // [esp+20h] [ebp+8h]
 
   ma = m->y.y * m->y.y + m->y.x * m->y.x + m->y.z * m->y.z;
-  mb = sqrt(ma);
+  mb = sqrtf(ma);
   ny = mb;
   mc = m->z.y * m->z.y + m->z.x * m->z.x + m->z.z * m->z.z;
-  md = sqrt(mc);
+  md = sqrtf(mc);
   nz = md;
   dxy = m->y.y * m->x.y + m->y.x * m->x.x + m->y.z * m->x.z;
   dxz = m->z.y * m->x.y + m->z.x * m->x.x + m->z.z * m->x.z;
   dyz = m->y.y * m->z.y + m->z.x * m->y.x + m->y.z * m->z.z;
   me = m->x.z * m->x.z + m->x.x * m->x.x + m->x.y * m->x.y;
-  mf = sqrt(me);
-  mg = mf - 1.0;
-  mh = fabs(mg);
-  if ( mh >= 0.001
+  mf = sqrtf(me);
+  mg = mf - 1.0f;
+  mh = fabsf(mg);
+  if ( mh >= 0.001f
     && _tlAssert(
          "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\phys_math.h",
          435,
@@ -168,9 +178,9 @@ void __cdecl PHYS_ASSERT_ORTHONORMAL(const phys_mat44 *m)
   {
     __debugbreak();
   }
-  mi = ny - 1.0;
-  mj = fabs(mi);
-  if ( mj >= 0.001
+  mi = ny - 1.0f;
+  mj = fabsf(mi);
+  if ( mj >= 0.001f
     && _tlAssert(
          "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\phys_math.h",
          436,
@@ -179,9 +189,9 @@ void __cdecl PHYS_ASSERT_ORTHONORMAL(const phys_mat44 *m)
   {
     __debugbreak();
   }
-  mk = nz - 1.0;
-  ml = fabs(mk);
-  if ( ml >= 0.001
+  mk = nz - 1.0f;
+  ml = fabsf(mk);
+  if ( ml >= 0.001f
     && _tlAssert(
          "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\phys_math.h",
          437,
@@ -190,8 +200,8 @@ void __cdecl PHYS_ASSERT_ORTHONORMAL(const phys_mat44 *m)
   {
     __debugbreak();
   }
-  mm = fabs(dxy);
-  if ( mm >= 0.001
+  mm = fabsf(dxy);
+  if ( mm >= 0.001f
     && _tlAssert(
          "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\phys_math.h",
          438,
@@ -200,8 +210,8 @@ void __cdecl PHYS_ASSERT_ORTHONORMAL(const phys_mat44 *m)
   {
     __debugbreak();
   }
-  mn = fabs(dxz);
-  if ( mn >= 0.001
+  mn = fabsf(dxz);
+  if ( mn >= 0.001f
     && _tlAssert(
          "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\phys_math.h",
          439,
@@ -210,8 +220,8 @@ void __cdecl PHYS_ASSERT_ORTHONORMAL(const phys_mat44 *m)
   {
     __debugbreak();
   }
-  mo = fabs(dyz);
-  if ( mo >= 0.001 )
+  mo = fabsf(dyz);
+  if ( mo >= 0.001f )
   {
     if ( _tlAssert(
            "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\phys_math.h",
@@ -222,6 +232,9 @@ void __cdecl PHYS_ASSERT_ORTHONORMAL(const phys_mat44 *m)
       __debugbreak();
     }
   }
+#else
+  (void)m;
+#endif
 }
 
 const phys_vec3 *__cdecl rbint::sub_pos(phys_vec3 *result, rigid_body *const b, const phys_vec3 *p)

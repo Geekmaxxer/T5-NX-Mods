@@ -31,7 +31,13 @@ struct Font_s // sizeof=0x18
 static_assert(sizeof(Font_s) == 24);
 #endif
 
-const Glyph *__cdecl R_GetCharacterGlyph(Font_s *font, unsigned int letter);
+const Glyph *__cdecl R_GetCharacterGlyphSlow(Font_s *font, unsigned int letter);
+inline const Glyph *__cdecl R_GetCharacterGlyph(Font_s *font, unsigned int letter)
+{
+    if ( letter >= 0x20u && letter <= 0x7Fu )
+        return &font->glyphs[letter - 32];
+    return R_GetCharacterGlyphSlow(font, letter);
+}
 unsigned int __cdecl R_FontGetRandomLetter(Font_s *font, int seed);
 unsigned int __cdecl R_FontGetRandomNumberCharacter(Font_s *font, int seed);
 Font_s *__cdecl R_RegisterFont(const char *name, int imageTrack);

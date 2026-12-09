@@ -832,6 +832,7 @@ void __cdecl ConvertQuatToMat(const DObjAnimMat *mat, float (*axis)[3])
     float xx; // [esp+40h] [ebp-8h]
     float xw; // [esp+44h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( ((LODWORD(mat->quat[0]) & 0x7F800000) == 0x7F800000
          || (LODWORD(mat->quat[1]) & 0x7F800000) == 0x7F800000
          || (LODWORD(mat->quat[2]) & 0x7F800000) == 0x7F800000
@@ -855,6 +856,7 @@ void __cdecl ConvertQuatToMat(const DObjAnimMat *mat, float (*axis)[3])
     {
         __debugbreak();
     }
+#endif
     transWeight = mat->transWeight;
     scaledQuat = transWeight * mat->quat[0];
     scaledQuat_4 = transWeight * mat->quat[1];
@@ -868,15 +870,15 @@ void __cdecl ConvertQuatToMat(const DObjAnimMat *mat, float (*axis)[3])
     yw = scaledQuat_4 * mat->quat[3];
     zz = scaledQuat_8 * mat->quat[2];
     zw = scaledQuat_8 * mat->quat[3];
-    axis[0][0] = 1.0 - (float)(yy + zz);
+    axis[0][0] = 1.0f - (yy + zz);
     axis[0][1] = xy + zw;
     axis[0][2] = xz - yw;
     axis[1][0] = xy - zw;
-    axis[1][1] = 1.0 - (float)(xx + zz);
+    axis[1][1] = 1.0f - (xx + zz);
     axis[1][2] = yz + xw;
     axis[2][0] = xz + yw;
     axis[2][1] = yz - xw;
-    axis[2][2] = 1.0 - (float)(xx + yy);
+    axis[2][2] = 1.0f - (xx + yy);
 }
 
 void __cdecl CG_DebugLine(const float *start, const float *end, const float *color, int depthTest, int duration)

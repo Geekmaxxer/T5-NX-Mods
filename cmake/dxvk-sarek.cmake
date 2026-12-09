@@ -8,8 +8,9 @@ execute_process(COMMAND "${NX_HOST_PYTHON}" "${NX_PROJECT_ROOT}/tools/nx/patch-d
 set(NX_DXVK_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/dxvk-generated")
 file(MAKE_DIRECTORY "${NX_DXVK_GENERATED}")
 file(WRITE "${NX_DXVK_GENERATED}/version.h" "#define DXVK_VERSION \"1.14.1-kisak-horizon\"\n")
+set(NX_MESA_RELEASE "26.3.1")
 file(WRITE "${NX_DXVK_GENERATED}/nx_renderer_build.h"
-    "#define NX_RENDERER_LABEL \"DXVK Sarek 1.14.1 0c0e8f6\"\n#define NX_RENDERER_CACHE \"dxvk-sarek-1.14.1\"\n#define NX_RENDERER_CONFIG \"dxvk-sarek.conf\"\n#define NX_MESA_VERSION \"26.2.7\"\n")
+    "#define NX_RENDERER_LABEL \"DXVK Sarek 1.14.1 0c0e8f6\"\n#define NX_RENDERER_CACHE \"dxvk-sarek-1.14.1\"\n#define NX_RENDERER_CONFIG \"dxvk-sarek.conf\"\n#define NX_MESA_VERSION \"${NX_MESA_RELEASE}\"\n")
 set(NX_SAREK_SOURCES)
 foreach(part util spirv vulkan dxvk dxso d3d9)
     file(READ "${NX_DXVK_SOURCE}/src/${part}/meson.build" manifest)
@@ -41,7 +42,9 @@ add_library(nx_dxvk_native STATIC ${NX_SAREK_SOURCES} ${NX_SAREK_SHADERS})
 target_compile_features(nx_dxvk_native PUBLIC cxx_std_20)
 target_compile_definitions(nx_dxvk_native PUBLIC NX_DXVK_SAREK VK_USE_PLATFORM_VI_NN
     $<$<BOOL:${NINTENDO_SWITCH2}>:KISAK_NX2>)
-target_compile_options(nx_dxvk_native PRIVATE -O2 -fno-strict-aliasing -ffunction-sections -fdata-sections
+target_compile_options(nx_dxvk_native PRIVATE -O3 -fno-math-errno -fno-trapping-math -fno-strict-aliasing -ffunction-sections -fdata-sections
+    -fvisibility=hidden $<$<COMPILE_LANGUAGE:CXX>:-fvisibility-inlines-hidden> -fno-semantic-interposition -fPIE
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
     -Wno-unused-parameter -Wno-missing-field-initializers)
 target_compile_options(nx_dxvk_native PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${NX_PROJECT_ROOT}/src/nx/dxvk/sarek_horizon.h>")
 target_include_directories(nx_dxvk_native PUBLIC
@@ -56,5 +59,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 add_library(nx_d3d9_bridge STATIC "${NX_PROJECT_ROOT}/src/nx/dxvk/d3d9_bridge.cpp"
     "${NX_PROJECT_ROOT}/src/nx/dxvk/horizon_stats.cpp" "${NX_PROJECT_ROOT}/src/nx/dxvk/horizon_threads.cpp")
 target_compile_definitions(nx_d3d9_bridge PRIVATE NX_DXVK)
-target_compile_options(nx_d3d9_bridge PRIVATE -O2 -fno-strict-aliasing -ffunction-sections -fdata-sections)
+target_compile_options(nx_d3d9_bridge PRIVATE -O3 -fno-math-errno -fno-trapping-math -fno-strict-aliasing -ffunction-sections -fdata-sections
+    -fvisibility=hidden $<$<COMPILE_LANGUAGE:CXX>:-fvisibility-inlines-hidden> -fno-semantic-interposition -fPIE
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
 target_link_libraries(nx_d3d9_bridge PRIVATE nx_dxvk_native)

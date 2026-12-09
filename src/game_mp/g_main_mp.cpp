@@ -7,6 +7,9 @@
 #ifdef KISAK_SP
 #include <game_mp/g_anim_commands_sp.h>
 #include <game_mp/g_checkpoint_sp.h>
+#ifdef KISAK_NX
+#include <game_mp/g_zmsaver_sp.h>
+#endif
 #include <clientscript/cscr_animtree.h>
 #include <clientscript/cscr_compiler.h>
 #endif
@@ -91,8 +94,25 @@
 // CL_Disconnect_f) and sent here, between script frames on the server thread.
 static std::atomic<bool> g_zombiesEndGameRequested;
 static std::atomic<bool> g_zombiesEndGameSent;
+#ifdef KISAK_NX
+static std::atomic<bool> g_zombiesIntermission;
+void G_MarkZombiesIntermission_SP()
+{
+    g_zombiesIntermission.store(true);
+}
+
+bool G_ZombiesIntermission_SP()
+{
+    return g_zombiesIntermission.load();
+}
+#endif
+
 bool G_RequestZombiesEndGame_SP()
 {
+#ifdef KISAK_NX
+    if (G_ZombiesIntermission_SP())
+        return false;
+#endif
     if (g_zombiesEndGameSent.load() || g_zombiesEndGameRequested.exchange(true))
         return false;   // a second Quit while it ends: disconnect as usual
     return true;
@@ -106,7 +126,14 @@ static void G_ZombiesEndGameFrame_SP()
 {
     if (!g_zombiesEndGameRequested.exchange(false))
         return;
+#ifdef KISAK_NX
+    if (G_ZombiesIntermission_SP())
+        return;
+#endif
     g_zombiesEndGameSent.store(true);
+#ifdef KISAK_NX
+    G_ZMSaverBeforeHostQuit_SP();
+#endif
     const unsigned int name = SL_GetString((char *)"end_game", 0, SCRIPTINSTANCE_SERVER);
     Com_Printf(15, "Zombies: host quit, ending the game for every player\n");
     Scr_NotifyLevel(SCRIPTINSTANCE_SERVER, name);
@@ -899,8 +926,14 @@ void __cdecl    G_InitGame(int levelTime, int randomSeed, int restart, int regis
     // change-level sidecar at the same lifecycle boundary.
     GScr_ResetChangeLevel_SP();
     G_CheckpointInit_SP();
+#ifdef KISAK_NX
+    G_ZMSaverInit_SP();
+#endif
     g_zombiesEndGameRequested.store(false);
     g_zombiesEndGameSent.store(false);
+#ifdef KISAK_NX
+    g_zombiesIntermission.store(false);
+#endif
 #endif
     if ( !Dvar_GetBool("sv_cheats") && !restart )
         Dvar_SetCheatState();
@@ -1773,20 +1806,25 @@ void G_RegisterDvars()
     ai_reactFeature = _Dvar_RegisterBool("ai_reactFeature", true, 0x4080u, "");
     ai_ShowCanshootChecks = _Dvar_RegisterBool("ai_ShowCanshootChecks", false, 1u, "");
 #endif
+#ifdef KISAK_SP
+    constexpr unsigned meleeDvarFlags = 0x4080u;
+#else
+    constexpr unsigned meleeDvarFlags = 0x80u;
+#endif
     ai_meleeRange = _Dvar_RegisterFloat(
                                         "ai_meleeRange",
                                         64.0,
                                         0.0,
                                         1000.0,
-                                        0x80u,
+                                        meleeDvarFlags,
                                         "The maximum range of the AI's melee attack");
-    ai_meleeWidth = _Dvar_RegisterFloat("ai_meleeWidth", 20.0, 0.0, 1000.0, 0x80u, "The width of the AI's melee attack");
+    ai_meleeWidth = _Dvar_RegisterFloat("ai_meleeWidth", 20.0, 0.0, 1000.0, meleeDvarFlags, "The width of the AI's melee attack");
     ai_meleeHeight = _Dvar_RegisterFloat(
                                          "ai_meleeHeight",
                                          10.0,
                                          0.0,
                                          1000.0,
-                                         0x80u,
+                                         meleeDvarFlags,
                                          "The height of the AI's melee attack");
     ai_meleeDamage = _Dvar_RegisterInt(
                                          "ai_meleeDamage",
@@ -3168,6 +3206,10 @@ void __cdecl DebugDumpAnims()
 
 void __cdecl G_XAnimUpdateEnt(gentity_s *ent)
 {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (ent && ent->r.inuse && ent->actor && G_ZMSaverHoldsActor_SP(*ent))
+        return;
+#endif
     if ( ent->r.inuse )
     {
         if ( (ent->flags & FL_NO_AUTO_ANIM_UPDATE) == 0 )
@@ -4081,6 +4123,9 @@ void    G_RunFrame(int levelTime)
     G_LogCubaProgress_SP();
     G_ZombiesEndGameFrame_SP();
     G_CheckpointFrame_SP();
+#ifdef KISAK_NX
+    G_ZMSaverFrame_SP();
+#endif
 #endif
 }
 

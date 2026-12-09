@@ -5,18 +5,100 @@
 #include "r_dvars.h"
 #include "r_material_load_obj.h"
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 
 volatile int g_processCodeMesh;
 volatile int g_processMarkMesh;
+
+static void R_RadixSortDrawSurfs64(GfxDrawSurf *drawSurfList, int surfCount)
+{
+    if ( surfCount <= 32 )
+    {
+        for ( int i = 1; i < surfCount; ++i )
+        {
+            const GfxDrawSurf key = drawSurfList[i];
+            int j = i - 1;
+            while ( j >= 0 && drawSurfList[j].packed > key.packed )
+            {
+                drawSurfList[j + 1] = drawSurfList[j];
+                --j;
+            }
+            drawSurfList[j + 1] = key;
+        }
+        return;
+    }
+
+    // Build all 8 byte histograms in a single pass so uniform bytes are skipped.
+    unsigned int counts[8][256];
+    memset(counts, 0, sizeof(counts));
+    for ( int i = 0; i < surfCount; ++i )
+    {
+        const unsigned long long v = drawSurfList[i].packed;
+        ++counts[0][(v >>  0) & 0xFFu];
+        ++counts[1][(v >>  8) & 0xFFu];
+        ++counts[2][(v >> 16) & 0xFFu];
+        ++counts[3][(v >> 24) & 0xFFu];
+        ++counts[4][(v >> 32) & 0xFFu];
+        ++counts[5][(v >> 40) & 0xFFu];
+        ++counts[6][(v >> 48) & 0xFFu];
+        ++counts[7][(v >> 56) & 0xFFu];
+    }
+
+    GfxDrawSurf stackBuf[512];
+    GfxDrawSurf *heapBuf = nullptr;
+    GfxDrawSurf *scratch = stackBuf;
+    if ( surfCount > 512 )
+    {
+        heapBuf = (GfxDrawSurf *)malloc((size_t)surfCount * sizeof(GfxDrawSurf));
+        if ( !heapBuf )
+        {
+            std::sort(drawSurfList, drawSurfList + surfCount, [](const GfxDrawSurf &a, const GfxDrawSurf &b) {
+                return a.packed < b.packed;
+            });
+            return;
+        }
+        scratch = heapBuf;
+    }
+
+    GfxDrawSurf *src = drawSurfList;
+    GfxDrawSurf *dst = scratch;
+    for ( int pass = 0; pass < 8; ++pass )
+    {
+        const unsigned int shift = (unsigned int)(pass * 8);
+        const unsigned int firstByte = (unsigned int)((src[0].packed >> shift) & 0xFFu);
+        if ( counts[pass][firstByte] == (unsigned int)surfCount )
+            continue;
+
+        unsigned int offsets[256];
+        unsigned int sum = 0;
+        for ( int b = 0; b < 256; ++b )
+        {
+            offsets[b] = sum;
+            sum += counts[pass][b];
+        }
+        for ( int i = 0; i < surfCount; ++i )
+        {
+            const unsigned int bucket = (unsigned int)((src[i].packed >> shift) & 0xFFu);
+            dst[offsets[bucket]++] = src[i];
+        }
+        GfxDrawSurf *tmp = src;
+        src = dst;
+        dst = tmp;
+    }
+
+    if ( src != drawSurfList )
+        memcpy(drawSurfList, src, (size_t)surfCount * sizeof(GfxDrawSurf));
+    if ( heapBuf )
+        free(heapBuf);
+}
 
 void __cdecl R_SortDrawSurfs(GfxDrawSurf *drawSurfList, int surfCount)
 {
     if (surfCount < 2)
         return;
 
-    std::sort(drawSurfList, drawSurfList + surfCount, [](const GfxDrawSurf &a, const GfxDrawSurf &b) {
-        return a.packed < b.packed;
-    });
+    R_RadixSortDrawSurfs64(drawSurfList, surfCount);
 }
 
 void __cdecl R_ReverseSortDrawSurfs(GfxDrawSurf *drawSurfList, int surfCount)
@@ -25,9 +107,11 @@ void __cdecl R_ReverseSortDrawSurfs(GfxDrawSurf *drawSurfList, int surfCount)
         return;
 
     constexpr unsigned long long primaryMask = 0x3full << 58;
-    std::sort(drawSurfList, drawSurfList + surfCount, [](const GfxDrawSurf &a, const GfxDrawSurf &b) {
-        return (a.packed ^ primaryMask) < (b.packed ^ primaryMask);
-    });
+    for ( int i = 0; i < surfCount; ++i )
+        drawSurfList[i].packed ^= primaryMask;
+    R_RadixSortDrawSurfs64(drawSurfList, surfCount);
+    for ( int i = 0; i < surfCount; ++i )
+        drawSurfList[i].packed ^= primaryMask;
 }
 
 void __cdecl R_SortWorldSurfaces()
@@ -777,20 +861,44 @@ char __cdecl R_ReserveCodeMeshIndices(int indexCount, r_double_index_t **indices
 
 char __cdecl R_ReserveCodeMeshVerts(int vertCount, unsigned __int16 *baseVertex)
 {
-    if ( !g_processCodeMesh
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_drawsurf.cpp",
-                    1211,
-                    0,
-                    "%s",
-                    "g_processCodeMesh") )
-    {
-        __debugbreak();
-    }
+    iassert(g_processCodeMesh);
     if ( R_ReserveMeshVerts(frontEndDataOut->codeMeshPtr, vertCount, baseVertex) )
         return 1;
     R_WarnOncePerFrame(R_WARN_MAX_CODE_VERTS);
     return 0;
+}
+
+bool __cdecl R_ReserveCodeMeshQuad(GfxPackedVertex **outVerts, r_double_index_t **outIndices, unsigned __int16 *outBaseVertex)
+{
+    iassert(g_processCodeMesh);
+    GfxMeshData *mesh = frontEndDataOut->codeMeshPtr;
+    if ( !mesh->vb.verts )
+    {
+        R_WarnOncePerFrame(R_WARN_MAX_CODE_VERTS);
+        return false;
+    }
+    const unsigned int usedBytes = (unsigned int)mesh->vb.used;
+    const unsigned int nextBytes = usedBytes + 128u;
+    if ( nextBytes > (unsigned int)mesh->vb.total )
+    {
+        mesh->vb.used = nextBytes;
+        R_WarnOncePerFrame(R_WARN_MAX_CODE_VERTS);
+        return false;
+    }
+    const unsigned int usedIdx = (unsigned int)mesh->indexCount;
+    const unsigned int nextIdx = usedIdx + 6u;
+    if ( nextIdx > (unsigned int)mesh->totalIndexCount )
+    {
+        mesh->vb.used = nextBytes;
+        R_WarnOncePerFrame(R_WARN_MAX_CODE_INDS);
+        return false;
+    }
+    mesh->vb.used = nextBytes;
+    mesh->indexCount = nextIdx;
+    *outBaseVertex = (unsigned __int16)(usedBytes >> 5);
+    *outVerts = (GfxPackedVertex *)(mesh->vb.verts + usedBytes);
+    *outIndices = (r_double_index_t *)&mesh->indices[usedIdx];
+    return true;
 }
 
 char __cdecl R_ReserveCodeMeshArgs(int argCount, unsigned int *argOffsetOut)

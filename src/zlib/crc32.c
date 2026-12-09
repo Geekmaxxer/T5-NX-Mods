@@ -215,6 +215,11 @@ const unsigned long FAR * ZEXPORT get_crc_table()
 #define DO1 crc = crc_table[0][((int)crc ^ (*buf++)) & 0xff] ^ (crc >> 8)
 #define DO8 DO1; DO1; DO1; DO1; DO1; DO1; DO1; DO1
 
+#ifdef __ARM_FEATURE_CRC32
+#include <arm_acle.h>
+#include <stdint.h>
+#endif
+
 /* ========================================================================= */
 unsigned long ZEXPORT crc32(crc, buf, len)
     unsigned long crc;
@@ -222,6 +227,44 @@ unsigned long ZEXPORT crc32(crc, buf, len)
     unsigned len;
 {
     if (buf == Z_NULL) return 0UL;
+
+#ifdef __ARM_FEATURE_CRC32
+    {
+        uint32_t c = (uint32_t)(crc ^ 0xffffffffUL);
+        while (len && ((uintptr_t)buf & 7u)) {
+            c = __crc32b(c, *buf++);
+            --len;
+        }
+        while (len >= 32) {
+            const uint64_t *p64 = (const uint64_t *)(const void *)buf;
+            c = __crc32d(c, p64[0]);
+            c = __crc32d(c, p64[1]);
+            c = __crc32d(c, p64[2]);
+            c = __crc32d(c, p64[3]);
+            buf += 32;
+            len -= 32;
+        }
+        while (len >= 8) {
+            c = __crc32d(c, *(const uint64_t *)(const void *)buf);
+            buf += 8;
+            len -= 8;
+        }
+        if (len >= 4) {
+            c = __crc32w(c, *(const uint32_t *)(const void *)buf);
+            buf += 4;
+            len -= 4;
+        }
+        if (len >= 2) {
+            c = __crc32h(c, *(const uint16_t *)(const void *)buf);
+            buf += 2;
+            len -= 2;
+        }
+        if (len) {
+            c = __crc32b(c, *buf);
+        }
+        return (unsigned long)(c ^ 0xffffffffU);
+    }
+#endif
 
 #ifdef DYNAMIC_CRC_TABLE
     if (crc_table_empty)

@@ -244,6 +244,9 @@ bool __cdecl CG_ShowMuzzleFlash(cg_s *cgameGlob, centity_s *cent, int bViewModel
 void __cdecl Weapon_DrawAxisOrigin(orientation_t orient, float colorScale);
 void __cdecl Weapon_DrawTagAxis(int localClientNum, int entityNum, unsigned int weaponNum, int bViewModel);
 void __cdecl Anim_DrawTags(int localClientNum, int entityNum, int weaponNum, cpose_t *pose, char flags);
+#if defined(KISAK_SP) && defined(KISAK_NX)
+void CG_QueueZMSaverWeaponPhaseView_SP(int weapon, int rightAnim, int rightState, int leftAnim);
+#endif
 void __cdecl CG_UpdateViewWeaponAnim(int localClientNum, int newPlayerstate);
 void __cdecl WeaponRunXModelAnims(
                 int localClientNum,

@@ -1906,11 +1906,14 @@ LABEL_34:
                     ++material;
                     modelSurf = (char *)modelSurf + surfSize;
                 }
-                lodDist_4 = (model->flags & 0x80000) != 0;
-                lodDist = model->lodInfo[lod].dist;
-                v22 = Vec3Distance(boneMatrix->trans, rg.lodParms.origin);
-                val = I_fres(sceneEnt->placement.scale) * v22;
-                ShodLodInfo(boneMatrix->trans, lod, model->numLods, val, lodDist, lodDist_4);
+                if ( r_showLodInfo && r_showLodInfo->current.integer )
+                {
+                    lodDist_4 = (model->flags & 0x80000) != 0;
+                    lodDist = model->lodInfo[lod].dist;
+                    v22 = Vec3Distance(boneMatrix->trans, rg.lodParms.origin);
+                    val = I_fres(sceneEnt->placement.scale) * v22;
+                    ShodLodInfo(boneMatrix->trans, lod, model->numLods, val, lodDist, lodDist_4);
+                }
                 boneMatrix += XModelNumBones(model);
                 totalSurfCount += numsurfs;
             }

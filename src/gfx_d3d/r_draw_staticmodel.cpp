@@ -10,6 +10,9 @@
 #include "r_staticmodelcache.h"
 #include "r_add_staticmodel.h"   // R_ReadPrimDrawSurfPtr
 #include <xanim/xmodel_utils.h>
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
 
 void __cdecl R_DrawStaticModelSurfLit(
                 const unsigned int *primDrawSurfPos,
@@ -198,43 +201,40 @@ void __cdecl R_SetStaticModelVertexPrimArgs(const XSurface *xsurf, GfxDrawPrimAr
     args->vertexCount = xsurf->vertCount;
 }
 
-void __cdecl R_DrawStaticModelDrawSurfPlacement(
-                const GfxStaticModelDrawInst *smodelDrawInst,
-                GfxCmdBufSourceState *source)
-{
-    float v2; // [esp+38h] [ebp-64h]
-    float v3; // [esp+40h] [ebp-5Ch]
-    float v4; // [esp+44h] [ebp-58h]
-    float v5; // [esp+48h] [ebp-54h]
-    float v6; // [esp+50h] [ebp-4Ch]
-    float v7; // [esp+54h] [ebp-48h]
-    float v8; // [esp+58h] [ebp-44h]
-    GfxCmdBufSourceState *matrix; // [esp+64h] [ebp-38h]
-    float origin[3]; // [esp+68h] [ebp-34h] BYREF
-    float scale; // [esp+74h] [ebp-28h]
-    float axis[3][3]; // [esp+78h] [ebp-24h] BYREF
+#ifndef KISAK_RESTRICT
+#if defined(_MSC_VER)
+#define KISAK_RESTRICT __restrict
+#else
+#define KISAK_RESTRICT __restrict__
+#endif
+#endif
 
-    v2 = smodelDrawInst->placement.axis[0][2];
-    v3 = smodelDrawInst->placement.axis[1][0];
-    v4 = smodelDrawInst->placement.axis[1][1];
-    v5 = smodelDrawInst->placement.axis[1][2];
-    v6 = smodelDrawInst->placement.axis[2][0];
-    v7 = smodelDrawInst->placement.axis[2][1];
-    v8 = smodelDrawInst->placement.axis[2][2];
-    *(_QWORD *)&axis[0][0] = *(_QWORD *)&smodelDrawInst->placement.axis[0][0];
-    axis[0][2] = v2;
-    axis[1][0] = v3;
-    axis[1][1] = v4;
-    axis[1][2] = v5;
-    axis[2][0] = v6;
-    axis[2][1] = v7;
-    axis[2][2] = v8;
-    scale = smodelDrawInst->placement.scale;
-    matrix = R_GetActiveWorldMatrix(source);
-    origin[0] = smodelDrawInst->placement.origin[0] - source->eyeOffset[0];
-    origin[1] = smodelDrawInst->placement.origin[1] - source->eyeOffset[1];
-    origin[2] = smodelDrawInst->placement.origin[2] - source->eyeOffset[2];
-    ikMatrixSet44((float (*)[4])matrix, origin, axis, scale);
+void __cdecl R_DrawStaticModelDrawSurfPlacement(
+                const GfxStaticModelDrawInst * KISAK_RESTRICT smodelDrawInst,
+                GfxCmdBufSourceState * KISAK_RESTRICT source)
+{
+    GfxCmdBufSourceState *matrix = R_GetActiveWorldMatrix(source);
+    float (*m)[4] = (float (*)[4])matrix;
+    const float scale = smodelDrawInst->placement.scale;
+    const float (*axis)[3] = smodelDrawInst->placement.axis;
+    const float *org = smodelDrawInst->placement.origin;
+    const float *eye = source->eyeOffset;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vScale = vdupq_n_f32(scale);
+    const float32x4_t a0 = { axis[0][0], axis[0][1], axis[0][2], 0.0f };
+    const float32x4_t a1 = { axis[1][0], axis[1][1], axis[1][2], 0.0f };
+    const float32x4_t a2 = { axis[2][0], axis[2][1], axis[2][2], 0.0f };
+    vst1q_f32(m[0], vmulq_f32(a0, vScale));
+    vst1q_f32(m[1], vmulq_f32(a1, vScale));
+    vst1q_f32(m[2], vmulq_f32(a2, vScale));
+    const float32x4_t row3 = { org[0] - eye[0], org[1] - eye[1], org[2] - eye[2], 1.0f };
+    vst1q_f32(m[3], row3);
+#else
+    m[0][0] = axis[0][0] * scale; m[0][1] = axis[0][1] * scale; m[0][2] = axis[0][2] * scale; m[0][3] = 0.0f;
+    m[1][0] = axis[1][0] * scale; m[1][1] = axis[1][1] * scale; m[1][2] = axis[1][2] * scale; m[1][3] = 0.0f;
+    m[2][0] = axis[2][0] * scale; m[2][1] = axis[2][1] * scale; m[2][2] = axis[2][2] * scale; m[2][3] = 0.0f;
+    m[3][0] = org[0] - eye[0];    m[3][1] = org[1] - eye[1];    m[3][2] = org[2] - eye[2];    m[3][3] = 1.0f;
+#endif
 }
 
 void __cdecl R_DrawStaticModelDrawSurfLightingNonOptimized(
@@ -559,48 +559,28 @@ void __cdecl R_DrawStaticModelsCachedDrawSurfLighting(GfxStaticModelDrawStream *
     surfBaseIndex = 3 * xsurf->baseTriIndex;
     args.triCount = smodelCount * xsurf->triCount;
     args.baseIndex = R_ReserveIndexData(&context.state->prim, args.triCount);
-    index = 0;
-    do
+    const unsigned int perModelBytes = 6u * xsurf->triCount;
+    const unsigned int totalBytes = 6u * args.triCount;
+    IDirect3DIndexBuffer9 *ib = gfxBuf.dynamicIndexBuffer->buffer;
+    unsigned char *dst = (unsigned char *)R_LockIndexBuffer(
+        ib,
+        2u * gfxBuf.dynamicIndexBuffer->used,
+        totalBytes,
+        gfxBuf.dynamicIndexBuffer->used ? 0x1000u : 0x2000u);
+    if ( dst )
     {
-        baseIndex = surfBaseIndex + 4 * R_GetCachedSModelSurf(list[index])->cachedSurf.baseVertIndex;
-        if ( baseIndex >= 0x100000
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3050,
-                        0,
-                        "%s",
-                        "baseIndex < SMC_MAX_INDEX_IN_CACHE") )
+        for ( index = 0; index < smodelCount; ++index )
         {
-            __debugbreak();
+            baseIndex = surfBaseIndex + 4 * R_GetCachedSModelSurf(list[index])->cachedSurf.baseVertIndex;
+            memcpy(dst + index * perModelBytes, &gfxBuf.smodelCache.indices[baseIndex], perModelBytes);
         }
-        if ( baseIndex + 3 * xsurf->triCount > 0x100000
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3051,
-                        0,
-                        "%s",
-                        "baseIndex + xsurf->triCount * 3 <= SMC_MAX_INDEX_IN_CACHE") )
-        {
-            __debugbreak();
-        }
-        copyBaseIndex = R_SetIndexData(
-                                            &context.state->prim,
-                                            (unsigned __int8 *)&gfxBuf.smodelCache.indices[baseIndex],
-                                            xsurf->triCount);
-        if ( copyBaseIndex != args.baseIndex + index * 3 * xsurf->triCount
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3054,
-                        1,
-                        "copyBaseIndex == args.baseIndex + xsurf->triCount * 3 * index\n\t%i, %i",
-                        copyBaseIndex,
-                        args.baseIndex + index * 3 * xsurf->triCount) )
-        {
-            __debugbreak();
-        }
-        ++index;
     }
-    while ( index < smodelCount );
+    R_UnlockIndexBuffer(ib);
+    if ( context.state->prim.indexBuffer != ib )
+        R_ChangeIndices(&context.state->prim, ib);
+    if ( dst )
+        gfxBuf.dynamicIndexBuffer->used += 3 * args.triCount;
+    (void)copyBaseIndex;
     R_DrawIndexedPrimitive(&context.state->prim, &args);
 }
 
@@ -681,48 +661,28 @@ void __cdecl R_DrawStaticModelsCachedDrawSurf(GfxStaticModelDrawStream *drawStre
     surfBaseIndex = 3 * xsurf->baseTriIndex;
     args.triCount = smodelCount * xsurf->triCount;
     args.baseIndex = R_ReserveIndexData(&context.state->prim, args.triCount);
-    index = 0;
-    do
+    const unsigned int perModelBytes = 6u * xsurf->triCount;
+    const unsigned int totalBytes = 6u * args.triCount;
+    IDirect3DIndexBuffer9 *ib = gfxBuf.dynamicIndexBuffer->buffer;
+    unsigned char *dst = (unsigned char *)R_LockIndexBuffer(
+        ib,
+        2u * gfxBuf.dynamicIndexBuffer->used,
+        totalBytes,
+        gfxBuf.dynamicIndexBuffer->used ? 0x1000u : 0x2000u);
+    if ( dst )
     {
-        baseIndex = surfBaseIndex + 4 * R_GetCachedSModelSurf(list[index])->cachedSurf.baseVertIndex;
-        if ( baseIndex >= 0x100000
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3122,
-                        0,
-                        "%s",
-                        "baseIndex < SMC_MAX_INDEX_IN_CACHE") )
+        for ( index = 0; index < smodelCount; ++index )
         {
-            __debugbreak();
+            baseIndex = surfBaseIndex + 4 * R_GetCachedSModelSurf(list[index])->cachedSurf.baseVertIndex;
+            memcpy(dst + index * perModelBytes, &gfxBuf.smodelCache.indices[baseIndex], perModelBytes);
         }
-        if ( baseIndex + 3 * xsurf->triCount > 0x100000
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3123,
-                        0,
-                        "%s",
-                        "baseIndex + xsurf->triCount * 3 <= SMC_MAX_INDEX_IN_CACHE") )
-        {
-            __debugbreak();
-        }
-        copyBaseIndex = R_SetIndexData(
-                                            &context.state->prim,
-                                            (unsigned __int8 *)&gfxBuf.smodelCache.indices[baseIndex],
-                                            xsurf->triCount);
-        if ( copyBaseIndex != args.baseIndex + index * 3 * xsurf->triCount
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_draw_staticmodel.cpp",
-                        3126,
-                        1,
-                        "copyBaseIndex == args.baseIndex + xsurf->triCount * 3 * index\n\t%i, %i",
-                        copyBaseIndex,
-                        args.baseIndex + index * 3 * xsurf->triCount) )
-        {
-            __debugbreak();
-        }
-        ++index;
     }
-    while ( index < smodelCount );
+    R_UnlockIndexBuffer(ib);
+    if ( context.state->prim.indexBuffer != ib )
+        R_ChangeIndices(&context.state->prim, ib);
+    if ( dst )
+        gfxBuf.dynamicIndexBuffer->used += 3 * args.triCount;
+    (void)copyBaseIndex;
     R_DrawIndexedPrimitive(&context.state->prim, &args);
 }
 

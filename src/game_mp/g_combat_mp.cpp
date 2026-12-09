@@ -28,6 +28,9 @@
 #include <bit>
 #include <game/g_scr_vehicle.h>
 #include <game/actor_events.h>
+#ifdef KISAK_NX
+#include "g_zmsaver_sp.h"
+#endif
 #endif
 
 #ifdef KISAK_SP
@@ -1080,6 +1083,10 @@ void __cdecl G_Damage(
     void (__cdecl *die)(gentity_s *, gentity_s *, gentity_s *, int, int, const int, const float *, const hitLocation_t, int); // [esp+18h] [ebp-8h]
     void (__cdecl *pain)(gentity_s *, gentity_s *, int, const float *, const int, const float *, const hitLocation_t, const int); // [esp+1Ch] [ebp-4h]
 
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (targ && targ->client && G_ZMSaverSuppressPlayerDamage_SP(targ))
+        return;
+#endif
 #ifdef KISAK_SP
     // Retail SP G_Damage (0x005405c0) replaces null damage owners with the
     // world entity before choosing the client/actor/vehicle damage path.

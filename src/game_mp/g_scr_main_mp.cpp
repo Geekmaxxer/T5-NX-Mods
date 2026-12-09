@@ -1,5 +1,6 @@
 #include <bgame/bg_unlock_policy.h>
 #include "g_checkpoint_sp.h"
+#include "g_zmsaver_sp.h"
 #include <cgame/cg_spawn.h>
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
 #include <client/splitscreen.h>
@@ -651,6 +652,9 @@ void __cdecl    GScr_LoadScripts(scriptInstance_t inst)
     GScr_PostLoadScripts(inst);
 #ifdef KISAK_SP
     G_CacheCubaScriptFields_SP();
+#ifdef KISAK_NX
+    G_ZMSaverCacheScriptFields_SP();
+#endif
 #endif
 
     Scr_EndLoadScripts(inst);
@@ -4289,6 +4293,10 @@ void __cdecl ScrCmd_PlaySound(scr_entref_t entref)
     if ( numParam > 1 )
         notifyString = Scr_GetConstString(1u, SCRIPTINSTANCE_SERVER);
     Entity = GetEntity(entref);
+#ifdef KISAK_NX
+    if (Entity && AliasId && G_ZMSaverObservePlaySound_SP(*Entity, AliasId, notifyString))
+        return;
+#endif
     if ( Entity && AliasId )
         G_PlaySoundAlias(Entity, AliasId, notifyString, 0);
 #else
@@ -4932,6 +4940,10 @@ void __cdecl ScrCmd_DoDamage(scr_entref_t entref)
             ? (float)DestructibleRadiusDamage(ent, source, damage, 10.0f, 400.0f, MOD_EXPLOSIVE, attacker)
             : GScr_DamageDestructiblePiece_SP(ent, from, source, damage, mod, pieceIndex);
     }
+#if defined(KISAK_NX)
+    if (ent->client && G_ZMSaverSuppressPlayerDamage_SP(ent))
+        return;
+#endif
     G_Damage(ent, attacker, attacker, from, source, (int)damage, 0, mod, -1, hitLoc, 0, 0, 0);
 #else
     char *String; // eax
@@ -10519,6 +10531,10 @@ void __cdecl GScr_RadiusDamageInternal(gentity_s *inflictor)
         Scr_Error(SCRIPTINSTANCE_SERVER, va("RadiusDamage range too large %g > %d.", range, 65535), false);
 #endif
     level.bPlayerIgnoreRadiusDamage = level.bPlayerIgnoreRadiusDamageLatched;
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (G_ZMSaverSuppressPlayerDamage_SP(nullptr))
+        level.bPlayerIgnoreRadiusDamage = 1;
+#endif
     G_RadiusDamage(origin, inflictor, attacker, max_damage, min_damage, range, 1.0, 0, inflictor, mod, weapon);
     level.bPlayerIgnoreRadiusDamage = 0;
 }
@@ -20820,9 +20836,15 @@ static void GScr_SPStubFn_badplace_cylinder()
     }
     const char *nameText = Scr_GetString(0, SCRIPTINSTANCE_SERVER);
     const unsigned int name = *nameText ? Scr_GetConstString(0, SCRIPTINSTANCE_SERVER) : 0;
-    const int duration = GScr_BadPlaceDuration_SP(Scr_GetFloat(1, SCRIPTINSTANCE_SERVER));
+    int duration = GScr_BadPlaceDuration_SP(Scr_GetFloat(1, SCRIPTINSTANCE_SERVER));
     badplace_arc_t arc;
     Scr_GetVector(2, arc.origin, SCRIPTINSTANCE_SERVER);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    const int adjustedDuration = G_ZMSaverNachtBarrelHazardDuration_SP(duration, arc.origin);
+    if (duration && !adjustedDuration)
+        return;
+    duration = adjustedDuration;
+#endif
     arc.radius = Scr_GetFloat(3, SCRIPTINSTANCE_SERVER);
     arc.halfheight = Scr_GetFloat(4, SCRIPTINSTANCE_SERVER) * 0.5f;
     arc.angle0 = 0.0f;
@@ -22043,6 +22065,10 @@ void __cdecl GScr_SetClientFlag(scr_entref_t entref)
     flag = Scr_GetInt(0, SCRIPTINSTANCE_SERVER);
     if ( (unsigned int)flag < 0x10 )
     {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+        if (G_ZMSaverSuppressClientFlag_SP(pSelf, flag))
+            return;
+#endif
         if ( pSelf->client )
             pSelf->client->ps.eFlags2 |= 1 << flag;
         else
@@ -22065,6 +22091,10 @@ void __cdecl GScr_ClearClientFlag(scr_entref_t entref)
     flag = Scr_GetInt(0, SCRIPTINSTANCE_SERVER);
     if ( (unsigned int)flag < 0x10 )
     {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+        if (G_ZMSaverSuppressClientFlag_SP(pSelf, flag))
+            return;
+#endif
         if ( pSelf->client )
             pSelf->client->ps.eFlags2 &= ~(1 << flag);
         else
@@ -22778,7 +22808,12 @@ LN_ANIM:
             if ( error )
                 GScr_HandleAnimError(error);
             else
+            {
+#ifdef KISAK_NX
+                G_ZMSaverOnActorGait_SP(*ent, tree, anim.index, notifyName);
+#endif
                 G_FlagAnimForUpdate(ent);
+            }
             return;
     }
 }
@@ -24595,11 +24630,20 @@ static void GScr_VisionSetNightPlayer_SP(scr_entref_t entref)
 
 static unsigned char visionSetLastStandChangeCounter_SP;
 
+void __cdecl G_SetPlayerLastStandVision_SP(gentity_s *ent, const char *name, int duration)
+{
+    char config[1024];
+    SV_GetConfigstring(CS_SP_VISIONSET_LASTSTAND, config, sizeof(config));
+    const char *value = va("\"%s\" %i %c", name, duration, visionSetLastStandChangeCounter_SP);
+    char *key = va("%i", ent->s.number);
+    Info_SetValueForKey(config, key, value);
+    visionSetLastStandChangeCounter_SP = (unsigned char)((visionSetLastStandChangeCounter_SP + 1) | 1);
+    SV_SetConfigstring(CS_SP_VISIONSET_LASTSTAND, config);
+}
+
 static void GScr_VisionSetLastStandPlayer_SP(scr_entref_t entref)
 {
     gentity_s *ent = GetEntity(entref);
-    char config[1024];
-    SV_GetConfigstring(CS_SP_VISIONSET_LASTSTAND, config, sizeof(config));
     if (!ent || !ent->r.inuse || !ent->client)
         Scr_Error("visionsetlaststand() called on an invalid client entity.\n", SCRIPTINSTANCE_SERVER);
     const int count = Scr_GetNumParam(SCRIPTINSTANCE_SERVER);
@@ -24610,11 +24654,7 @@ static void GScr_VisionSetLastStandPlayer_SP(scr_entref_t entref)
     }
     const int duration = count == 2 ? GScr_VisionTransitionMsec_SP() : 1000;
     const char *name = Scr_GetString(0, SCRIPTINSTANCE_SERVER);
-    const char *value = va("\"%s\" %i %c", name, duration, visionSetLastStandChangeCounter_SP);
-    char *key = va("%i", ent->s.number);
-    Info_SetValueForKey(config, key, value);
-    visionSetLastStandChangeCounter_SP = (unsigned char)((visionSetLastStandChangeCounter_SP + 1) | 1);
-    SV_SetConfigstring(CS_SP_VISIONSET_LASTSTAND, config);
+    G_SetPlayerLastStandVision_SP(ent, name, duration);
 }
 static void GScr_IsWeaponOverheating_SP(scr_entref_t entref)
 {
@@ -24820,6 +24860,9 @@ static void GScr_StartFadingBlur_SP(scr_entref_t entref)
         else
             clientNum = ent->s.number;
     }
+#ifdef KISAK_NX
+    G_ZMSaverObserveFadingBlur_SP(clientNum, duration, blur);
+#endif
     SV_GameSendServerCommand(clientNum, SV_CMD_RELIABLE, va("%c %i %f", '|', duration, (double)blur));
 }
 SP_STUB_METHOD(GScr_SPStubMeth_getdestructiblename,   "getdestructiblename", "0x007f1db0")

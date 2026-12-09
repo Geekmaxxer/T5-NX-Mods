@@ -452,6 +452,8 @@ extern unzFile unzReOpen (const char* path, unzFile file)
 	s->pfile_in_zip_read = 0;
 #ifdef KISAK_64BIT
     s->cache = nullptr;
+    s->owns_central_dir = 0;
+    s->cached_read_info = nullptr;
 #endif
 	return (unzFile)s;	
 }
@@ -587,6 +589,23 @@ extern unzFile unzOpen (const char* path)
 	*s=us;
 #ifdef KISAK_64BIT
     s->cache = new (std::nothrow) NxZipCache;
+    s->central_dir_buf = nullptr;
+    s->owns_central_dir = 0;
+    s->cached_read_info = nullptr;
+#ifdef KISAK_NX
+    if (s->size_central_dir > 0 && s->size_central_dir <= (16u << 20)) {
+        unsigned char *cdBuf = (unsigned char *)ALLOC(s->size_central_dir);
+        if (cdBuf) {
+            if (ZIP_fseek(fin, s->offset_central_dir + s->byte_before_the_zipfile, 2) == 0
+                && ZIP_fread(cdBuf, (uInt)s->size_central_dir, fin) == s->size_central_dir) {
+                s->central_dir_buf = cdBuf;
+                s->owns_central_dir = 1;
+            } else {
+                TRYFREE(cdBuf);
+            }
+        }
+    }
+#endif
 #endif
 //	unzGoToFirstFile((unzFile)s);	
 	return (unzFile)s;	
@@ -612,6 +631,17 @@ extern int unzClose (unzFile file)
         for (auto idle : s->cache->idle)
             if (idle) unzClose(idle);
         delete s->cache;
+    }
+    if (s->cached_read_info) {
+        TRYFREE(s->cached_read_info->read_buffer);
+        if (s->cached_read_info->stream_initialised)
+            inflateEnd(&s->cached_read_info->stream);
+        TRYFREE(s->cached_read_info);
+        s->cached_read_info = nullptr;
+    }
+    if (s->owns_central_dir && s->central_dir_buf) {
+        TRYFREE(s->central_dir_buf);
+        s->central_dir_buf = nullptr;
     }
 #endif
 
@@ -677,18 +707,31 @@ static int unzlocal_GetCurrentFileInfoInternal (unzFile file,
 	if (file==NULL)
 		return UNZ_PARAMERROR;
 	s=(unz_s*)file;
+#ifdef KISAK_64BIT
+	const bool fromMem = (s->central_dir_buf != nullptr)
+		&& (s->pos_in_central_dir >= s->offset_central_dir)
+		&& (s->pos_in_central_dir - s->offset_central_dir + SIZECENTRALDIRITEM <= s->size_central_dir);
+	const unsigned char *cdEntry = fromMem ? (s->central_dir_buf + (s->pos_in_central_dir - s->offset_central_dir)) : nullptr;
+	const uLong cdRemain = fromMem ? (s->size_central_dir - (s->pos_in_central_dir - s->offset_central_dir)) : 0;
+	unsigned char header[SIZECENTRALDIRITEM] = {};
+	NxZipHeader headerReader = { fromMem ? cdEntry : header };
+	if (!fromMem) {
+		if (ZIP_fseek(s->file,s->pos_in_central_dir+s->byte_before_the_zipfile,2)!=0)
+			err=UNZ_ERRNO;
+		if (err==UNZ_OK && ZIP_fread(header, sizeof(header), s->file) != sizeof(header))
+			err=UNZ_ERRNO;
+	}
+	NxZipHeader *const in = &headerReader;
+#else
 	if (ZIP_fseek(s->file,s->pos_in_central_dir+s->byte_before_the_zipfile,2)!=0)
 		err=UNZ_ERRNO;
 
 
-#ifdef KISAK_NX
 	unsigned char header[SIZECENTRALDIRITEM] = {};
 	NxZipHeader headerReader = { header };
 	if (err==UNZ_OK && ZIP_fread(header, sizeof(header), s->file) != sizeof(header))
 		err=UNZ_ERRNO;
 	NxZipHeader *const in = &headerReader;
-#else
-	ZIP_FILE *const in = s->file;
 #endif
 	if (err==UNZ_OK) {
 		if (unzlocal_getLong(in,&uMagic) != UNZ_OK)
@@ -755,9 +798,18 @@ static int unzlocal_GetCurrentFileInfoInternal (unzFile file,
 		else
 			uSizeRead = fileNameBufferSize;
 
-		if ((file_info.size_filename>0) && (fileNameBufferSize>0))
+		if ((file_info.size_filename>0) && (fileNameBufferSize>0)) {
+#ifdef KISAK_64BIT
+			if (fromMem) {
+				if (SIZECENTRALDIRITEM + uSizeRead <= cdRemain)
+					memcpy(szFileName, cdEntry + SIZECENTRALDIRITEM, (size_t)uSizeRead);
+				else
+					err=UNZ_ERRNO;
+			} else
+#endif
 			if (ZIP_fread(szFileName,(uInt)uSizeRead,s->file)!=uSizeRead)
 				err=UNZ_ERRNO;
+		}
 		lSeek -= uSizeRead;
 	}
 
@@ -770,15 +822,29 @@ static int unzlocal_GetCurrentFileInfoInternal (unzFile file,
 		else
 			uSizeRead = extraFieldBufferSize;
 
-		if (lSeek!=0) {
-			if (ZIP_fseek(s->file,lSeek,0)==0)
-				lSeek=0;
-			else
-				err=UNZ_ERRNO;
-		}
-		if ((file_info.size_file_extra>0) && (extraFieldBufferSize>0)) {
-			if (ZIP_fread(extraField,(uInt)uSizeRead,s->file)!=uSizeRead)
-				err=UNZ_ERRNO;
+#ifdef KISAK_64BIT
+		if (fromMem) {
+			if ((file_info.size_file_extra>0) && (extraFieldBufferSize>0)) {
+				uLong off = SIZECENTRALDIRITEM + file_info.size_filename;
+				if (off + uSizeRead <= cdRemain)
+					memcpy(extraField, cdEntry + off, (size_t)uSizeRead);
+				else
+					err=UNZ_ERRNO;
+			}
+			lSeek = 0;
+		} else
+#endif
+		{
+			if (lSeek!=0) {
+				if (ZIP_fseek(s->file,lSeek,0)==0)
+					lSeek=0;
+				else
+					err=UNZ_ERRNO;
+			}
+			if ((file_info.size_file_extra>0) && (extraFieldBufferSize>0)) {
+				if (ZIP_fread(extraField,(uInt)uSizeRead,s->file)!=uSizeRead)
+					err=UNZ_ERRNO;
+			}
 		}
 		lSeek += file_info.size_file_extra - uSizeRead;
 	}
@@ -797,15 +863,29 @@ static int unzlocal_GetCurrentFileInfoInternal (unzFile file,
 		else
 			uSizeRead = commentBufferSize;
 
-		if (lSeek!=0) {
-			if (ZIP_fseek(s->file,lSeek,0)==0)
-				lSeek=0;
-			else
-				err=UNZ_ERRNO;
-		}
-		if ((file_info.size_file_comment>0) && (commentBufferSize>0)) {
-			if (ZIP_fread(szComment,(uInt)uSizeRead,s->file)!= uSizeRead)
-				err=UNZ_ERRNO;
+#ifdef KISAK_64BIT
+		if (fromMem) {
+			if ((file_info.size_file_comment>0) && (commentBufferSize>0)) {
+				uLong off = SIZECENTRALDIRITEM + file_info.size_filename + file_info.size_file_extra;
+				if (off + uSizeRead <= cdRemain)
+					memcpy(szComment, cdEntry + off, (size_t)uSizeRead);
+				else
+					err=UNZ_ERRNO;
+			}
+			lSeek = 0;
+		} else
+#endif
+		{
+			if (lSeek!=0) {
+				if (ZIP_fseek(s->file,lSeek,0)==0)
+					lSeek=0;
+				else
+					err=UNZ_ERRNO;
+			}
+			if ((file_info.size_file_comment>0) && (commentBufferSize>0)) {
+				if (ZIP_fread(szComment,(uInt)uSizeRead,s->file)!= uSizeRead)
+					err=UNZ_ERRNO;
+			}
 		}
 		lSeek+=file_info.size_file_comment - uSizeRead;
 	}
@@ -1341,26 +1421,28 @@ extern int unzOpenCurrentFile (unzFile file)
 	if (unzlocal_CheckCurrentFileCoherencyHeader(s,&iSizeVar, &offset_local_extrafield,&size_local_extrafield)!=UNZ_OK)
 		return UNZ_BADZIPFILE;
 
-	pfile_in_zip_read_info = (file_in_zip_read_info_s*) ALLOC(sizeof(file_in_zip_read_info_s));
-	if (!pfile_in_zip_read_info) return UNZ_INTERNALERROR;
-	// NOTE(mrsteyk): @Hack
-	memset(pfile_in_zip_read_info, 0, sizeof(*pfile_in_zip_read_info));
-
-	pfile_in_zip_read_info->read_buffer=(char*)ALLOC(UNZ_BUFSIZE);
-	if (!pfile_in_zip_read_info->read_buffer) { TRYFREE(pfile_in_zip_read_info); return UNZ_INTERNALERROR; }
+#ifdef KISAK_64BIT
+	if (s->cached_read_info) {
+		pfile_in_zip_read_info = s->cached_read_info;
+		s->cached_read_info = nullptr;
+	} else
+#endif
+	{
+		pfile_in_zip_read_info = (file_in_zip_read_info_s*) ALLOC(sizeof(file_in_zip_read_info_s));
+		if (!pfile_in_zip_read_info) return UNZ_INTERNALERROR;
+		memset(pfile_in_zip_read_info, 0, sizeof(*pfile_in_zip_read_info));
+		pfile_in_zip_read_info->read_buffer=(char*)ALLOC(UNZ_BUFSIZE);
+		if (!pfile_in_zip_read_info->read_buffer) { TRYFREE(pfile_in_zip_read_info); return UNZ_INTERNALERROR; }
+	}
 	pfile_in_zip_read_info->offset_local_extrafield = offset_local_extrafield;
 	pfile_in_zip_read_info->size_local_extrafield = size_local_extrafield;
 	pfile_in_zip_read_info->pos_local_extrafield=0;
-
-	pfile_in_zip_read_info->stream_initialised=0;
 	
 	if ((s->cur_file_info.compression_method!=0) &&
         (s->cur_file_info.compression_method!=/*ZF_DEFLATED*/8))
 		err=UNZ_BADZIPFILE;
 	Store = s->cur_file_info.compression_method==0;
 
-	//pfile_in_zip_read_info->crc32_wait=s->cur_file_info.crc;
-	//pfile_in_zip_read_info->crc32=0;
 	pfile_in_zip_read_info->compression_method = s->cur_file_info.compression_method;
 	pfile_in_zip_read_info->file=s->file;
 	pfile_in_zip_read_info->byte_before_the_zipfile=s->byte_before_the_zipfile;
@@ -1369,23 +1451,20 @@ extern int unzOpenCurrentFile (unzFile file)
 
 	if (!Store)
 	{
-	  // LWSS ADD
-	  pfile_in_zip_read_info->stream.zalloc = Z_NULL;
-	  pfile_in_zip_read_info->stream.zfree = Z_NULL;
-	  pfile_in_zip_read_info->stream.opaque = Z_NULL;
-	  // LWSS END
-	  
-	  //err=inflateInit(&pfile_in_zip_read_info->stream, Z_SYNC_FLUSH, 1);
-	  err = inflateInit2_(&pfile_in_zip_read_info->stream, -15, "1.1.4", sizeof(z_stream_s));
-	  if (err == Z_OK)
-	    pfile_in_zip_read_info->stream_initialised=1;
-        /* windowBits is passed < 0 to tell that there is no zlib header.
-         * Note that in this case inflate *requires* an extra "dummy" byte
-         * after the compressed stream in order to complete decompression and
-         * return Z_STREAM_END. 
-         * In unzip, i don't wait absolutely Z_STREAM_END because I known the 
-         * size of both compressed and uncompressed data
-         */
+	  if (pfile_in_zip_read_info->stream_initialised)
+	  {
+	    err = inflateReset(&pfile_in_zip_read_info->stream);
+	    pfile_in_zip_read_info->stream.total_out = 0;
+	  }
+	  else
+	  {
+	    pfile_in_zip_read_info->stream.zalloc = Z_NULL;
+	    pfile_in_zip_read_info->stream.zfree = Z_NULL;
+	    pfile_in_zip_read_info->stream.opaque = Z_NULL;
+	    err = inflateInit2_(&pfile_in_zip_read_info->stream, -15, "1.1.4", sizeof(z_stream_s));
+	    if (err == Z_OK)
+	      pfile_in_zip_read_info->stream_initialised=1;
+	  }
 	}
 	pfile_in_zip_read_info->rest_read_compressed = s->cur_file_info.compressed_size ;
 	pfile_in_zip_read_info->rest_read_uncompressed = s->cur_file_info.uncompressed_size ;
@@ -1396,7 +1475,13 @@ extern int unzOpenCurrentFile (unzFile file)
 
 	s->pfile_in_zip_read = pfile_in_zip_read_info;
     if (err != UNZ_OK) {
-        unzCloseCurrentFile(file);
+        TRYFREE(pfile_in_zip_read_info->read_buffer);
+        pfile_in_zip_read_info->read_buffer = NULL;
+        if (pfile_in_zip_read_info->stream_initialised)
+            inflateEnd(&pfile_in_zip_read_info->stream);
+        pfile_in_zip_read_info->stream_initialised = 0;
+        TRYFREE(pfile_in_zip_read_info);
+        s->pfile_in_zip_read = NULL;
         return err;
     }
     return UNZ_OK;
@@ -1499,6 +1584,31 @@ extern int unzReadCurrentFile  (unzFile file, void *buf, unsigned len)
 
 	while (pfile_in_zip_read_info->stream.avail_out>0)
 	{
+		if (pfile_in_zip_read_info->compression_method==0
+			&& pfile_in_zip_read_info->stream.avail_in==0
+			&& pfile_in_zip_read_info->rest_read_compressed>0
+			&& buf != nullptr
+			&& pfile_in_zip_read_info->stream.avail_out >= UNZ_BUFSIZE)
+		{
+			uInt uDirect = pfile_in_zip_read_info->stream.avail_out;
+			if (pfile_in_zip_read_info->rest_read_compressed < uDirect)
+				uDirect = (uInt)pfile_in_zip_read_info->rest_read_compressed;
+			if (s->cur_file_info.compressed_size == pfile_in_zip_read_info->rest_read_compressed)
+				if (ZIP_fseek(pfile_in_zip_read_info->file,
+						  pfile_in_zip_read_info->pos_in_zipfile +
+							 pfile_in_zip_read_info->byte_before_the_zipfile,2)!=0)
+					return UNZ_ERRNO;
+			if (ZIP_fread(pfile_in_zip_read_info->stream.next_out, uDirect, pfile_in_zip_read_info->file) != uDirect)
+				return UNZ_ERRNO;
+			pfile_in_zip_read_info->pos_in_zipfile += uDirect;
+			pfile_in_zip_read_info->rest_read_compressed -= uDirect;
+			pfile_in_zip_read_info->rest_read_uncompressed -= uDirect;
+			pfile_in_zip_read_info->stream.next_out += uDirect;
+			pfile_in_zip_read_info->stream.avail_out -= uDirect;
+			pfile_in_zip_read_info->stream.total_out += uDirect;
+			iRead += uDirect;
+			continue;
+		}
 		if ((pfile_in_zip_read_info->stream.avail_in==0) && (pfile_in_zip_read_info->rest_read_compressed>0))
 		{
 			uInt uReadThis = UNZ_BUFSIZE;
@@ -1523,7 +1633,7 @@ extern int unzReadCurrentFile  (unzFile file, void *buf, unsigned len)
 
 		if (pfile_in_zip_read_info->compression_method==0)
 		{
-			uInt uDoCopy,i ;
+			uInt uDoCopy;
 			if (pfile_in_zip_read_info->stream.avail_out < pfile_in_zip_read_info->stream.avail_in)
 				uDoCopy = pfile_in_zip_read_info->stream.avail_out ;
 			else
@@ -1532,8 +1642,7 @@ extern int unzReadCurrentFile  (unzFile file, void *buf, unsigned len)
             // LWSS: added if(buf) here from blops (it's real!)
             if (buf)
             {
-                for (i = 0; i < uDoCopy; i++)
-                    *(pfile_in_zip_read_info->stream.next_out + i) = *(pfile_in_zip_read_info->stream.next_in + i);
+                memcpy(pfile_in_zip_read_info->stream.next_out, pfile_in_zip_read_info->stream.next_in, uDoCopy);
             }
 
 					
@@ -1696,6 +1805,15 @@ extern int unzCloseCurrentFile (unzFile file)
 	}
 */
 
+#ifdef KISAK_64BIT
+	if (s->cached_read_info == nullptr) {
+		pfile_in_zip_read_info->stream.avail_in = 0;
+		pfile_in_zip_read_info->stream.avail_out = 0;
+		s->cached_read_info = pfile_in_zip_read_info;
+		s->pfile_in_zip_read = NULL;
+		return err;
+	}
+#endif
 	TRYFREE(pfile_in_zip_read_info->read_buffer);
 	pfile_in_zip_read_info->read_buffer = NULL;
 	if (pfile_in_zip_read_info->stream_initialised)

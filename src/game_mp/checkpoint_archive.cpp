@@ -2,6 +2,9 @@
 #include <array>
 #include <cstring>
 #include <utility>
+#ifdef __ARM_FEATURE_CRC32
+#include <arm_acle.h>
+#endif
 namespace checkpoint {
 namespace {
 constexpr std::size_t Header=48;
@@ -20,8 +23,23 @@ static const std::array<std::uint32_t,256> kCrc32Table=[]{
 }();
 std::uint32_t Crc32(const void* data,std::size_t bytes){
     auto p=static_cast<const std::uint8_t*>(data);std::uint32_t crc=~0u;
+#ifdef __ARM_FEATURE_CRC32
+    while(bytes&&(reinterpret_cast<std::uintptr_t>(p)&7u)){crc=__crc32b(crc,*p++);--bytes;}
+    while(bytes>=32){
+        std::uint64_t w0,w1,w2,w3;
+        std::memcpy(&w0,p,8);std::memcpy(&w1,p+8,8);std::memcpy(&w2,p+16,8);std::memcpy(&w3,p+24,8);
+        crc=__crc32d(crc,w0);crc=__crc32d(crc,w1);crc=__crc32d(crc,w2);crc=__crc32d(crc,w3);
+        p+=32;bytes-=32;
+    }
+    while(bytes>=8){std::uint64_t w;std::memcpy(&w,p,8);crc=__crc32d(crc,w);p+=8;bytes-=8;}
+    if(bytes>=4){std::uint32_t w;std::memcpy(&w,p,4);crc=__crc32w(crc,w);p+=4;bytes-=4;}
+    if(bytes>=2){std::uint16_t w;std::memcpy(&w,p,2);crc=__crc32h(crc,w);p+=2;bytes-=2;}
+    if(bytes)crc=__crc32b(crc,*p);
+    return ~crc;
+#else
     for(std::size_t i=0;i<bytes;++i)crc=(crc>>8)^kCrc32Table[(crc^p[i])&0xffu];
     return ~crc;
+#endif
 }
 std::uint32_t Mask(const Image& image){std::uint32_t mask=0;for(const auto& s:image.sections){auto id=static_cast<std::uint32_t>(s.id);if(id<6)mask|=1u<<id;}return mask;}
 bool Encode(const Image& image,std::vector<std::uint8_t>& out,std::string& error){

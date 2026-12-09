@@ -5,6 +5,9 @@
 #include "r_draw_model_util.h"
 #include "r_shade.h"
 #include "r_dvars.h"
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
 
 char __cdecl R_DrawXModelSurfCheckBreak(
                 unsigned int gfxEntIndex,
@@ -107,11 +110,8 @@ unsigned int __cdecl R_DrawXModelSurfLitInternal(
     while (1)
     {
         xsurf = modelSurf->surf.xsurf;
-        R_GetWorldMatrixForModelSurf(modelSurf, eyeOffset, &worldMat);
         ActiveWorldMatrix = R_GetActiveWorldMatrix(commonSource);
-        GfxMatrix tmp; // KISAKTODO: this sucks
-        tmp = worldMat;
-        ActiveWorldMatrix->matrices.matrix[0] = tmp;
+        R_GetWorldMatrixForModelSurf(modelSurf, eyeOffset, (vector4 *)&ActiveWorldMatrix->matrices.matrix[0]);
         R_SetModelLightingCoordsForSource(modelSurf->surf.info.lightingHandle, commonSource);
         R_SetReflectionProbe(context, (drawSurf.packed >> 25) & 7);
         R_DrawXModelRigidModelSurf(context, xsurf);
@@ -145,21 +145,12 @@ unsigned int __cdecl R_DrawXModelSurfLitInternal(
 
 void __cdecl R_GetWorldMatrixForModelSurf(const GfxModelRigidSurface *modelSurf, float4 eyeOffset, vector4 *worldMat)
 {
-    float v3; // [esp+24h] [ebp-58h]
-    float v4; // [esp+28h] [ebp-54h]
-    float v5; // [esp+30h] [ebp-4Ch]
-    float v6; // [esp+34h] [ebp-48h]
-    float v7; // [esp+40h] [ebp-3Ch]
-    float v8; // [esp+44h] [ebp-38h]
-    float v9; // [esp+48h] [ebp-34h]
-    float v10; // [esp+4Ch] [ebp-30h]
-    float v11; // [esp+50h] [ebp-2Ch]
-    float4 quat; // [esp+54h] [ebp-28h] BYREF
-    float scale; // [esp+64h] [ebp-18h]
-    float4 scaleVec; // [esp+68h] [ebp-14h]
-
-    quat = *(float4 *)modelSurf->placement.base.quat;
-    if ( !Vec4IsNormalized(quat.v)
+    const float qx = modelSurf->placement.base.quat[0];
+    const float qy = modelSurf->placement.base.quat[1];
+    const float qz = modelSurf->placement.base.quat[2];
+    const float qw = modelSurf->placement.base.quat[3];
+#ifndef NDEBUG
+    if ( !Vec4IsNormalized(modelSurf->placement.base.quat)
         && !Assert_MyHandler(
                     "c:\\projects_pc\\cod\\codsrc\\src\\universal\\com_vector4_novec.h",
                     972,
@@ -169,52 +160,40 @@ void __cdecl R_GetWorldMatrixForModelSurf(const GfxModelRigidSurface *modelSurf,
     {
         __debugbreak();
     }
-    v10 = (float)(quat.v[0] + quat.v[0]) * quat.v[0];
-    v4 = (float)(quat.v[0] + quat.v[0]) * quat.v[1];
-    v8 = (float)(quat.v[0] + quat.v[0]) * quat.v[2];
-    v11 = (float)(quat.v[0] + quat.v[0]) * quat.v[3];
-    v3 = (float)(quat.v[1] + quat.v[1]) * quat.v[1];
-    v9 = (float)(quat.v[1] + quat.v[1]) * quat.v[2];
-    v7 = (float)(quat.v[1] + quat.v[1]) * quat.v[3];
-    v6 = (float)(quat.v[2] + quat.v[2]) * quat.v[3];
-    v5 = (float)(quat.v[2] + quat.v[2]) * quat.v[2];
-    worldMat->x.v[0] = 1.0 - (float)(v3 + v5);
-    worldMat->x.v[1] = v4 + v6;
-    worldMat->x.v[2] = v8 - v7;
-    worldMat->x.u[3] = 0;
-    worldMat->y.v[0] = v4 - v6;
-    worldMat->y.v[1] = 1.0 - (float)(v10 + v5);
-    worldMat->y.v[2] = v9 + v11;
-    worldMat->y.u[3] = 0;
-    worldMat->z.v[0] = v8 + v7;
-    worldMat->z.v[1] = v9 - v11;
-    worldMat->z.v[2] = 1.0 - (float)(v10 + v3);
-    worldMat->z.u[3] = 0;
-    scale = modelSurf->placement.scale;
-    scaleVec.v[0] = scale;
-    scaleVec.v[1] = scale;
-    scaleVec.v[2] = scale;
-    scaleVec.v[3] = scale;
-    worldMat->w.v[0] = modelSurf->placement.base.origin[0];
-    worldMat->w.v[1] = modelSurf->placement.base.origin[1];
-    worldMat->w.v[2] = modelSurf->placement.base.origin[2];
-    worldMat->w.u[3] = 0;
-    worldMat->x.v[0] = worldMat->x.v[0] * scaleVec.v[0];
-    worldMat->x.v[1] = worldMat->x.v[1] * scaleVec.v[1];
-    worldMat->x.v[2] = worldMat->x.v[2] * scaleVec.v[2];
-    worldMat->x.v[3] = worldMat->x.v[3] * scaleVec.v[3];
-    worldMat->y.v[0] = worldMat->y.v[0] * scaleVec.v[0];
-    worldMat->y.v[1] = worldMat->y.v[1] * scaleVec.v[1];
-    worldMat->y.v[2] = worldMat->y.v[2] * scaleVec.v[2];
-    worldMat->y.v[3] = worldMat->y.v[3] * scaleVec.v[3];
-    worldMat->z.v[0] = worldMat->z.v[0] * scaleVec.v[0];
-    worldMat->z.v[1] = worldMat->z.v[1] * scaleVec.v[1];
-    worldMat->z.v[2] = worldMat->z.v[2] * scaleVec.v[2];
-    worldMat->z.v[3] = worldMat->z.v[3] * scaleVec.v[3];
-    worldMat->w.v[0] = worldMat->w.v[0] - eyeOffset.v[0];
-    worldMat->w.v[1] = worldMat->w.v[1] - eyeOffset.v[1];
-    worldMat->w.v[2] = worldMat->w.v[2] - eyeOffset.v[2];
-    worldMat->w.v[3] = worldMat->w.v[3] - eyeOffset.v[3];
+#endif
+    const float scale = modelSurf->placement.scale;
+    const float sx2 = (qx + qx) * scale;
+    const float sy2 = (qy + qy) * scale;
+    const float sz2 = (qz + qz) * scale;
+    const float xx = sx2 * qx;
+    const float xy = sx2 * qy;
+    const float xz = sx2 * qz;
+    const float xw = sx2 * qw;
+    const float yy = sy2 * qy;
+    const float yz = sy2 * qz;
+    const float yw = sy2 * qw;
+    const float zz = sz2 * qz;
+    const float zw = sz2 * qw;
+
+    worldMat->x.v[0] = scale - (yy + zz);
+    worldMat->x.v[1] = xy + zw;
+    worldMat->x.v[2] = xz - yw;
+    worldMat->x.v[3] = 0.0f;
+
+    worldMat->y.v[0] = xy - zw;
+    worldMat->y.v[1] = scale - (xx + zz);
+    worldMat->y.v[2] = yz + xw;
+    worldMat->y.v[3] = 0.0f;
+
+    worldMat->z.v[0] = xz + yw;
+    worldMat->z.v[1] = yz - xw;
+    worldMat->z.v[2] = scale - (xx + yy);
+    worldMat->z.v[3] = 0.0f;
+
+    worldMat->w.v[0] = modelSurf->placement.base.origin[0] - eyeOffset.v[0];
+    worldMat->w.v[1] = modelSurf->placement.base.origin[1] - eyeOffset.v[1];
+    worldMat->w.v[2] = modelSurf->placement.base.origin[2] - eyeOffset.v[2];
+    worldMat->w.v[3] = -eyeOffset.v[3];
 }
 
 void __cdecl R_DrawXModelRigidModelSurf(GfxCmdBufContext context, XSurface *xsurf)
@@ -317,11 +296,8 @@ unsigned int __cdecl R_DrawXModelSurfCameraInternal(
     while (1)
     {
         xsurf = modelSurf->surf.xsurf;
-        R_GetWorldMatrixForModelSurf(modelSurf, eyeOffset, &worldMat);
         matrix = R_GetActiveWorldMatrix(commonSource);
-        GfxMatrix tmp;
-        tmp = worldMat; // KISAKTODO: sucks
-        matrix->matrices.matrix[0] = tmp;
+        R_GetWorldMatrixForModelSurf(modelSurf, eyeOffset, (vector4 *)&matrix->matrices.matrix[0]);
         if (currTextureOverride >= 0)
             R_TextureOverride(data, context, modelSurf->surf.info.dobjModelIndex, currTextureOverride);
         R_DrawXModelRigidModelSurf(context, xsurf);

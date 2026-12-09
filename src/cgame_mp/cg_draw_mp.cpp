@@ -31,6 +31,10 @@
 #include <bgame/bg_fire.h>
 #include <flame/flame_class_stream.h>
 #include <cgame/cg_local.h>
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <game_mp/g_zmsaver_sp.h>
+#include <ui/ui_main.h>
+#endif
 #ifdef KISAK_SP
 #include <bit>
 #include <bgame/bg_perks.h>
@@ -353,6 +357,92 @@ bool __cdecl CG_AreAllPlayerNamesVisible()
 void __cdecl CG_Draw2D(int localClientNum)
 {
     CG_Draw2DInternal(localClientNum);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (!localClientNum)
+    {
+        if (G_ZMSaverRestoringScreen_SP())
+        {
+            int width = 0, height = 0;
+            float aspect = 0.0f;
+            CL_GetScreenDimensions(&width, &height, &aspect);
+            constexpr float black[]{0.0f, 0.0f, 0.0f, 1.0f};
+            if (cls.whiteMaterial)
+                CL_DrawStretchPicPhysical(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height),
+                    0.0f, 0.0f, 0.0f, 0.0f, black, cls.whiteMaterial);
+            const auto *placement = &scrPlaceView[localClientNum];
+            constexpr float yellow[]{1.0f, 1.0f, 0.0f, 1.0f};
+            constexpr float scale = 1.5f * 0.25f;
+            if (auto *font = UI_GetFontHandle(placement, 6, scale))
+            {
+                const char *label = "Restoring Match";
+                const auto textWidth = UI_TextWidth(label, 0, font, scale);
+                const auto textHeight = UI_TextHeight(font, scale);
+                UI_DrawText(placement, const_cast<char *>(label), 0x7fffffff, font,
+                    -textWidth * 0.5f, textHeight * 0.5f, 2, 2, scale, yellow, 0);
+            }
+            return;
+        }
+        int remaining = 0;
+        float alpha = 0.0f;
+        if (G_ZMSaverCountdownState_SP(remaining, alpha))
+        {
+            const auto *placement = &scrPlaceView[localClientNum];
+            const int seconds = remaining > 0 ? (remaining + 999) / 1000 : 0;
+            const int frame = remaining > 0 ? (seconds * 1000 - remaining) / 50 : 0;
+            // Match the multiplayer start timer's extrabig font, anchor, yellow value, pulse, and fade-out at zero.
+            const float pulse = remaining > 0
+                ? (frame < 3 ? (frame + 1) / 3.0f : std::max(0.0f, 1.0f - (frame - 2) / 5.0f))
+                : 0.0f;
+            const float labelColor[]{1.0f, 1.0f, 1.0f, alpha};
+            const float yellow[]{1.0f, 1.0f, 0.0f, alpha};
+            const auto draw = [&](const char *label, float y, float scale, const float *color) {
+                if (auto *font = UI_GetFontHandle(placement, 6, scale))
+                {
+                    const auto width = UI_TextWidth(label, 0, font, scale);
+                    const auto height = UI_TextHeight(font, scale);
+                    UI_DrawText(placement, const_cast<char *>(label), 0x7fffffff, font, -width * .5f,
+                        y + height * .5f, 2, 2, scale, color, 0);
+                }
+            };
+            char digit[16];
+            std::snprintf(digit, sizeof(digit), "%d", seconds);
+            const char *heading = SEH_StringEd_GetString("MP_MATCH_STARTING_IN");
+            draw(heading ? heading : "Match Starting in:", -40.0f, 1.5f * .25f, labelColor);
+            draw(digit, 0, 2.2f * .25f * (1.0f + pulse), yellow);
+            return;
+        }
+        unsigned autoSaveElapsed = 0;
+        if (G_ZMSaverAutoSaveIndicator_SP(autoSaveElapsed))
+        {
+            const auto *placement = &scrPlaceView[localClientNum];
+            constexpr float yellow[]{1.0f, 1.0f, 0.0f, 1.0f};
+            constexpr float scale = 0.24f;
+            if (auto *font = UI_GetFontHandle(placement, 0, scale))
+            {
+                constexpr const char *kFrames[]{"AutoSaving.", "AutoSaving..", "AutoSaving...", "AutoSaving.."};
+                const char *text = kFrames[(autoSaveElapsed / 250u) % 4u];
+                const auto maxWidth = UI_TextWidth("AutoSaving...", 0, font, scale);
+                const auto height = UI_TextHeight(font, scale);
+                UI_DrawText(placement, const_cast<char *>(text), 0x7fffffff, font,
+                    -static_cast<float>(maxWidth) - 8.0f, static_cast<float>(height) + 6.0f,
+                    3, 1, scale, yellow, 3);
+            }
+        }
+        std::string message = G_ZMSaverRestoreNotice_SP(true);
+        if (!message.empty())
+        {
+            const auto *placement = &scrPlaceView[localClientNum];
+            constexpr float scale = .38f;
+            auto *font = UI_GetFontHandle(placement, 0, scale);
+            if (font)
+            {
+                const auto width = UI_TextWidth(message.c_str(), 0, font, scale);
+                UI_DrawText(placement, message.data(), 0x7fffffff, font, 320.0f - width * .5f, 220.0f, 1, 1,
+                    scale, colorWhite, 3);
+            }
+        }
+    }
+#endif
 }
 
 #ifdef KISAK_SP

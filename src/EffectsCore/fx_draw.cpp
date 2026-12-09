@@ -14,6 +14,41 @@
 #include <glass/glass_client.h>
 #include <xanim/xanim.h>
 #include <gfx_d3d/r_scene.h>
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
+
+static inline unsigned __int16 FX_PackTexCoord16(float f)
+{
+    unsigned int u;
+    memcpy(&u, &f, sizeof(u));
+    int v = (int)((u << 1) ^ 0x80000000u) >> 14;
+    if (v > 0x3FFF) v = 0x3FFF;
+    else if (v < -16384) v = -16384;
+    return (unsigned __int16)((v & 0x3FFF) | ((u >> 16) & 0xC000));
+}
+
+struct FxEffectOrientCache {
+    const FxEffect *effect = nullptr;
+    bool hasSpawn = false;
+    bool hasNow = false;
+    orientation_t spawnOrient;
+    orientation_t nowOrient;
+};
+static thread_local FxEffectOrientCache t_fxDrawOrientCache;
+static thread_local float t_fxDrawExposureScale = 0.0f;
+static thread_local const FxSystem *t_fxDrawExposureSys = nullptr;
+static thread_local int t_fxDrawExposureMsec = -1;
+
+static inline float FX_GetDrawExposureScale(const FxSystem *system)
+{
+    if (t_fxDrawExposureSys == system && t_fxDrawExposureMsec == system->msecDraw)
+        return t_fxDrawExposureScale;
+    t_fxDrawExposureSys = system;
+    t_fxDrawExposureMsec = system->msecDraw;
+    t_fxDrawExposureScale = CG_GetLocalClientGlobals(system->localClientNum)->refdef.exposureValue.blackPoint[3] * 0.125f;
+    return t_fxDrawExposureScale;
+}
 
 void(__cdecl *const s_drawElemHandler[10])(FxDrawState *) =
 {
@@ -52,13 +87,11 @@ void __cdecl FX_GetReflection(bool on, float height, FxReflectParams *params)
 
 void __cdecl FX_EvaluateVisAlpha(FxElemPreVisualState *preVisState, FxElemVisualState *visState)
 {
-    float valueLerp; // [esp+34h] [ebp-4h]
-
-    valueLerp = fx_randomTable[preVisState->randomSeed + 23];
+    const float valueLerp = fx_randomTable[preVisState->randomSeed + 23];
     visState->color[3] = FX_InterpolateColor(
         preVisState->refState,
         valueLerp,
-        1.0 - valueLerp,
+        1.0f - valueLerp,
         preVisState->sampleLerp,
         preVisState->sampleLerpInv,
         3);
@@ -72,13 +105,9 @@ unsigned __int8 __cdecl FX_InterpolateColor(
                 float sampleLerpInv,
                 int channel)
 {
-    return (int)((float)((float)((float)((float)((float)refState->base.color[channel] * valueLerpInv)
-                                                                         + (float)((float)refState->amplitude.color[channel] * valueLerp))
-                                                         * sampleLerpInv)
-                                         + (float)((float)((float)((float)refState[1].base.color[channel] * valueLerpInv)
-                                                                         + (float)((float)refState[1].amplitude.color[channel] * valueLerp))
-                                                         * sampleLerp))
-                         + 9.313225746154785e-10);
+    const float c0 = (float)refState->base.color[channel] * valueLerpInv + (float)refState->amplitude.color[channel] * valueLerp;
+    const float c1 = (float)refState[1].base.color[channel] * valueLerpInv + (float)refState[1].amplitude.color[channel] * valueLerp;
+    return (unsigned __int8)(int)(c0 * sampleLerpInv + c1 * sampleLerp);
 }
 
 void __cdecl FX_SetupVisualState(
@@ -88,16 +117,13 @@ void __cdecl FX_SetupVisualState(
                 float normTimeUpdateEnd,
                 FxElemPreVisualState *preVisState)
 {
-    float v5; // [esp+8h] [ebp-Ch]
-    float samplePoint; // [esp+Ch] [ebp-8h]
-
-    samplePoint = (float)elemDef->visStateIntervalCount * normTimeUpdateEnd;
-    v5 = floor(samplePoint);
-    preVisState->sampleLerp = samplePoint - (float)(int)v5;
-    preVisState->sampleLerpInv = 1.0 - preVisState->sampleLerp;
+    const float samplePoint = (float)elemDef->visStateIntervalCount * normTimeUpdateEnd;
+    const int sampleIdx = (int)floorf(samplePoint);
+    preVisState->sampleLerp = samplePoint - (float)sampleIdx;
+    preVisState->sampleLerpInv = 1.0f - preVisState->sampleLerp;
     preVisState->elemDef = elemDef;
     preVisState->effect = effect;
-    preVisState->refState = &elemDef->visSamples[(int)v5];
+    preVisState->refState = &elemDef->visSamples[sampleIdx];
     preVisState->randomSeed = randomSeed;
     preVisState->distanceFade = 255;
 }
@@ -136,70 +162,70 @@ void __cdecl FX_EvaluateVisualState(
     float msecLifeSpan,
     FxElemVisualState *visState)
 {
-    float t; // [esp+A8h] [ebp-50h]
-    float exposure; // [esp+B0h] [ebp-48h]
-    float tintColor; // [esp+BCh] [ebp-3Ch]
-    float tintColora; // [esp+BCh] [ebp-3Ch]
-    float tintColor_4; // [esp+C0h] [ebp-38h]
-    float tintColor_4a; // [esp+C0h] [ebp-38h]
-    float tintColor_8; // [esp+C4h] [ebp-34h]
-    float tintColor_8a; // [esp+C4h] [ebp-34h]
-    const FxElemDef *elemDef; // [esp+CCh] [ebp-2Ch]
-    int randomSeed; // [esp+D0h] [ebp-28h]
-    float valueLerp; // [esp+D4h] [ebp-24h]
-    float lightGridColor_4; // [esp+DCh] [ebp-1Ch]
-    float lightGridColor_8; // [esp+E0h] [ebp-18h]
-    float sampleLerpInv; // [esp+E8h] [ebp-10h]
-    const FxElemVisStateSample *refState; // [esp+ECh] [ebp-Ch]
-    float sampleLerp; // [esp+F0h] [ebp-8h]
-
-    elemDef = preVisState->elemDef;
-    if (!elemDef
-        && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_draw.cpp", 257, 0, "%s", "elemDef"))
-    {
-        __debugbreak();
-    }
-    refState = preVisState->refState;
-    randomSeed = preVisState->randomSeed;
-    valueLerp = fx_randomTable[randomSeed + 23];
-    sampleLerp = preVisState->sampleLerp;
-    sampleLerpInv = preVisState->sampleLerpInv;
-    visState->color[0] = FX_InterpolateColor(
-        refState,
-        valueLerp,
-        1.0 - valueLerp,
-        preVisState->sampleLerp,
-        sampleLerpInv,
-        0);
-    visState->color[1] = FX_InterpolateColor(refState, valueLerp, 1.0 - valueLerp, sampleLerp, sampleLerpInv, 1);
-    visState->color[2] = FX_InterpolateColor(refState, valueLerp, 1.0 - valueLerp, sampleLerp, sampleLerpInv, 2);
-    visState->color[3] = FX_InterpolateColor(refState, valueLerp, 1.0 - valueLerp, sampleLerp, sampleLerpInv, 3);
+    const FxElemDef *const elemDef = preVisState->elemDef;
+    iassert(elemDef);
+    const FxElemVisStateSample *const refState = preVisState->refState;
+    const int randomSeed = preVisState->randomSeed;
+    const float valueLerp = fx_randomTable[randomSeed + 23];
+    const float valueLerpInv = 1.0f - valueLerp;
+    const float sampleLerp = preVisState->sampleLerp;
+    const float sampleLerpInv = preVisState->sampleLerpInv;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    uint32_t b0, a0, b1, a1;
+    memcpy(&b0, refState[0].base.color, 4);
+    memcpy(&a0, refState[0].amplitude.color, 4);
+    memcpy(&b1, refState[1].base.color, 4);
+    memcpy(&a1, refState[1].amplitude.color, 4);
+    const float32x4_t vb0 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(b0))))));
+    const float32x4_t va0 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(a0))))));
+    const float32x4_t vb1 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(b1))))));
+    const float32x4_t va1 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(a1))))));
+    const float32x4_t s0 = vmlaq_n_f32(vmulq_n_f32(vb0, valueLerpInv), va0, valueLerp);
+    const float32x4_t s1 = vmlaq_n_f32(vmulq_n_f32(vb1, valueLerpInv), va1, valueLerp);
+    float32x4_t c = vmlaq_n_f32(vmulq_n_f32(s0, sampleLerpInv), s1, sampleLerp);
+    // Truncate to integer BGRA values (exact match to original FX_InterpolateColor output fed to FX_LerpFloat).
+    uint32x4_t cu32 = vcvtq_u32_f32(vmaxq_f32(c, vdupq_n_f32(0.0f)));
     if (elemDef->lightingFrac)
     {
-        tintColor = (float)visState->color[2];
-        tintColor_4 = (float)visState->color[1];
-        tintColor_8 = (float)visState->color[0];
-        exposure = CG_GetLocalClientGlobals(localClientNum)->refdef.exposureValue.blackPoint[3];
-        lightGridColor_4 = (float)preVisState->effect->lightG;
-        lightGridColor_8 = (float)preVisState->effect->lightB;
-        t = (float)elemDef->lightingFrac / 255.0;
-        tintColora = FX_LerpFloat((float)((float)preVisState->effect->lightR / 8.0) * exposure, tintColor, t);
-        tintColor_4a = FX_LerpFloat((float)(lightGridColor_4 / 8.0) * exposure, tintColor_4, t);
-        tintColor_8a = FX_LerpFloat((float)(lightGridColor_8 / 8.0) * exposure, tintColor_8, t);
-        visState->color[2] = (int)tintColora;
-        visState->color[1] = (int)tintColor_4a;
-        visState->color[0] = (int)tintColor_8a;
+        const float frac = (float)elemDef->lightingFrac * (1.0f / 255.0f);
+        const float expScale = (t_fxDrawExposureSys && t_fxDrawExposureSys->localClientNum == localClientNum)
+            ? FX_GetDrawExposureScale(t_fxDrawExposureSys)
+            : (CG_GetLocalClientGlobals(localClientNum)->refdef.exposureValue.blackPoint[3] * 0.125f);
+        // visState->color is BGRA: lane 0=B (lightB), lane 1=G (lightG), lane 2=R (lightR), lane 3=A (unlit)
+        const float32x4_t tint = vcvtq_f32_u32(cu32);
+        const float32x4_t grid = {
+            (float)preVisState->effect->lightB * expScale,
+            (float)preVisState->effect->lightG * expScale,
+            (float)preVisState->effect->lightR * expScale,
+            0.0f
+        };
+        // Exact algebraic identity: ((1-f)*(t/255) + f*sqrt((t/255)*(g/255)))*255 == (1-f)*t + f*sqrt(t*g)
+        float32x4_t lit = vmlaq_n_f32(vmulq_n_f32(tint, 1.0f - frac), vsqrtq_f32(vmaxq_f32(vmulq_f32(tint, grid), vdupq_n_f32(0.0f))), frac);
+        lit = vminq_f32(vmaxq_f32(lit, vdupq_n_f32(0.0f)), vdupq_n_f32(255.0f));
+        const uint32x4_t litU32 = vcvtq_u32_f32(lit);
+        cu32 = vsetq_lane_u32(vgetq_lane_u32(cu32, 3), litU32, 3);
     }
-    visState->rotationTotal = (float)(fx_randomTable[randomSeed + 24] * elemDef->initialRotation.amplitude)
-        + elemDef->initialRotation.base;
-    visState->rotationTotal = FX_IntegrateRotationFromZero(
-        refState,
-        randomSeed,
-        FXRAND_ROTATION_DELTA,
-        sampleLerp,
-        msecLifeSpan)
-        + visState->rotationTotal;
-    visState->color[3] = (unsigned __int16)(LOWORD(preVisState->distanceFade) * visState->color[3]) >> 8;
+    const uint8x8_t cu8 = vqmovn_u16(vcombine_u16(vqmovn_u32(cu32), vdup_n_u16(0)));
+    uint32_t packed = vget_lane_u32(vreinterpret_u32_u8(cu8), 0);
+    memcpy(visState->color, &packed, 4);
+#else
+    visState->color[0] = FX_InterpolateColor(refState, valueLerp, valueLerpInv, sampleLerp, sampleLerpInv, 0);
+    visState->color[1] = FX_InterpolateColor(refState, valueLerp, valueLerpInv, sampleLerp, sampleLerpInv, 1);
+    visState->color[2] = FX_InterpolateColor(refState, valueLerp, valueLerpInv, sampleLerp, sampleLerpInv, 2);
+    visState->color[3] = FX_InterpolateColor(refState, valueLerp, valueLerpInv, sampleLerp, sampleLerpInv, 3);
+    if (elemDef->lightingFrac)
+    {
+        const float expScale = CG_GetLocalClientGlobals(localClientNum)->refdef.exposureValue.blackPoint[3] * 0.125f;
+        const float t = (float)elemDef->lightingFrac * (1.0f / 255.0f);
+        visState->color[2] = (unsigned __int8)(int)FX_LerpFloat((float)preVisState->effect->lightR * expScale, (float)visState->color[2], t);
+        visState->color[1] = (unsigned __int8)(int)FX_LerpFloat((float)preVisState->effect->lightG * expScale, (float)visState->color[1], t);
+        visState->color[0] = (unsigned __int8)(int)FX_LerpFloat((float)preVisState->effect->lightB * expScale, (float)visState->color[0], t);
+    }
+#endif
+    visState->rotationTotal = (fx_randomTable[randomSeed + 24] * elemDef->initialRotation.amplitude)
+        + elemDef->initialRotation.base
+        + (float)FX_IntegrateRotationFromZero(refState, randomSeed, FXRAND_ROTATION_DELTA, sampleLerp, msecLifeSpan);
+    visState->color[3] = (unsigned __int8)((unsigned int)(preVisState->distanceFade * visState->color[3]) >> 8);
 }
 
 double __cdecl FX_IntegrateRotationFromZero(
@@ -209,30 +235,23 @@ double __cdecl FX_IntegrateRotationFromZero(
                 float sampleLerp,
                 float msecLifeSpan)
 {
-    return (float)((float)((float)((float)(fx_randomTable[randomKey + randomSeed] * refState[1].amplitude.rotationDelta)
-                                                             + refState[1].base.rotationDelta)
-                                             * (float)((float)(sampleLerp * sampleLerp) * 0.5))
-                             + (float)((float)((float)((float)(fx_randomTable[randomKey + randomSeed]
-                                                                                             * refState->amplitude.rotationDelta)
-                                                                             + refState->base.rotationDelta)
-                                                             * (float)(sampleLerp - (float)((float)(sampleLerp * sampleLerp) * 0.5)))
-                                             + (float)((float)(fx_randomTable[randomKey + randomSeed] * refState->amplitude.rotationTotal)
-                                                             + refState->base.rotationTotal)))
-             * msecLifeSpan;
+    const float r = fx_randomTable[randomKey + randomSeed];
+    const float halfLerpSq = (sampleLerp * sampleLerp) * 0.5f;
+    const float d0 = r * refState[0].amplitude.rotationDelta + refState[0].base.rotationDelta;
+    const float d1 = r * refState[1].amplitude.rotationDelta + refState[1].base.rotationDelta;
+    const float rot0 = r * refState[0].amplitude.rotationTotal + refState[0].base.rotationTotal;
+    return (double)((d1 * halfLerpSq + d0 * (sampleLerp - halfLerpSq) + rot0) * msecLifeSpan);
 }
 
 double __cdecl FX_LerpFloat(float grid, float tint, float fraction)
 {
-    float result; // [esp+0h] [ebp-4h]
-
-    result = (float)((float)((float)(1.0 - fraction) * (float)(tint / 255.0))
-                                 + (float)(sqrtf((float)(tint / 255.0) * (float)(grid / 255.0)) * fraction))
-                 * 255.0;
-    if ( result > 255.0 )
+    const float prod = tint * grid;
+    float result = (1.0f - fraction) * tint + fraction * sqrtf(prod > 0.0f ? prod : 0.0f);
+    if ( result > 255.0f )
         result = 255.0f;
-    if ( result < 0.0 )
-        return 0.0f;
-    return result;
+    else if ( result < 0.0f )
+        result = 0.0f;
+    return (double)result;
 }
 
 void __cdecl FX_DrawElem_BillboardSprite(FxDrawState *draw)
@@ -243,41 +262,24 @@ void __cdecl FX_DrawElem_BillboardSprite(FxDrawState *draw)
 
 bool __cdecl FX_CullElementForDraw_Sprite(const FxDrawState *draw)
 {
-    float v2; // [esp+4h] [ebp-44h]
-    float v3; // [esp+8h] [ebp-40h]
-    float v4; // [esp+Ch] [ebp-3Ch]
-    float pivy; // [esp+2Ch] [ebp-1Ch]
-    float pivx; // [esp+30h] [ebp-18h]
-    float pos[3]; // [esp+34h] [ebp-14h] BYREF
-    float radius; // [esp+40h] [ebp-8h]
-    unsigned int frustumPlaneCount; // [esp+44h] [ebp-4h]
-
     if ( !fx_cull_elem_draw->current.enabled )
         return 0;
-    frustumPlaneCount = FX_CullElementForDraw_FrustumPlaneCount(draw);
-    if ( (float)(draw->visState.size[0] - draw->visState.size[1]) < 0.0 )
-        v4 = draw->visState.size[1];
-    else
-        v4 = draw->visState.size[0];
-    radius = v4;
+    const unsigned int frustumPlaneCount = FX_CullElementForDraw_FrustumPlaneCount(draw);
+    const float sx = draw->visState.size[0];
+    const float sy = draw->visState.size[1];
+    float radius = (sx < sy) ? sy : sx;
     if ( (draw->elemDef->flags & 0x200000) != 0 )
     {
-        pivx = fabs(draw->elemDef->billboardPivot[0]) * draw->visState.size[0];
-        pivy = fabs(draw->elemDef->billboardPivot[1]) * draw->visState.size[1];
-        if ( (float)(pivx - pivy) < 0.0 )
-            v3 = fabs(draw->elemDef->billboardPivot[1]) * draw->visState.size[1];
-        else
-            v3 = fabs(draw->elemDef->billboardPivot[0]) * draw->visState.size[0];
-        if ( (float)(pivy - pivx) < 0.0 )
-            v2 = fabs(draw->elemDef->billboardPivot[1]) * draw->visState.size[1];
-        else
-            v2 = fabs(draw->elemDef->billboardPivot[0]) * draw->visState.size[0];
-        radius = (float)((float)(v2 * 0.5) + v3) + radius;
+        const float pivx = fabsf(draw->elemDef->billboardPivot[0]) * sx;
+        const float pivy = fabsf(draw->elemDef->billboardPivot[1]) * sy;
+        const float hi = (pivx < pivy) ? pivy : pivx;
+        const float lo = (pivx < pivy) ? pivx : pivy;
+        radius += hi + lo * 0.5f;
     }
+    float pos[3];
     pos[0] = draw->posWorld[0];
     pos[1] = draw->posWorld[1];
-    pos[2] = draw->posWorld[2];
-    pos[2] = (float)(pos[2] * draw->reflect.zScale) + draw->reflect.zAdd;
+    pos[2] = draw->posWorld[2] * draw->reflect.zScale + draw->reflect.zAdd;
     return FX_CullSphere(draw->camera, frustumPlaneCount, pos, radius) != 0;
 }
 
@@ -352,10 +354,23 @@ void __cdecl FX_DrawElem_BillboardSprite_NoCull(FxDrawState *draw)
             binormal[0] = 0.0f;
             binormal[1] = 0.0f;
             binormal[2] = 1.0f;
-            tangent[0] = -normal[1];
-            tangent[1] = normal[0];
+            static thread_local float s_uprightFwdX = 0.0f, s_uprightFwdY = 0.0f;
+            static thread_local float s_uprightTanX = 0.0f, s_uprightTanY = 0.0f;
+            static thread_local bool s_uprightInit = false;
+            if (!s_uprightInit || s_uprightFwdX != normal[0] || s_uprightFwdY != normal[1])
+            {
+                s_uprightFwdX = normal[0];
+                s_uprightFwdY = normal[1];
+                float tx = -normal[1], ty = normal[0];
+                const float len = sqrtf(tx * tx + ty * ty);
+                if (len > 0.0f) { const float inv = 1.0f / len; tx *= inv; ty *= inv; }
+                s_uprightTanX = tx;
+                s_uprightTanY = ty;
+                s_uprightInit = true;
+            }
+            tangent[0] = s_uprightTanX;
+            tangent[1] = s_uprightTanY;
             tangent[2] = 0.0f;
-            Vec3Normalize(tangent);
         }
     }
     else
@@ -495,7 +510,7 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
         R_AddCodeMeshDrawSurf(sprite->material, sprite->indices, sprite->indexCount, 0, 0, sprite->name, draw->region);
         sprite->indexCount = 0;
     }
-    if ( R_ReserveCodeMeshVerts(4, &baseVertex) && R_ReserveCodeMeshIndices(6, &baseIndices) )
+    if ( R_ReserveCodeMeshQuad(&baseVerts, &baseIndices, &baseVertex) )
     {
         if ( sprite->material != visuals.anonymous )
         {
@@ -506,14 +521,26 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
         sprite->indexCount += 6;
         FX_EvaluateVisualState(draw->system->localClientNum, &draw->preVisState, draw->msecLifeSpan, &draw->visState);
         rotationTotal = draw->visState.rotationTotal;
-        cosRot = cos(rotationTotal);
-        sinRot = sin(rotationTotal);
-        rotatedTangent[0] = (float)(cosRot * *tangent) + (float)(sinRot * *binormal);
-        rotatedTangent[1] = (float)(cosRot * tangent[1]) + (float)(sinRot * binormal[1]);
-        rotatedTangent[2] = (float)(cosRot * tangent[2]) + (float)(sinRot * binormal[2]);
-        rotatedBinormal[0] = (float)(sinRot * *tangent) +   (float)((-(cosRot)) * *binormal);
-        rotatedBinormal[1] = (float)(sinRot * tangent[1]) + (float)((-(cosRot)) * binormal[1]);
-        rotatedBinormal[2] = (float)(sinRot * tangent[2]) + (float)((-(cosRot)) * binormal[2]);
+        if ( rotationTotal == 0.0f )
+        {
+            rotatedTangent[0] = tangent[0];
+            rotatedTangent[1] = tangent[1];
+            rotatedTangent[2] = tangent[2];
+            rotatedBinormal[0] = -binormal[0];
+            rotatedBinormal[1] = -binormal[1];
+            rotatedBinormal[2] = -binormal[2];
+        }
+        else
+        {
+            cosRot = cosf(rotationTotal);
+            sinRot = sinf(rotationTotal);
+            rotatedTangent[0] = cosRot * tangent[0] + sinRot * binormal[0];
+            rotatedTangent[1] = cosRot * tangent[1] + sinRot * binormal[1];
+            rotatedTangent[2] = cosRot * tangent[2] + sinRot * binormal[2];
+            rotatedBinormal[0] = sinRot * tangent[0] - cosRot * binormal[0];
+            rotatedBinormal[1] = sinRot * tangent[1] - cosRot * binormal[1];
+            rotatedBinormal[2] = sinRot * tangent[2] - cosRot * binormal[2];
+        }
         v38 = draw->visState.size[0];
         left[0] = v38 * rotatedTangent[0];
         left[1] = v38 * rotatedTangent[1];
@@ -526,9 +553,9 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
         {
             v36 = draw->elemDef->billboardPivot[0];
             v35 = draw->elemDef->billboardPivot[1];
-            world = draw->posWorld[0] + (float)((float)(v36 * left[0]) + (float)(v35 * up[0]));
-            world_4 = draw->posWorld[1] + (float)((float)(v36 * left[1]) + (float)(v35 * up[1]));
-            world_8 = draw->posWorld[2] + (float)((float)(v36 * left[2]) + (float)(v35 * up[2]));
+            world = draw->posWorld[0] + v36 * left[0] + v35 * up[0];
+            world_4 = draw->posWorld[1] + v36 * left[1] + v35 * up[1];
+            world_8 = draw->posWorld[2] + v36 * left[2] + v35 * up[2];
             leftSide[0] = world - left[0];
             leftSide[1] = world_4 - left[1];
             leftSide[2] = world_8 - left[2];
@@ -547,51 +574,38 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
         }
         if ( draw->reflect.enabled )
         {
-            indices = baseIndices;
-            index.value[0] = baseVertex;
-            index.value[1] = baseVertex + 3;
-            *baseIndices = index;
-            ++indices;
-            index.value[0] = baseVertex + 2;
-            index.value[1] = baseVertex + 2;
-            *indices++ = index;
-            index.value[0] = baseVertex + 1;
+            baseIndices[0].value[0] = baseVertex;
+            baseIndices[0].value[1] = baseVertex + 3;
+            baseIndices[1].value[0] = baseVertex + 2;
+            baseIndices[1].value[1] = baseVertex + 2;
+            baseIndices[2].value[0] = baseVertex + 1;
+            baseIndices[2].value[1] = baseVertex;
         }
         else
         {
-            indices = baseIndices;
-            index.value[0] = baseVertex;
-            index.value[1] = baseVertex + 1;
-            *baseIndices = index;
-            ++indices;
-            index.value[0] = baseVertex + 2;
-            index.value[1] = baseVertex + 2;
-            *indices++ = index;
-            index.value[0] = baseVertex + 3;
+            baseIndices[0].value[0] = baseVertex;
+            baseIndices[0].value[1] = baseVertex + 1;
+            baseIndices[1].value[0] = baseVertex + 2;
+            baseIndices[1].value[1] = baseVertex + 2;
+            baseIndices[2].value[0] = baseVertex + 3;
+            baseIndices[2].value[1] = baseVertex;
         }
-        index.value[1] = baseVertex;
-        *indices++ = index;
-        leftSide[2] = (float)(leftSide[2] * draw->reflect.zScale) + draw->reflect.zAdd;
-        rightSide[2] = (float)(rightSide[2] * draw->reflect.zScale) + draw->reflect.zAdd;
+        leftSide[2] = leftSide[2] * draw->reflect.zScale + draw->reflect.zAdd;
+        rightSide[2] = rightSide[2] * draw->reflect.zScale + draw->reflect.zAdd;
         up[2] = up[2] * draw->reflect.zScale;
-        FX_GetSpriteTexCoords(draw, &s0, &v58, (float *)&t0, &dt);
-        v34.array[0] = (int)(float)((float)(*normal * 127.0) + 127.5);
-        v34.array[1] = (int)(float)((float)(normal[1] * 127.0) + 127.5);
-        v34.array[2] = (int)(float)((float)(normal[2] * 127.0) + 127.5);
+        v34.array[0] = (unsigned __int8)(int)(normal[0] * 127.0f + 127.5f);
+        v34.array[1] = (unsigned __int8)(int)(normal[1] * 127.0f + 127.5f);
+        v34.array[2] = (unsigned __int8)(int)(normal[2] * 127.0f + 127.5f);
         v34.array[3] = 63;
         packedNormal.packed = v34.packed;
-        v33.array[0] = (int)(float)((float)(rotatedTangent[0] * 127.0) + 127.5);
-        v33.array[1] = (int)(float)((float)(rotatedTangent[1] * 127.0) + 127.5);
-        v33.array[2] = (int)(float)((float)(rotatedTangent[2] * 127.0) + 127.5);
+        v33.array[0] = (unsigned __int8)(int)(rotatedTangent[0] * 127.0f + 127.5f);
+        v33.array[1] = (unsigned __int8)(int)(rotatedTangent[1] * 127.0f + 127.5f);
+        v33.array[2] = (unsigned __int8)(int)(rotatedTangent[2] * 127.0f + 127.5f);
         v33.array[3] = 63;
         packedTangent.packed = v33.packed;
-        topSideWidth = draw->elemDef->u.billboard.topWidth;
-        topSideSoffset = (float)(1.0 - topSideWidth) * 0.5;
-        bottomSideWidth = draw->elemDef->u.billboard.bottomWidth;
-        bottomSideSoffset = (float)(1.0 - bottomSideWidth) * 0.5;
+#ifndef NDEBUG
         Vec3Cross(normal, rotatedTangent, testBinormal);
-        if ( (float)((float)((float)(testBinormal[0] * rotatedBinormal[0]) + (float)(testBinormal[1] * rotatedBinormal[1]))
-                             + (float)(testBinormal[2] * rotatedBinormal[2])) > 0.0
+        if ( (testBinormal[0] * rotatedBinormal[0] + testBinormal[1] * rotatedBinormal[1] + testBinormal[2] * rotatedBinormal[2]) > 0.0f
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_draw.cpp",
                         585,
@@ -601,129 +615,122 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
         {
             __debugbreak();
         }
-        baseVerts = R_GetCodeMeshVerts(baseVertex);
+#endif
+        const unsigned int packedColor = *(const unsigned int *)draw->visState.color;
+        topSideWidth = draw->elemDef->u.billboard.topWidth;
+        bottomSideWidth = draw->elemDef->u.billboard.bottomWidth;
         verts = baseVerts;
-        for ( i = 0; i < 4; ++i )
+        if ( topSideWidth == 1.0f && bottomSideWidth == 1.0f )
         {
-            verts[i].binormalSign = -1.0f;
-            verts[i].color.packed = *(unsigned int *)draw->visState.color;
-            verts[i].normal = packedNormal;
-            verts[i].tangent = packedTangent;
-        }
-        verts->xyz[0] = leftSide[0] + up[0];
-        verts->xyz[1] = leftSide[1] + up[1];
-        verts->xyz[2] = leftSide[2] + up[2];
-        v32 = 1.0 - bottomSideWidth;
-        verts->xyz[0] = (float)((float)(1.0 - bottomSideWidth) * left[0]) + verts->xyz[0];
-        verts->xyz[1] = (float)(v32 * left[1]) + verts->xyz[1];
-        verts->xyz[2] = (float)(v32 * left[2]) + verts->xyz[2];
-        verts->color.packed = *(unsigned int *)draw->visState.color;
+            unsigned int tc0, tc1, tc2, tc3;
+            if ( (draw->elemDef->atlas.entryCountAndIndexRange & 0x1FF) == 1 )
+            {
+                // Compile-time exact packed half-float UVs for (0,1), (0,0), (1,0), (1,1).
+                tc0 = 0x00003C00u;
+                tc1 = 0x00000000u;
+                tc2 = 0x3C000000u;
+                tc3 = 0x3C003C00u;
+            }
+            else
+            {
+                float tf0;
+                FX_GetSpriteTexCoords(draw, &s0, &v58, &tf0, &dt);
+                const unsigned int u0 = FX_PackTexCoord16(s0);
+                const unsigned int u1 = FX_PackTexCoord16(s0 + v58);
+                const unsigned int vt0 = FX_PackTexCoord16(tf0);
+                const unsigned int vt1 = FX_PackTexCoord16(tf0 + dt);
+                tc0 = (u0 << 16) | vt1;
+                tc1 = (u0 << 16) | vt0;
+                tc2 = (u1 << 16) | vt0;
+                tc3 = (u1 << 16) | vt1;
+            }
+            verts[0].xyz[0] = leftSide[0] + up[0];
+            verts[0].xyz[1] = leftSide[1] + up[1];
+            verts[0].xyz[2] = leftSide[2] + up[2];
+            verts[0].binormalSign = -1.0f;
+            verts[0].color.packed = packedColor;
+            verts[0].texCoord.packed = tc0;
+            verts[0].normal = packedNormal;
+            verts[0].tangent = packedTangent;
 
-        if ( (int)((2 * COERCE_INT((float)(v58 * bottomSideSoffset) + s0)) ^ 0x80000000) >> 14 < 0x3FFF )
-            v31 = (int)((2 * COERCE_INT((float)(v58 * bottomSideSoffset) + s0)) ^ 0x80000000) >> 14;
+            verts[1].xyz[0] = leftSide[0] - up[0];
+            verts[1].xyz[1] = leftSide[1] - up[1];
+            verts[1].xyz[2] = leftSide[2] - up[2];
+            verts[1].binormalSign = -1.0f;
+            verts[1].color.packed = packedColor;
+            verts[1].texCoord.packed = tc1;
+            verts[1].normal = packedNormal;
+            verts[1].tangent = packedTangent;
+
+            verts[2].xyz[0] = rightSide[0] - up[0];
+            verts[2].xyz[1] = rightSide[1] - up[1];
+            verts[2].xyz[2] = rightSide[2] - up[2];
+            verts[2].binormalSign = -1.0f;
+            verts[2].color.packed = packedColor;
+            verts[2].texCoord.packed = tc2;
+            verts[2].normal = packedNormal;
+            verts[2].tangent = packedTangent;
+
+            verts[3].xyz[0] = rightSide[0] + up[0];
+            verts[3].xyz[1] = rightSide[1] + up[1];
+            verts[3].xyz[2] = rightSide[2] + up[2];
+            verts[3].binormalSign = -1.0f;
+            verts[3].color.packed = packedColor;
+            verts[3].texCoord.packed = tc3;
+            verts[3].normal = packedNormal;
+            verts[3].tangent = packedTangent;
+        }
         else
-            v31 = 0x3FFF;
-        if ( v31 > -16384 )
-            v11 = v31;
-        else
-            v11 = -16384;
-        if ( (int)((2 * COERCE_INT(*(float *)&t0 + dt)) ^ 0x80000000) >> 14 < 0x3FFF )
-            v30 = (int)((2 * COERCE_INT(*(float *)&t0 + dt)) ^ 0x80000000) >> 14;
-        else
-            v30 = 0x3FFF;
-        if ( v30 > -16384 )
-            v10 = v30;
-        else
-            v10 = -16384;
-        verts->texCoord.packed = (v10 & 0x3FFF | (int(*(float *)&t0 + dt) >> 16) & 0xC000) + ((v11 & 0x3FFF | (int((float)(v58 * bottomSideSoffset) + s0) >> 16) & 0xC000) << 16);
-        v29 = verts + 1;
-        verts[1].xyz[0] = leftSide[0] - up[0];
-        v29->xyz[1] = leftSide[1] - up[1];
-        v29->xyz[2] = leftSide[2] - up[2];
-        v26 = verts + 1;
-        v27 = 1.0 - topSideWidth;
-        v28 = verts + 1;
-        verts[1].xyz[0] = (float)((float)(1.0 - topSideWidth) * left[0]) + verts[1].xyz[0];
-        v26->xyz[1] = (float)(v27 * left[1]) + v28->xyz[1];
-        v26->xyz[2] = (float)(v27 * left[2]) + v28->xyz[2];
-        verts[1].color.packed = *(unsigned int *)draw->visState.color;
-        if ( (int)((2 * COERCE_INT((float)(v58 * topSideSoffset) + s0)) ^ 0x80000000) >> 14 < 0x3FFF )
-            v25 = (int)((2 * COERCE_INT((float)(v58 * topSideSoffset) + s0)) ^ 0x80000000) >> 14;
-        else
-            v25 = 0x3FFF;
-        if ( v25 > -16384 )
-            v9 = v25;
-        else
-            v9 = -16384;
-        if ( (int)((2 * t0) ^ 0x80000000) >> 14 < 0x3FFF )
-            v24 = (int)((2 * t0) ^ 0x80000000) >> 14;
-        else
-            v24 = 0x3FFF;
-        if ( v24 > -16384 )
-            v8 = v24;
-        else
-            v8 = -16384;
-        verts[1].texCoord.packed = (v8 & 0x3FFF | (t0 >> 16) & 0xC000)
-                                                         + ((v9 & 0x3FFF | (int((float)(v58 * topSideSoffset) + s0) >> 16) & 0xC000) << 16);
-        v23 = verts + 2;
-        verts[2].xyz[0] = rightSide[0] - up[0];
-        v23->xyz[1] = rightSide[1] - up[1];
-        v23->xyz[2] = rightSide[2] - up[2];
-        v20 = verts + 2;
-        //LODWORD(v21) = COERCE_UNSIGNED_INT(1.0 - topSideWidth) ^ _mask__NegFloat_;
-        v21 = -(1.0 - topSideWidth);
-        v22 = verts + 2;
-        verts[2].xyz[0] = (float)(v21 * left[0]) + verts[2].xyz[0];
-        v20->xyz[1] = (float)(v21 * left[1]) + v22->xyz[1];
-        v20->xyz[2] = (float)(v21 * left[2]) + v22->xyz[2];
-        verts[2].color.packed = *(unsigned int *)draw->visState.color;
-        if ( (int)((2 * COERCE_INT((float)((float)(1.0 - topSideSoffset) * v58) + s0)) ^ 0x80000000) >> 14 < 0x3FFF )
-            v19 = (int)((2 * COERCE_INT((float)((float)(1.0 - topSideSoffset) * v58) + s0)) ^ 0x80000000) >> 14;
-        else
-            v19 = 0x3FFF;
-        if ( v19 > -16384 )
-            v7 = v19;
-        else
-            v7 = -16384;
-        if ( (int)((2 * t0) ^ 0x80000000) >> 14 < 0x3FFF )
-            v18 = (int)((2 * t0) ^ 0x80000000) >> 14;
-        else
-            v18 = 0x3FFF;
-        if ( v18 > -16384 )
-            v6 = v18;
-        else
-            v6 = -16384;
-        verts[2].texCoord.packed = (v6 & 0x3FFF | (t0 >> 16) & 0xC000) + ((v7 & 0x3FFF | (int((float)((float)(1.0 - topSideSoffset) * v58) + s0) >> 16) & 0xC000) << 16);
-        v17 = verts + 3;
-        verts[3].xyz[0] = rightSide[0] + up[0];
-        v17->xyz[1] = rightSide[1] + up[1];
-        v17->xyz[2] = rightSide[2] + up[2];
-        v14 = verts + 3;
-        //LODWORD(v15) = COERCE_UNSIGNED_INT(1.0 - bottomSideWidth) ^ _mask__NegFloat_;
-        v15 = -(1.0 - bottomSideWidth);
-        v16 = verts + 3;
-        verts[3].xyz[0] = (float)(v15 * left[0]) + verts[3].xyz[0];
-        v14->xyz[1] = (float)(v15 * left[1]) + v16->xyz[1];
-        v14->xyz[2] = (float)(v15 * left[2]) + v16->xyz[2];
-        if ( (int)((2 * COERCE_INT((float)((float)(1.0 - bottomSideSoffset) * v58) + s0)) ^ 0x80000000) >> 14 < 0x3FFF )
-            v13 = (int)((2 * COERCE_INT((float)((float)(1.0 - bottomSideSoffset) * v58) + s0)) ^ 0x80000000) >> 14;
-        else
-            v13 = 0x3FFF;
-        if ( v13 > -16384 )
-            v5 = v13;
-        else
-            v5 = -16384;
-        if ( (int)((2 * COERCE_INT(*(float *)&t0 + dt)) ^ 0x80000000) >> 14 < 0x3FFF )
-            v12 = (int)((2 * COERCE_INT(*(float *)&t0 + dt)) ^ 0x80000000) >> 14;
-        else
-            v12 = 0x3FFF;
-        if ( v12 > -16384 )
-            v4 = v12;
-        else
-            v4 = -16384;
-        verts[3].texCoord.packed = (v4 & 0x3FFF | (int(*(float *)&t0 + dt) >> 16) & 0xC000)
-                                                         + ((v5 & 0x3FFF
-                                                             | (int((float)((float)(1.0 - bottomSideSoffset) * v58) + s0) >> 16) & 0xC000) << 16);
+        {
+            float tf0;
+            FX_GetSpriteTexCoords(draw, &s0, &v58, &tf0, &dt);
+            const float invTop = 1.0f - topSideWidth;
+            const float invBot = 1.0f - bottomSideWidth;
+            topSideSoffset = invTop * 0.5f;
+            bottomSideSoffset = invBot * 0.5f;
+            const unsigned int vt0 = FX_PackTexCoord16(tf0);
+            const unsigned int vt1 = FX_PackTexCoord16(tf0 + dt);
+            const unsigned int ub0 = FX_PackTexCoord16(s0 + v58 * bottomSideSoffset);
+            const unsigned int ut0 = FX_PackTexCoord16(s0 + v58 * topSideSoffset);
+            const unsigned int ut1 = FX_PackTexCoord16(s0 + v58 * (1.0f - topSideSoffset));
+            const unsigned int ub1 = FX_PackTexCoord16(s0 + v58 * (1.0f - bottomSideSoffset));
+
+            verts[0].xyz[0] = leftSide[0] + up[0] + invBot * left[0];
+            verts[0].xyz[1] = leftSide[1] + up[1] + invBot * left[1];
+            verts[0].xyz[2] = leftSide[2] + up[2] + invBot * left[2];
+            verts[0].binormalSign = -1.0f;
+            verts[0].color.packed = packedColor;
+            verts[0].texCoord.packed = (ub0 << 16) | vt1;
+            verts[0].normal = packedNormal;
+            verts[0].tangent = packedTangent;
+
+            verts[1].xyz[0] = leftSide[0] - up[0] + invTop * left[0];
+            verts[1].xyz[1] = leftSide[1] - up[1] + invTop * left[1];
+            verts[1].xyz[2] = leftSide[2] - up[2] + invTop * left[2];
+            verts[1].binormalSign = -1.0f;
+            verts[1].color.packed = packedColor;
+            verts[1].texCoord.packed = (ut0 << 16) | vt0;
+            verts[1].normal = packedNormal;
+            verts[1].tangent = packedTangent;
+
+            verts[2].xyz[0] = rightSide[0] - up[0] - invTop * left[0];
+            verts[2].xyz[1] = rightSide[1] - up[1] - invTop * left[1];
+            verts[2].xyz[2] = rightSide[2] - up[2] - invTop * left[2];
+            verts[2].binormalSign = -1.0f;
+            verts[2].color.packed = packedColor;
+            verts[2].texCoord.packed = (ut1 << 16) | vt0;
+            verts[2].normal = packedNormal;
+            verts[2].tangent = packedTangent;
+
+            verts[3].xyz[0] = rightSide[0] + up[0] - invBot * left[0];
+            verts[3].xyz[1] = rightSide[1] + up[1] - invBot * left[1];
+            verts[3].xyz[2] = rightSide[2] + up[2] - invBot * left[2];
+            verts[3].binormalSign = -1.0f;
+            verts[3].color.packed = packedColor;
+            verts[3].texCoord.packed = (ub1 << 16) | vt1;
+            verts[3].normal = packedNormal;
+            verts[3].tangent = packedTangent;
+        }
     }
 }
 
@@ -820,11 +827,16 @@ void __cdecl FX_GetSpriteTexCoords(const FxDrawState *draw, float *s0, float *ds
         {
             atlasIndex = atlasCount - 1;
         }
+        static constexpr float kInvPow2[9] = {
+            1.0f, 0.5f, 0.25f, 0.125f, 0.0625f, 0.03125f, 0.015625f, 0.0078125f, 0.00390625f
+        };
         atlasIndexa = atlasIndex & (atlasCount - 1);
         colBits = elemDef->atlas.colIndexBits;
-        _dt = 1.0 / (float)(1 << elemDef->atlas.rowIndexBits);
-        *ds = 1.0 / (float)(1 << colBits);
-        *s0 = (float)(atlasIndexa & ((1 << colBits) - 1)) * (float)(1.0 / (float)(1 << colBits));
+        const unsigned __int8 rowBits = elemDef->atlas.rowIndexBits;
+        _dt = (rowBits <= 8u) ? kInvPow2[rowBits] : (1.0f / (float)(1 << rowBits));
+        const float invCol = (colBits <= 8u) ? kInvPow2[colBits] : (1.0f / (float)(1 << colBits));
+        *ds = invCol;
+        *s0 = (float)(atlasIndexa & ((1 << colBits) - 1)) * invCol;
         *dt = _dt;
         *t0 = (float)(atlasIndexa >> colBits) * _dt;
     }
@@ -908,6 +920,7 @@ char __cdecl FX_CullCylinder(
     }
     for ( planeIndex = 0; planeIndex < frustumPlaneCount; ++planeIndex )
     {
+#ifndef NDEBUG
         if ( !Vec3IsNormalized(camera->frustum[planeIndex]) )
         {
             v6 = Vec3Length(camera->frustum[planeIndex]);
@@ -926,6 +939,7 @@ char __cdecl FX_CullCylinder(
                             v7) )
                 __debugbreak();
         }
+#endif
         if ( (float)((float)((float)((float)(camera->frustum[planeIndex][0] * *posWorld0)
                                                              + (float)(camera->frustum[planeIndex][1] * posWorld0[1]))
                                              + (float)(camera->frustum[planeIndex][2] * posWorld0[2]))
@@ -1052,28 +1066,27 @@ void __cdecl FX_DrawElem_RotatedSprite_NoCull(FxDrawState *draw)
 
 void __cdecl FX_DrawElem_Cloud(FxDrawState *draw)
 {
-    float v2; // [esp+20h] [ebp-10h]
-
     if (fx_drawClouds->current.enabled)
     {
-        FX_GetVelocityAtTime(
-            draw->elemDef,
-            draw->randomSeed,
-            draw->msecLifeSpan,
-            draw->msecElapsed,
-            &draw->orient,
-            draw->elem->baseVel,
-            draw->velDirWorld);
-        Vec3Normalize(draw->velDirWorld);
-        v2 = fx_randomTable[draw->preVisState.randomSeed + 28];
-        draw->visState.scale = (float)((float)((float)(v2 * draw->preVisState.refState->amplitude.scale)
-            + draw->preVisState.refState->base.scale)
-            * draw->preVisState.sampleLerpInv)
-            + (float)((float)((float)(v2 * draw->preVisState.refState[1].amplitude.scale)
-                + draw->preVisState.refState[1].base.scale)
-                * draw->preVisState.sampleLerp);
-        if (draw->visState.scale != 0.0 && !FX_CullElementForDraw_Cloud(draw))
+        const float v2 = fx_randomTable[draw->preVisState.randomSeed + 28];
+        draw->visState.scale = ((v2 * draw->preVisState.refState->amplitude.scale
+            + draw->preVisState.refState->base.scale) * draw->preVisState.sampleLerpInv)
+            + ((v2 * draw->preVisState.refState[1].amplitude.scale
+                + draw->preVisState.refState[1].base.scale) * draw->preVisState.sampleLerp);
+        if (draw->visState.scale != 0.0f && (draw->visState.size[0] != 0.0f || draw->visState.size[1] != 0.0f)
+            && !FX_CullElementForDraw_Cloud(draw))
+        {
+            FX_GetVelocityAtTime(
+                draw->elemDef,
+                draw->randomSeed,
+                draw->msecLifeSpan,
+                draw->msecElapsed,
+                &draw->orient,
+                draw->elem->baseVel,
+                draw->velDirWorld);
+            Vec3Normalize(draw->velDirWorld);
             FX_DrawElem_Cloud_Main(draw);
+        }
     }
 }
 
@@ -1187,34 +1200,21 @@ void __cdecl FX_DrawElem_Model(FxDrawState *draw)
         + (float)((float)((float)(v2 * draw->preVisState.refState[1].amplitude.scale)
             + draw->preVisState.refState[1].base.scale)
             * draw->preVisState.sampleLerp);
-    if (draw->visState.scale != 0.0)
+    if (draw->visState.scale != 0.0f)
     {
-        FX_SetPlacement(draw, &placement);
-        if (draw->elemDef->elemType != 7
-            && !Assert_MyHandler(
-                "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_draw.cpp",
-                1260,
-                0,
-                "%s\n\t(draw->elemDef->elemType) = %i",
-                "(draw->elemDef->elemType == FX_ELEM_TYPE_MODEL)",
-                draw->elemDef->elemType))
-        {
-            __debugbreak();
-        }
+        iassert(draw->elemDef->elemType == FX_ELEM_TYPE_MODEL);
         if ((draw->elemDef->flags & 0x8000000) != 0)
-            FX_SetPlacementFromPhysics(draw, &placement.base);
-        visuals.anonymous = FX_GetElemVisuals(draw->elemDef, draw->randomSeed).anonymous;
-        if (!visuals.anonymous
-            && !Assert_MyHandler(
-                "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_draw.cpp",
-                1265,
-                0,
-                "%s",
-                "visuals.model"))
         {
-            __debugbreak();
+            FX_SetPlacementFromPhysics(draw, &placement.base);
+            placement.scale = draw->visState.scale;
         }
-        R_FilterXModelIntoScene(visuals.model, &placement, 0, (unsigned __int16 *)&draw->elem->u, 36.0);
+        else
+        {
+            FX_SetPlacement(draw, &placement);
+        }
+        visuals.anonymous = FX_GetElemVisuals(draw->elemDef, draw->randomSeed).anonymous;
+        iassert(visuals.anonymous);
+        R_FilterXModelIntoScene(visuals.model, &placement, 0, (unsigned __int16 *)&draw->elem->u, 36.0f);
     }
 }
 
@@ -1342,54 +1342,47 @@ void __cdecl FX_DrawNonSpriteEffect(
                 const FxReflectParams *reflect,
                 char cameraType)
 {
+    unsigned __int16 elemHandle = effect->firstElemHandle[elemClass];
+    if ( elemHandle == 0xFFFF )
+        return;
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
-    if (!FX_SplitGuestEffectVisible(system, effect))
+    if (!FX_SplitGuestEffectVisibleFast(system, effect))
         return;
 #endif
+    FxDrawState drawState;
+    const FxElemDef *elemDef;
+    const FxElemDef *elemDefs;
+    FxElem *elem;
 
-    unsigned __int16 elemHandle; // [esp+4h] [ebp-F4h]
-    FxDrawState drawState; // [esp+8h] [ebp-F0h] BYREF
-    const FxElemDef *elemDef; // [esp+ECh] [ebp-Ch]
-    const FxElemDef *elemDefs; // [esp+F0h] [ebp-8h]
-    FxElem *elem; // [esp+F4h] [ebp-4h]
-
-    memset(&drawState, 0, sizeof(drawState));
     drawState.effect = effect;
     drawState.msecDraw = drawTime;
-    elemHandle = effect->firstElemHandle[elemClass];
-    if ( elemHandle != 0xFFFF )
+    drawState.system = system;
+    drawState.region = FX_RegionForReflect(reflect);
+    drawState.reflect = *reflect;
+    drawState.elemDef = nullptr;
+    drawState.elem = nullptr;
+    t_fxDrawOrientCache.effect = effect;
+    t_fxDrawOrientCache.hasSpawn = false;
+    t_fxDrawOrientCache.hasNow = false;
+    FX_GetDrawExposureScale(system);
+    elemDefs = drawState.effect->def->elemDefsEA;
+    while ( elemHandle != 0xFFFF )
     {
-        drawState.system = system;
-        drawState.region = FX_RegionForReflect(reflect);
-        drawState.reflect = *reflect;
-        elemDefs = drawState.effect->def->elemDefsEA;
-        while ( elemHandle != 0xFFFF )
-        {
-            elem = (FxElem *)FX_ElemFromHandle(system, elemHandle);
-            elemDef = &elemDefs[elem->defIndex];
-            if ( elemDef->elemType <= 5u
-                && !Assert_MyHandler(
-                            "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_draw.cpp",
-                            1959,
-                            0,
-                            "%s\n\t(elemDef->elemType) = %i",
-                            "(elemDef->elemType > FX_ELEM_TYPE_LAST_SPRITE)",
-                            elemDef->elemType) )
-            {
-                __debugbreak();
-            }
+        elem = (FxElem *)FX_ElemFromHandle(system, elemHandle);
+        elemDef = &elemDefs[elem->defIndex];
+        iassert(elemDef->elemType > 5u);
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
-            if (FX_SplitGuestIsDrawing() && elemDef->elemType >= 7)
-            {
-                elemHandle = *(_WORD *)&elem[1].defIndex;
-                continue;
-            }
-#endif
-            if ( elemDef->elemType != 7 || FX_ElemSpawnedVisibleToCamera(elem->elemSpawnVisBits, cameraType) )
-                FX_DrawElement(system, elemDef, elem, &drawState);
+        if (FX_SplitGuestIsDrawing() && elemDef->elemType >= 7)
+        {
             elemHandle = *(_WORD *)&elem[1].defIndex;
+            continue;
         }
+#endif
+        if ( elemDef->elemType != 7 || FX_ElemSpawnedVisibleToCamera(elem->elemSpawnVisBits, cameraType) )
+            FX_DrawElement(system, elemDef, elem, &drawState);
+        elemHandle = *(_WORD *)&elem[1].defIndex;
     }
+    t_fxDrawOrientCache.effect = nullptr;
 }
 
 void __cdecl FX_DrawElement_Setup_1_(
@@ -1433,27 +1426,70 @@ void __cdecl FX_DrawElement_Setup_1_(
     }
     else
     {
-        draw->msecElapsed = draw->msecLifeSpan - 0.0099999998;
+        draw->msecElapsed = draw->msecLifeSpan - 0.0099999998f;
         draw->normTimeUpdateEnd = 1.0f;
     }
-    FX_GetOrientation(
-        draw->elemDef,
-        &draw->effect->frameAtSpawn,
-        &draw->effect->frameNow,
-        draw->randomSeed,
-        &draw->orient);
-    FX_OrientationPosToWorldPos(&draw->orient, elemOrigin, draw->posWorld);
-    if ((0x800000 & draw->elemDef->flags) != 0)
+    const int runFlags = draw->elemDef->flags & 0xC0;
+    if (runFlags == 0)
     {
-        MatrixMultiply(draw->rotationAxis, draw->orient.axis, axis);
-        *(_QWORD *)&draw->orient.axis[0][0] = *(_QWORD *)&axis[0][0];
-        draw->orient.axis[0][2] = axis[0][2];
-        draw->orient.axis[1][0] = axis[1][0];
-        draw->orient.axis[1][1] = axis[1][1];
-        draw->orient.axis[1][2] = axis[1][2];
-        draw->orient.axis[2][0] = axis[2][0];
-        draw->orient.axis[2][1] = axis[2][1];
-        draw->orient.axis[2][2] = axis[2][2];
+        draw->orient.origin[0] = 0.0f;
+        draw->orient.origin[1] = 0.0f;
+        draw->orient.origin[2] = 0.0f;
+        if ((0x800000 & draw->elemDef->flags) != 0)
+        {
+            memcpy(draw->orient.axis, draw->rotationAxis, sizeof(draw->orient.axis));
+        }
+        else
+        {
+            draw->orient.axis[0][0] = 1.0f;
+            draw->orient.axis[0][1] = 0.0f;
+            draw->orient.axis[0][2] = 0.0f;
+            draw->orient.axis[1][0] = 0.0f;
+            draw->orient.axis[1][1] = 1.0f;
+            draw->orient.axis[1][2] = 0.0f;
+            draw->orient.axis[2][0] = 0.0f;
+            draw->orient.axis[2][1] = 0.0f;
+            draw->orient.axis[2][2] = 1.0f;
+        }
+        draw->posWorld[0] = elemOrigin[0];
+        draw->posWorld[1] = elemOrigin[1];
+        draw->posWorld[2] = elemOrigin[2];
+    }
+    else
+    {
+        if (runFlags == 64 && t_fxDrawOrientCache.effect == draw->effect)
+        {
+            if (!t_fxDrawOrientCache.hasSpawn)
+            {
+                FX_SpatialFrameToOrientation(&draw->effect->frameAtSpawn, &t_fxDrawOrientCache.spawnOrient);
+                t_fxDrawOrientCache.hasSpawn = true;
+            }
+            draw->orient = t_fxDrawOrientCache.spawnOrient;
+        }
+        else if (runFlags == 128 && t_fxDrawOrientCache.effect == draw->effect)
+        {
+            if (!t_fxDrawOrientCache.hasNow)
+            {
+                FX_SpatialFrameToOrientation(&draw->effect->frameNow, &t_fxDrawOrientCache.nowOrient);
+                t_fxDrawOrientCache.hasNow = true;
+            }
+            draw->orient = t_fxDrawOrientCache.nowOrient;
+        }
+        else
+        {
+            FX_GetOrientation(
+                draw->elemDef,
+                &draw->effect->frameAtSpawn,
+                &draw->effect->frameNow,
+                draw->randomSeed,
+                &draw->orient);
+        }
+        FX_OrientationPosToWorldPos(&draw->orient, elemOrigin, draw->posWorld);
+        if ((0x800000 & draw->elemDef->flags) != 0)
+        {
+            MatrixMultiply(draw->rotationAxis, draw->orient.axis, axis);
+            memcpy(draw->orient.axis, axis, sizeof(draw->orient.axis));
+        }
     }
     FX_SetupVisualState(draw->elemDef, draw->effect, draw->randomSeed, draw->normTimeUpdateEnd, &draw->preVisState);
     FX_EvaluateSize(&draw->preVisState, &draw->visState);
@@ -1464,7 +1500,7 @@ void __cdecl FX_DrawElement_Setup_1_(
     if ((draw->elemDef->flags & 0x1000) != 0)
     {
         scaledAlpha = (draw->preVisState.distanceFade * draw->visState.color[3]) >> 8;
-        opacity = (double)scaledAlpha * 0.0039215689;
+        opacity = (float)scaledAlpha * 0.0039215689f;
         FX_AddVisBlocker(system, draw->posWorld, draw->visState.size[0], opacity);
     }
 }
@@ -1532,20 +1568,11 @@ void __cdecl FX_DrawElement(FxSystem *system, const FxElemDef *elemDef, FxElem *
             elem->msecBegin,
             elem->sequence,
             elem->origin,
-            (float)elem->windInterp / 65535.0,
+            (elemDef->maxWindStrength != 0.0f) ? ((float)elem->windInterp * (1.0f / 65535.0f)) : 0.0f,
             0);
-        if ( (double)draw->preVisState.distanceFade >= 0.00390625 )
+        if ( draw->preVisState.distanceFade )
         {
-            if ( !s_drawElemHandler[elemDef->elemType]
-                && !Assert_MyHandler(
-                            "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_draw.cpp",
-                            1548,
-                            0,
-                            "%s",
-                            "s_drawElemHandler[elemDef->elemType]") )
-            {
-                __debugbreak();
-            }
+            iassert(s_drawElemHandler[elemDef->elemType]);
             s_drawElemHandler[elemDef->elemType](draw);
         }
     }
@@ -1773,27 +1800,33 @@ void __cdecl FX_DrawSpriteElems(FxSystem *system, int drawTime, const FxReflectP
 
 void __cdecl FX_DrawTrailsForEffect(FxSystem *system, FxEffect *effect, int drawTime, const FxReflectParams *reflect)
 {
+    unsigned __int16 trailHandle = effect->firstTrailHandle;
+    if ( trailHandle == 0xFFFF )
+        return;
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
-    if (!FX_SplitGuestEffectVisible(system, effect))
+    if (!FX_SplitGuestEffectVisibleFast(system, effect))
         return;
 #endif
+    FxDrawState drawState;
+    FxTrail *trail;
 
-    FxDrawState drawState; // [esp+0h] [ebp-F0h] BYREF
-    unsigned __int16 trailHandle; // [esp+E8h] [ebp-8h]
-    FxTrail *trail; // [esp+ECh] [ebp-4h]
-
-    memset(&drawState, 0, sizeof(drawState));
     drawState.system = system;
     drawState.effect = effect;
     drawState.msecDraw = drawTime;
     drawState.region = FX_RegionForReflect(reflect);
     drawState.reflect = *reflect;
-    drawState.elem = 0;
-    for ( trailHandle = drawState.effect->firstTrailHandle; trailHandle != 0xFFFF; trailHandle = trail->nextTrailHandle )
+    drawState.elemDef = nullptr;
+    drawState.elem = nullptr;
+    t_fxDrawOrientCache.effect = effect;
+    t_fxDrawOrientCache.hasSpawn = false;
+    t_fxDrawOrientCache.hasNow = false;
+    FX_GetDrawExposureScale(system);
+    for ( ; trailHandle != 0xFFFF; trailHandle = trail->nextTrailHandle )
     {
         trail = (FxTrail *)FX_TrailFromHandle(system, trailHandle);
         FX_DrawTrail(system, &drawState, trail);
     }
+    t_fxDrawOrientCache.effect = nullptr;
 }
 
 FxPool<FxTrail,FxTrail> *__cdecl FX_TrailFromHandle(FxSystem *system, unsigned __int16 handle)
@@ -2001,8 +2034,8 @@ void __cdecl FX_DrawTrail(FxSystem *system, FxDrawState *draw, FxTrail *trail)
                             draw->region);
                         sprite->indexCount = 0;
                     }
-                    curSegment = 0;
-                    while ( curSegment < exactSegmentCount - 1 && R_ReserveCodeMeshIndices(indicesToReserve, &reservedIndices) )
+                    const int segPairs = exactSegmentCount - 1;
+                    if ( R_ReserveCodeMeshIndices(indicesToReserve * segPairs, &reservedIndices) )
                     {
                         if ( sprite->material != visuals.anonymous )
                         {
@@ -2010,10 +2043,30 @@ void __cdecl FX_DrawTrail(FxSystem *system, FxDrawState *draw, FxTrail *trail)
                             sprite->material = visuals.material;
                             sprite->indices = reservedIndices;
                         }
-                        sprite->indexCount += indicesToReserve;
-                        FX_GenTrail_IndsForSegment(draw, reservedBaseVertex, reservedIndices);
-                        ++curSegment;
-                        reservedBaseVertex += vertsPerSegment;
+                        sprite->indexCount += indicesToReserve * segPairs;
+                        for ( curSegment = 0; curSegment < segPairs; ++curSegment )
+                        {
+                            FX_GenTrail_IndsForSegment(draw, reservedBaseVertex, reservedIndices);
+                            reservedBaseVertex += vertsPerSegment;
+                            reservedIndices += (indicesToReserve >> 1);
+                        }
+                    }
+                    else
+                    {
+                        curSegment = 0;
+                        while ( curSegment < segPairs && R_ReserveCodeMeshIndices(indicesToReserve, &reservedIndices) )
+                        {
+                            if ( sprite->material != visuals.anonymous )
+                            {
+                                sprite->name = draw->effect->def->name;
+                                sprite->material = visuals.material;
+                                sprite->indices = reservedIndices;
+                            }
+                            sprite->indexCount += indicesToReserve;
+                            FX_GenTrail_IndsForSegment(draw, reservedBaseVertex, reservedIndices);
+                            ++curSegment;
+                            reservedBaseVertex += vertsPerSegment;
+                        }
                     }
                 }
             }
@@ -2029,7 +2082,7 @@ void __cdecl FX_TrailElem_UncompressBasis(const char (*inBasis)[3], float (*basi
     for ( basisVecIter = 0; basisVecIter != 2; ++basisVecIter )
     {
         for ( dimIter = 0; dimIter != 3; ++dimIter )
-            (*basis)[3 * basisVecIter + dimIter] = (float)(*inBasis)[3 * basisVecIter + dimIter] * 0.0078740157;
+            (*basis)[3 * basisVecIter + dimIter] = (float)(*inBasis)[3 * basisVecIter + dimIter] * 0.0078740157f;
     }
 }
 
@@ -2174,8 +2227,16 @@ void __cdecl FX_GenTrail_VertsForSegment(const FxTrailSegmentDrawState *segmentD
         __debugbreak();
     }
     rotation = segmentDrawState->rotation;
-    cosRot = cos(rotation);
-    sinRot = sin(rotation);
+    if ( rotation == 0.0f )
+    {
+        cosRot = 1.0f;
+        sinRot = 0.0f;
+    }
+    else
+    {
+        cosRot = cosf(rotation);
+        sinRot = sinf(rotation);
+    }
     left = (float)(cosRot * segmentDrawState->basis[0][0]) + (float)(sinRot * segmentDrawState->basis[1][0]);
     left_4 = (float)(cosRot * segmentDrawState->basis[0][1]) + (float)(sinRot * segmentDrawState->basis[1][1]);
     left_8 = (float)(cosRot * segmentDrawState->basis[0][2]) + (float)(sinRot * segmentDrawState->basis[1][2]);
@@ -2183,6 +2244,13 @@ void __cdecl FX_GenTrail_VertsForSegment(const FxTrailSegmentDrawState *segmentD
     up_4 = (float)(sinRot * segmentDrawState->basis[0][1]) + (float)((-(cosRot)) * segmentDrawState->basis[1][1]);
     up_8 = (float)(sinRot * segmentDrawState->basis[0][2]) + (float)((-(cosRot)) * segmentDrawState->basis[1][2]);
     uCoord = segmentDrawState->uCoord;
+    if ( (int)((2 * LODWORD(uCoord)) ^ 0x80000000) >> 14 < 0x3FFF )
+        v9 = (int)((2 * LODWORD(uCoord)) ^ 0x80000000) >> 14;
+    else
+        v9 = 0x3FFF;
+    v3 = (v9 > -16384) ? v9 : -16384;
+    const unsigned int packedUHigh = (unsigned int)((v3 & 0x3FFF) | ((SLODWORD(uCoord) >> 16) & 0xC000)) << 16;
+    const unsigned int packedColor = *(const unsigned int *)segmentDrawState->color;
     vertCount = trailDef->vertCount;
     for ( vertIter = 0; vertIter != vertCount; ++vertIter )
     {
@@ -2191,31 +2259,19 @@ void __cdecl FX_GenTrail_VertsForSegment(const FxTrailSegmentDrawState *segmentD
         remoteVerts->xyz[0] = (float)((float)(v10 * left) + segmentDrawState->posWorld[0]) + (float)(v11 * up);
         remoteVerts->xyz[1] = (float)((float)(v10 * left_4) + segmentDrawState->posWorld[1]) + (float)(v11 * up_4);
         remoteVerts->xyz[2] = (float)((float)(v10 * left_8) + segmentDrawState->posWorld[2]) + (float)(v11 * up_8);
-        remoteVerts->color.packed = *(unsigned int *)segmentDrawState->color;
-        if ( (int)((2 * LODWORD(uCoord)) ^ 0x80000000) >> 14 < 0x3FFF )
-            v9 = (int)((2 * LODWORD(uCoord)) ^ 0x80000000) >> 14;
-        else
-            v9 = 0x3FFF;
-        if ( v9 > -16384 )
-            v3 = v9;
-        else
-            v3 = -16384;
+        remoteVerts->color.packed = packedColor;
         texCoord_low = LODWORD(trailDef->vertsEA[vertIter].texCoord);
         if ( (int)((2 * texCoord_low) ^ 0x80000000) >> 14 < 0x3FFF )
             v7 = (int)((2 * texCoord_low) ^ 0x80000000) >> 14;
         else
             v7 = 0x3FFF;
-        if ( v7 > -16384 )
-            v2 = v7;
-        else
-            v2 = -16384;
-        remoteVerts->texCoord.packed = (v2 & 0x3FFF | (texCoord_low >> 16) & 0xC000)
-                                                                 + ((v3 & 0x3FFF | (SLODWORD(uCoord) >> 16) & 0xC000) << 16);
+        v2 = (v7 > -16384) ? v7 : -16384;
+        remoteVerts->texCoord.packed = ((unsigned int)(v2 & 0x3FFF) | ((texCoord_low >> 16) & 0xC000u)) + packedUHigh;
         v6 = trailDef->vertsEA[vertIter].normal[0];
         v5 = trailDef->vertsEA[vertIter].normal[1];
-        v4.array[0] = (int)(float)((float)((float)((float)(v5 * up) + (float)(v6 * left)) * 127.0) + 127.5);
-        v4.array[1] = (int)(float)((float)((float)((float)(v5 * up_4) + (float)(v6 * left_4)) * 127.0) + 127.5);
-        v4.array[2] = (int)(float)((float)((float)((float)(v5 * up_8) + (float)(v6 * left_8)) * 127.0) + 127.5);
+        v4.array[0] = (unsigned __int8)(int)((v5 * up + v6 * left) * 127.0f + 127.5f);
+        v4.array[1] = (unsigned __int8)(int)((v5 * up_4 + v6 * left_4) * 127.0f + 127.5f);
+        v4.array[2] = (unsigned __int8)(int)((v5 * up_8 + v6 * left_8) * 127.0f + 127.5f);
         v4.array[3] = 63;
         remoteVerts->normal = v4;
         remoteVerts->tangent.packed = 1065320446;
@@ -2225,57 +2281,73 @@ void __cdecl FX_GenTrail_VertsForSegment(const FxTrailSegmentDrawState *segmentD
 
 void __cdecl FX_DrawSpriteEffect(FxSystem *system, FxEffect *effect, int drawTime, const FxReflectParams *reflect)
 {
+    unsigned __int16 elemHandle = effect->firstElemHandle[0];
+    if ( elemHandle == 0xFFFF )
+        return;
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
-    if (!FX_SplitGuestEffectVisible(system, effect))
+    if (!FX_SplitGuestEffectVisibleFast(system, effect))
         return;
 #endif
+    const FxElemDef *elemDef;
+    FxDrawState drawState;
+    const FxElemDef *elemDefs;
+    FxElem *elem;
+    int count = 0;
 
-    unsigned __int16 elemHandle; // [esp+8h] [ebp-F8h]
-    const FxElemDef *elemDef; // [esp+Ch] [ebp-F4h]
-    FxDrawState drawState; // [esp+10h] [ebp-F0h] BYREF
-    const FxElemDef *elemDefs; // [esp+F4h] [ebp-Ch]
-    FxElem *elem; // [esp+F8h] [ebp-8h]
-    int count; // [esp+FCh] [ebp-4h]
-
-    count = 0;
-    memset(&drawState, 0, sizeof(drawState));
     drawState.effect = effect;
     drawState.msecDraw = drawTime;
-    elemHandle = effect->firstElemHandle[0];
-    if ( elemHandle != 0xFFFF )
+    drawState.system = system;
+    drawState.region = FX_RegionForReflect(reflect);
+    drawState.reflect = *reflect;
+    drawState.elemDef = nullptr;
+    drawState.elem = nullptr;
+    t_fxDrawOrientCache.effect = effect;
+    t_fxDrawOrientCache.hasSpawn = false;
+    t_fxDrawOrientCache.hasNow = false;
+    FX_GetDrawExposureScale(system);
+    elemDefs = drawState.effect->def->elemDefsEA;
+    const unsigned int maxDefCount = drawState.effect->def->elemDefCountOneShot
+        + drawState.effect->def->elemDefCountLooping
+        + drawState.effect->def->elemDefCountEmission;
+    while ( elemHandle != 0xFFFF )
     {
-        drawState.system = system;
-        drawState.region = FX_RegionForReflect(reflect);
-        drawState.reflect = *reflect;
-        elemDefs = drawState.effect->def->elemDefsEA;
-        while ( elemHandle != 0xFFFF )
+        elem = (FxElem *)FX_ElemFromHandle(system, elemHandle);
+        if ( count > 2048 )
         {
-            elem = (FxElem *)FX_ElemFromHandle(system, elemHandle);
-            if ( count > 2048 )
-            {
-                if ( !Assert_MyHandler(
-                                "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_draw.cpp",
-                                1854,
-                                0,
-                                "Loop in element list") )
-                    __debugbreak();
-                return;
-            }
-            if ( elem->defIndex >= drawState.effect->def->elemDefCountOneShot
-                                                     + drawState.effect->def->elemDefCountLooping
-                                                     + drawState.effect->def->elemDefCountEmission )
-                return;
-            if ( elemHandle == *(unsigned __int16 *)&elem[1].defIndex )
-                return;
-            elemDef = &elemDefs[elem->defIndex];
-            if ( elemDef->elemType > 5u )
-                return;
-            ++count;
-            if ( elemDef->visualCount && (elemDef->flags >= 0 || cg_blood->current.enabled && CG_IsMature()) )
-                FX_DrawElement(system, elemDef, elem, &drawState);
-            elemHandle = *(_WORD *)&elem[1].defIndex;
+#ifndef NDEBUG
+            if ( !Assert_MyHandler(
+                            "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_draw.cpp",
+                            1854,
+                            0,
+                            "Loop in element list") )
+                __debugbreak();
+#endif
+            t_fxDrawOrientCache.effect = nullptr;
+            return;
         }
+        if ( elem->defIndex >= maxDefCount )
+        {
+            t_fxDrawOrientCache.effect = nullptr;
+            return;
+        }
+        const unsigned __int16 nextHandle = *(unsigned __int16 *)&elem[1].defIndex;
+        if ( elemHandle == nextHandle )
+        {
+            t_fxDrawOrientCache.effect = nullptr;
+            return;
+        }
+        elemDef = &elemDefs[elem->defIndex];
+        if ( elemDef->elemType > 5u )
+        {
+            t_fxDrawOrientCache.effect = nullptr;
+            return;
+        }
+        ++count;
+        if ( elemDef->visualCount && (elemDef->flags >= 0 || (cg_blood->current.enabled && CG_IsMature())) )
+            FX_DrawElement(system, elemDef, elem, &drawState);
+        elemHandle = nextHandle;
     }
+    t_fxDrawOrientCache.effect = nullptr;
 }
 
 void __cdecl FX_GenerateVerts(FxGenerateVertsCmd *cmd)
@@ -2410,57 +2482,64 @@ void __cdecl FX_FillGenerateVertsCmd(int localClientNum, FxGenerateVertsCmd *cmd
 
 void __cdecl FX_EvaluateDistanceFade(FxDrawState *draw)
 {
-    float v1; // [esp+10h] [ebp-3Ch]
-    float v2; // [esp+18h] [ebp-34h]
-    float v3; // [esp+1Ch] [ebp-30h]
-    float v4; // [esp+24h] [ebp-28h]
-    float v5; // [esp+28h] [ebp-24h]
-    const FxElemDef *def; // [esp+3Ch] [ebp-10h]
-    float dist; // [esp+40h] [ebp-Ch]
-    float fadeInFrac; // [esp+44h] [ebp-8h]
-    float fadeOutFrac; // [esp+48h] [ebp-4h]
-
-    def = draw->elemDef;
-    if ( def->fadeInRange.amplitude != 0.0 || def->fadeOutRange.amplitude != 0.0 )
+    const FxElemDef *const def = draw->elemDef;
+    const float inAmp = def->fadeInRange.amplitude;
+    const float outAmp = def->fadeOutRange.amplitude;
+    if ( inAmp != 0.0f || outAmp != 0.0f )
     {
-        fadeInFrac = 1.0f;
-        fadeOutFrac = 1.0f;
-        dist = Vec3Distance(draw->camera->origin, draw->posWorld);
-        if ( def->fadeInRange.amplitude != 0.0 )
+        const float dx = draw->camera->origin[0] - draw->posWorld[0];
+        const float dy = draw->camera->origin[1] - draw->posWorld[1];
+        const float dz = draw->camera->origin[2] - draw->posWorld[2];
+        const float distSq = dx * dx + dy * dy + dz * dz;
+        // Fast distSq early-outs skip sqrtf whenever particle is fully faded out (0) or fully opaque (255).
+        if ( inAmp > 0.0f )
         {
-            v4 = dist - def->fadeInRange.base;
-            v5 = 0.0f;
-            if ( v4 >= 0.0 )
+            const float inEnd = def->fadeInRange.base + inAmp;
+            if ( inEnd >= 0.0f && distSq >= inEnd * inEnd )
             {
-                if ( def->fadeInRange.amplitude > v4 )
-                    v5 = 1.0 - (float)(v4 / def->fadeInRange.amplitude);
+                draw->preVisState.distanceFade = 0;
+                return;
             }
-            else
-            {
-                v5 = 1.0f;
-            }
-            fadeInFrac = v5;
         }
-        if ( def->fadeOutRange.amplitude != 0.0 )
+        if ( outAmp > 0.0f )
         {
-            v2 = dist - def->fadeOutRange.base;
-            v3 = 0.0f;
-            if ( v2 >= 0.0 )
+            const float outBase = def->fadeOutRange.base;
+            if ( outBase > 0.0f && distSq <= outBase * outBase )
             {
-                if ( def->fadeOutRange.amplitude > v2 )
-                    v3 = 1.0 - (float)(v2 / def->fadeOutRange.amplitude);
+                draw->preVisState.distanceFade = 0;
+                return;
             }
+        }
+        const bool inFull = (inAmp == 0.0f) || (inAmp > 0.0f && def->fadeInRange.base > 0.0f && distSq <= def->fadeInRange.base * def->fadeInRange.base);
+        const bool outFull = (outAmp == 0.0f) || (outAmp > 0.0f && (def->fadeOutRange.base + outAmp) >= 0.0f && distSq >= (def->fadeOutRange.base + outAmp) * (def->fadeOutRange.base + outAmp));
+        if ( inFull && outFull )
+        {
+            draw->preVisState.distanceFade = 255;
+            return;
+        }
+        const float dist = sqrtf(distSq);
+        float fadeInFrac = 1.0f;
+        float fadeOutFrac = 1.0f;
+        if ( inAmp != 0.0f )
+        {
+            const float v4 = dist - def->fadeInRange.base;
+            if ( v4 >= 0.0f )
+                fadeInFrac = (inAmp > v4) ? (1.0f - v4 / inAmp) : 0.0f;
             else
-            {
+                fadeInFrac = 1.0f;
+        }
+        if ( outAmp != 0.0f )
+        {
+            const float v2 = dist - def->fadeOutRange.base;
+            float v3;
+            if ( v2 >= 0.0f )
+                v3 = (outAmp > v2) ? (1.0f - v2 / outAmp) : 0.0f;
+            else
                 v3 = 1.0f;
-            }
-            fadeOutFrac = 1.0 - v3;
+            fadeOutFrac = 1.0f - v3;
         }
-        if ( (float)(fadeOutFrac - fadeInFrac) < 0.0 )
-            v1 = fadeOutFrac;
-        else
-            v1 = fadeInFrac;
-        draw->preVisState.distanceFade = (__int64)(v1 * 255.0 + 0.5);
+        const float v1 = (fadeOutFrac < fadeInFrac) ? fadeOutFrac : fadeInFrac;
+        draw->preVisState.distanceFade = (int)(v1 * 255.0f + 0.5f);
     }
 }
 

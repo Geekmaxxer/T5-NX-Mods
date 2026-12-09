@@ -82,6 +82,9 @@ gentity_s *__cdecl G_Find(gentity_s *from, int fieldofs, unsigned __int16 match)
 void __cdecl G_InitGentity(gentity_s *e);
 void __cdecl G_PrintEntities();
 gentity_s *__cdecl G_Spawn();
+#ifdef KISAK_SP
+bool G_HasEntitySlots_SP(unsigned count);
+#endif
 bool __cdecl G_MaySpawnEntity(gentity_s *e);
 gentity_s *__cdecl G_SpawnPlayerClone();
 gentity_s *__cdecl G_SpawnActorClone();
@@ -122,6 +125,7 @@ void __cdecl G_SetAngle(gentity_s *ent, const float *angle);
 void __cdecl G_SetConstString(unsigned __int16 *to, char *from);
 const char *__cdecl G_GetEntityTypeName(const gentity_s *ent);
 void __cdecl G_srand(unsigned int seed);
+unsigned int G_GetRandomSeed();
 int __cdecl G_rand();
 double __cdecl G_flrand(float min, float max);
 int __cdecl G_irand(int min, int max);

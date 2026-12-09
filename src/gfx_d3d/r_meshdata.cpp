@@ -40,59 +40,15 @@ char __cdecl R_ReserveMeshIndices(GfxMeshData *mesh, int indexCount, r_double_in
 {
     unsigned int usedCodeMeshIndexCount; // [esp+0h] [ebp-4h]
 
-    if ( indexCount < 0
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp",
-                    65,
-                    0,
-                    "%s\n\t(indexCount) = %i",
-                    "(indexCount >= 0)",
-                    indexCount) )
-    {
-        __debugbreak();
-    }
-    if ( (indexCount & 1) != 0
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp",
-                    66,
-                    0,
-                    "%s\n\t(indexCount) = %i",
-                    "(!(indexCount & 1))",
-                    indexCount) )
-    {
-        __debugbreak();
-    }
-    if ( !indicesOut
-        && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp", 67, 0, "%s", "indicesOut") )
-    {
-        __debugbreak();
-    }
-    if ( mesh->indexCount > mesh->totalIndexCount
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp",
-                    68,
-                    0,
-                    "%s",
-                    "mesh->indexCount <= mesh->totalIndexCount") )
-    {
-        __debugbreak();
-    }
+    iassert(indexCount >= 0);
+    iassert(!(indexCount & 1));
+    iassert(indicesOut);
+    iassert(mesh->indexCount <= mesh->totalIndexCount);
     usedCodeMeshIndexCount = mesh->indexCount;
     if ( indexCount + usedCodeMeshIndexCount > mesh->totalIndexCount )
         return 0;
     mesh->indexCount = indexCount + usedCodeMeshIndexCount;
     *indicesOut = (r_double_index_t *)&mesh->indices[usedCodeMeshIndexCount];
-    if ( ((unsigned int)*indicesOut & 3) != 0
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp",
-                    84,
-                    0,
-                    "%s\n\t((uint)(*indicesOut)) = %i",
-                    "(!((uint)(*indicesOut) & 3))",
-                    *indicesOut) )
-    {
-        __debugbreak();
-    }
     return 1;
 }
 
@@ -101,30 +57,19 @@ char __cdecl R_ReserveMeshVerts(GfxMeshData *mesh, int vertCount, unsigned __int
     GfxVertexBufferState *codeMeshVb; // [esp+4h] [ebp-Ch]
     unsigned int usedCodeMeshVertBytes; // [esp+8h] [ebp-8h]
 
-    if ( vertCount < 0
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp",
-                    96,
-                    0,
-                    "%s\n\t(vertCount) = %i",
-                    "(vertCount >= 0)",
-                    vertCount) )
-    {
-        __debugbreak();
-    }
-    if ( !baseVertex
-        && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_meshdata.cpp", 97, 0, "%s", "baseVertex") )
-    {
-        __debugbreak();
-    }
+    iassert(vertCount >= 0);
+    iassert(baseVertex);
     codeMeshVb = &mesh->vb;
     if ( !mesh->vb.verts )
         return 0;
     usedCodeMeshVertBytes = codeMeshVb->used;
-    codeMeshVb->used += mesh->vertSize * vertCount;
-    if ( mesh->vb.used > mesh->vb.total )
+    const unsigned int vertSize = mesh->vertSize;
+    const unsigned int nextUsed = usedCodeMeshVertBytes + vertSize * (unsigned int)vertCount;
+    codeMeshVb->used = nextUsed;
+    if ( nextUsed > (unsigned int)mesh->vb.total )
         return 0;
-    *baseVertex = usedCodeMeshVertBytes / mesh->vertSize;
+    *baseVertex = (vertSize == 32u) ? (unsigned __int16)(usedCodeMeshVertBytes >> 5)
+                                    : (unsigned __int16)(usedCodeMeshVertBytes / vertSize);
     return 1;
 }
 
@@ -193,6 +138,7 @@ void __cdecl R_SetQuadMeshData(
     {
         __debugbreak();
     }
+    mesh->vb.used = 0;
     R_BeginMeshVerts(mesh);
     indices = (int *)mesh->indices;
     *indices = 3;
@@ -232,6 +178,41 @@ void __cdecl R_SetQuadMesh(
     R_SetQuadMeshData(&quadMesh->meshData, x, y, w, h, s0, t0, s1, t1, color);
 }
 
+static IDirect3DIndexBuffer9 *s_quadStaticIb = nullptr;
+
+void R_ShutdownQuadMeshStaticIb()
+{
+    if (s_quadStaticIb)
+    {
+        s_quadStaticIb->Release();
+        s_quadStaticIb = nullptr;
+    }
+}
+
+static IDirect3DIndexBuffer9 *R_GetQuadMeshStaticIb(IDirect3DDevice9 *device)
+{
+    if (!s_quadStaticIb && device)
+    {
+        IDirect3DIndexBuffer9 *ib = nullptr;
+        if (device->CreateIndexBuffer(12u, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib, nullptr) >= 0 && ib)
+        {
+            void *p = nullptr;
+            if (ib->Lock(0, 12u, &p, 0) >= 0 && p)
+            {
+                static const unsigned short kQuadIdx[6] = { 3, 0, 2, 2, 0, 1 };
+                memcpy(p, kQuadIdx, sizeof(kQuadIdx));
+                ib->Unlock();
+                s_quadStaticIb = ib;
+            }
+            else
+            {
+                ib->Release();
+            }
+        }
+    }
+    return s_quadStaticIb;
+}
+
 void __cdecl R_DrawQuadMesh(GfxCmdBufContext context, const Material *material, GfxMeshData *quadMesh)
 {
     GfxViewport viewport; // [esp+0h] [ebp-1Ch] BYREF
@@ -253,7 +234,19 @@ void __cdecl R_DrawQuadMesh(GfxCmdBufContext context, const Material *material, 
         R_SetMeshStream(context.state, quadMesh);
         args.vertexCount = 4;
         args.triCount = 2;
-        args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)quadMesh->indices, 2);
+        const unsigned int *qIdx = (const unsigned int *)quadMesh->indices;
+        IDirect3DIndexBuffer9 *staticIb = (qIdx && qIdx[0] == 3u && qIdx[1] == 131074u && qIdx[2] == 0x10000u)
+            ? R_GetQuadMeshStaticIb(context.state->prim.device) : nullptr;
+        if (staticIb)
+        {
+            if (context.state->prim.indexBuffer != staticIb)
+                R_ChangeIndices(&context.state->prim, staticIb);
+            args.baseIndex = 0;
+        }
+        else
+        {
+            args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)quadMesh->indices, 2);
+        }
         R_SetupPassPerObjectArgs(context);
         R_SetupPassPerPrimArgs(context);
         R_TrackPrims(&context.state->prim, GFX_PRIM_STATS_CODE);

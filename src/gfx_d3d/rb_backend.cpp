@@ -1,4 +1,5 @@
 #include "rb_backend.h"
+#include "r_screenshot.h"
 #ifdef NX_DXVK
 #include <nx/nx_saltynx.h>
 #endif
@@ -20,6 +21,7 @@
 #include <EffectsCore/fx_sprite.h>
 #include "r_draw_shadowablelight.h"
 #include "r_water_sim.h"
+#include "r_water.h"
 #include "r_ui3d.h"
 #include "r_wind.h"
 #include "r_shader_constant_set.h"
@@ -871,7 +873,16 @@ void __cdecl R_Resolve(GfxCmdBufContext context, GfxImage *image)
     iassert(image->height == gfxRenderTargets[context.state->renderTargetId].height);
     iassert(image != gfxRenderTargets[context.state->renderTargetId].image);
 
-    imageSurface = Image_GetSurface(image);
+    IDirect3DSurface9 *cachedSurface = nullptr;
+    for (unsigned int rtIdx = 0; rtIdx < R_RENDERTARGET_COUNT; ++rtIdx)
+    {
+        if (gfxRenderTargets[rtIdx].image == image && gfxRenderTargets[rtIdx].surface.color)
+        {
+            cachedSurface = gfxRenderTargets[rtIdx].surface.color;
+            break;
+        }
+    }
+    imageSurface = cachedSurface ? cachedSurface : Image_GetSurface(image);
     iassert(imageSurface);
 
     if (context.state->renderTargetId == 3 && r_reflectionProbeGenerate->current.enabled)
@@ -981,18 +992,21 @@ void __cdecl R_Resolve(GfxCmdBufContext context, GfxImage *image)
                 R_ErrorDescription(v10));
         }
     }
-    if (r_logFile && r_logFile->current.integer)
-        RB_LogPrint("imageSurface->Release()\n");
-    v8 = imageSurface->Release();
-    if (v8 < 0)
+    if (!cachedSurface)
     {
-        ++g_disableRendering;
-        v6 = R_ErrorDescription(v8);
-        Com_Error(
-            ERR_FATAL,
-            "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_backend.cpp (%i) imageSurface->Release() failed: %s\n",
-            1357,
-            v6);
+        if (r_logFile && r_logFile->current.integer)
+            RB_LogPrint("imageSurface->Release()\n");
+        v8 = imageSurface->Release();
+        if (v8 < 0)
+        {
+            ++g_disableRendering;
+            v6 = R_ErrorDescription(v8);
+            Com_Error(
+                ERR_FATAL,
+                "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_backend.cpp (%i) imageSurface->Release() failed: %s\n",
+                1357,
+                v6);
+        }
     }
 }
 
@@ -1001,6 +1015,13 @@ void __cdecl RB_StretchCompositeCmd(GfxRenderCommandExecState *execState)
   const GfxCmdStretchComposite *cmd; // [esp+2Ch] [ebp-4h]
 
   cmd = (const GfxCmdStretchComposite *)execState->cmd;
+#if defined(KISAK_NX) && defined(KISAK_SP)
+  if (cmd->image == R_ZMSaverThumbnailImage() && !cmd->image->texture.map)
+  {
+    execState->cmd = (char *)execState->cmd + cmd->header.byteCount;
+    return;
+  }
+#endif
   if ( tess.indexCount )
     RB_EndTessSurface();
   R_SetCodeImageTexture(&gfxCmdBufSourceState, 0x29u, cmd->image);
@@ -1040,18 +1061,16 @@ void __cdecl RB_StretchPicCmd(GfxRenderCommandExecState *execState)
 
     cmd = (const GfxCmdStretchPic *)execState->cmd;
 
-    // nx-port: this tested material->info.name by reading the command's word
-    // 1 as a pointer and dereferencing it as an unsigned int -- the x86 way of
-    // spelling `cmd->material->info.name != NULL`. On LP64 it compares only the
-    // low half of that name pointer, so a name whose low 32 bits happen to be
-    // zero takes the "noname" branch. The line below already names the field.
+    PROF_SCOPED("RB_StretchPicCmd");
+#ifdef TRACY_ENABLE
     if ( cmd->material->info.name )
         v1 = va("\"%s\"", cmd->material->info.name);
     else
         v1 = va("\"%s\"", "noname");
-
-    PROF_SCOPED("RB_StretchPicCmd");
     ZoneTextF("(%s)", v1);
+#else
+    (void)v1;
+#endif
 
     RB_DrawStretchPicW(
         cmd->material,
@@ -4644,9 +4663,17 @@ void __cdecl RB_DrawText2DCmd(GfxRenderCommandExecState *execState)
     const GfxCmdDrawText2D *cmd; // [esp+7Ch] [ebp-4h]
 
     cmd = (const GfxCmdDrawText2D *)execState->cmd;
-    v1 = cmd->rotation * 0.017453292;
-    cosAngle = cos(v1);
-    sinAngle = sin(v1);
+    if ( cmd->rotation == 0.0f )
+    {
+        cosAngle = 1.0f;
+        sinAngle = 0.0f;
+    }
+    else
+    {
+        v1 = cmd->rotation * 0.017453292f;
+        cosAngle = cosf(v1);
+        sinAngle = sinf(v1);
+    }
     PROF_SCOPED("RB_DrawText2DCmd");
     ZoneTextF("(%s)", cmd->text);
     DrawText2D(
@@ -4755,6 +4782,7 @@ void __cdecl RB_BeginFrame(GfxBackEndData *data)
         RB_UpdateBackEndDvarOptions();
         RB_PatchStaticModelCache();
         RB_PatchModelLighting(backEndData->modelLightingPatchList, backEndData->modelLightingPatchCount);
+        R_FlushPendingWaterUploads();
         
         iassert(dx.device);
         iassert(!dx.inScene);
@@ -4773,8 +4801,6 @@ void __cdecl RB_BeginFrame(GfxBackEndData *data)
                 5068,
                 v1);
         }
-        R_InitCmdBufSamplerState(&gfxCmdBufState);
-        R_Cinematic_UpdateFrame(0);
         tess.indexCount = 0;
         tess.vertexCount = 0;
     }
@@ -4794,6 +4820,26 @@ const GfxBackEndData *RB_PatchStaticModelCache()
     if ( backEndData->smcPatchCount )
     {
         handle = gfxBuf.smodelCacheVb;
+#ifdef NX_DXVK
+        unsigned char *baseData = (unsigned char *)R_LockVertexBuffer(handle, 0, 0, 0x1000u);
+        if ( baseData )
+        {
+            firstPatchVert = 0;
+            for ( patchIter = 0; patchIter < backEndData->smcPatchCount; ++patchIter )
+            {
+                cachedSurf = R_GetCachedSModelSurf(backEndData->smcPatchList[patchIter]);
+                vertCount = XModelGetStaticModelCacheVertCount(
+                    rgp.world->dpvs.smodelDrawInsts[cachedSurf->cachedSurf.smodelIndex].model,
+                    cachedSurf->cachedSurf.lodIndex);
+                Com_Memcpy(
+                    baseData + 32u * cachedSurf->cachedSurf.baseVertIndex,
+                    &backEndData->smcPatchVerts[firstPatchVert],
+                    32u * vertCount);
+                firstPatchVert += vertCount;
+            }
+            R_UnlockVertexBuffer(handle);
+        }
+#else
         firstPatchVert = 0;
         for ( patchIter = 0; ; ++patchIter )
         {
@@ -4807,6 +4853,7 @@ const GfxBackEndData *RB_PatchStaticModelCache()
             R_UnlockVertexBuffer(handle);
             firstPatchVert += vertCount;
         }
+#endif
     }
     return result;
 }
@@ -4881,6 +4928,9 @@ void RB_SwapBuffers()
             hr = 0;
         else
         {
+#if defined(KISAK_NX) && (defined(KISAK_SP) || defined(KISAK_NX_MENU_AUDIT))
+            RB_CaptureZMSaverAuditShot();
+#endif
             hr = dx.windows[dx.targetWindowIndex].swapChain->Present(0, 0, 0, 0, presentFlags);
 #ifdef NX_DXVK
             if (hr == D3D_OK)
@@ -4998,7 +5048,9 @@ void RB_SwapBuffers()
         Com_Error(ERR_FATAL, "Direct3DDevice9::Present failed: %s (%d)\n", R_ErrorDescription(hr), hr);
     }
 
+#ifndef KISAK_NX
     R_HW_InsertFence(&dx.swapFence[r_glob.backEndFrameCount % dx.gpuCount]);
+#endif
     gfxBuf.dynamicIndexBuffer->used = 0;
 }
 
@@ -5195,7 +5247,11 @@ void __cdecl RB_Draw3D()
                     __debugbreak();
                 }
                 viewInfoa = &data->viewInfo[v];
+#ifdef TRACY_ENABLE
                 Name = va("RB_Draw3D c=%d v=%d/%d", viewInfoa->localClientNum, v, data->viewInfoCount);
+#else
+                Name = "RB_Draw3D";
+#endif
 
                 {
                     PROF_SCOPED_RUNTIME_NAME(Name);
@@ -5206,7 +5262,11 @@ void __cdecl RB_Draw3D()
         }
         else
         {
+#ifdef TRACY_ENABLE
             v0 = va("RB_Draw3D c=%d v=%d/%d", viewInfo->localClientNum, data->viewInfoIndex, data->viewInfoCount);
+#else
+            v0 = "RB_Draw3D";
+#endif
             {
                 PROF_SCOPED_RUNTIME_NAME(v0);
                 RB_ResetStatTracking(data->viewInfoIndex);
@@ -5286,7 +5346,6 @@ void __cdecl RB_CallExecuteRenderCommands()
       RB_DrawPrimHistogramOverlay();
     if ( tess.indexCount )
       RB_EndTessSurface();
-    memcpy(gfxCmdBufState.refSamplerState, gfxCmdBufState.refSamplerState, sizeof(gfxCmdBufState));
     if ( gfxCmdBufState.prim.indexBuffer )
       R_ChangeIndices(&gfxCmdBufState.prim, 0);
     R_ClearAllStreamSources(&gfxCmdBufState.prim);
@@ -5324,9 +5383,11 @@ void __cdecl RB_CallExecuteRenderCommands()
     dx.inScene = 0;
     if ( !r_glob.isRenderingRemoteUpdate )
     {
+#ifndef KISAK_NX
       if ( dx.gpuSync )
         R_FinishGpuFence();
       else
+#endif
         dx.gpuSyncDelay = 0;
     }
   }
@@ -5346,13 +5407,16 @@ void __cdecl RB_UpdateDynamicBuffers(GfxBackEndData *backendData)
     unsigned __int8 *bufferc; // [esp+18h] [ebp-8h]
 
     PROF_SCOPED("RB_UpdateDynamicBuffers");
-    buffer = (unsigned __int8 *)R_LockVertexBuffer(
-                                                                backendData->skinnedCacheVb->buffer,
-                                                                0,
-                                                                backendData->skinnedCacheVb->used,
-                                                                0x2000u);
-    memcpy(buffer, backendData->skinnedCacheVb->verts, backendData->skinnedCacheVb->used);
-    R_UnlockVertexBuffer(backendData->skinnedCacheVb->buffer);
+    if ( backendData->skinnedCacheVb && backendData->skinnedCacheVb->buffer && backendData->skinnedCacheVb->used )
+    {
+        buffer = (unsigned __int8 *)R_LockVertexBuffer(
+                                                                    backendData->skinnedCacheVb->buffer,
+                                                                    0,
+                                                                    backendData->skinnedCacheVb->used,
+                                                                    0x2000u);
+        memcpy(buffer, backendData->skinnedCacheVb->verts, backendData->skinnedCacheVb->used);
+        R_UnlockVertexBuffer(backendData->skinnedCacheVb->buffer);
+    }
     if ( backendData->markMesh.vb.buffer && backendData->markMesh.vb.used )
     {
         if ( backendData->markMesh.vb.used >= backendData->markMesh.vb.total )
@@ -5392,6 +5456,28 @@ void __cdecl RB_UpdateDynamicBuffers(GfxBackEndData *backendData)
         bufferc = (unsigned __int8 *)R_LockIndexBuffer(backendData->preTessIb->buffer, 0, v2, 0x2000u);
         memcpy(bufferc, (unsigned __int8 *)backendData->preTessIb->indices, v2);
         R_UnlockIndexBuffer(backendData->preTessIb->buffer);
+    }
+    g_codeMeshIbCount = 0;
+    if ( g_codeMeshIb && backendData->codeMeshPtr && backendData->codeMeshPtr->indices && backendData->codeMeshPtr->indexCount > 0 )
+    {
+        unsigned int count = (unsigned int)backendData->codeMeshPtr->indexCount;
+        if ( count > 61440u )
+            count = 61440u;
+        void *ibPtr = R_LockIndexBuffer(g_codeMeshIb, 0, 2u * count, 0x2000u);
+        memcpy(ibPtr, backendData->codeMeshPtr->indices, 2u * count);
+        R_UnlockIndexBuffer(g_codeMeshIb);
+        g_codeMeshIbCount = count;
+    }
+    g_markMeshIbCount = 0;
+    if ( g_markMeshIb && backendData->markMesh.indices && backendData->markMesh.indexCount > 0 )
+    {
+        unsigned int count = (unsigned int)backendData->markMesh.indexCount;
+        if ( count > 9216u )
+            count = 9216u;
+        void *ibPtr = R_LockIndexBuffer(g_markMeshIb, 0, 2u * count, 0x2000u);
+        memcpy(ibPtr, backendData->markMesh.indices, 2u * count);
+        R_UnlockIndexBuffer(g_markMeshIb);
+        g_markMeshIbCount = count;
     }
     *backendData->dynamicBufferCurrentFrame = 0;
 }
@@ -5581,7 +5667,13 @@ void __cdecl RB_RenderCommandFrame(const GfxBackEndData *data)
         viewInfoIdx = data->viewInfoIndex;
         clientNum = data->viewInfo[viewInfoIdx].localClientNum;
     }
+#ifdef TRACY_ENABLE
     Name = va("exec cmds c=%d v=%d", clientNum, viewInfoIdx);
+#else
+    Name = "exec cmds";
+    (void)clientNum;
+    (void)viewInfoIdx;
+#endif
 
     {
         PROF_SCOPED_RUNTIME_NAME(Name);

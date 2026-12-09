@@ -936,6 +936,7 @@ void __cdecl Scr_PlayerLastStand(
                 float *vDir,
                 hitLocation_t hitLoc,
                 int psTimeOffset);
+void __cdecl G_SetPlayerLastStandVision_SP(gentity_s *ent, const char *name, int duration);
 void __cdecl Scr_VoteCalled(gentity_s *self, char *command, char *param1, char *param2);
 void __cdecl Scr_PlayerVote(gentity_s *self, char *option);
 void __cdecl GScr_Shutdown();

@@ -70,7 +70,7 @@ struct __declspec(align(8)) gjk_entity_info_t // sizeof=0x50
         ET_CENT = 0x1,
         ET_DENT = 0x2,
         ET_GLASS = 0x3,
-        ET_NONE = 0x4,
+        ET_NO_ENTITY = 0x4,
     };
     phys_mat44 m_mat;
     gjk_entity_info_t::ENTITY_TYPE m_ent_type;
@@ -89,7 +89,7 @@ struct __declspec(align(8)) gjk_entity_info_t // sizeof=0x50
 
     const void *get_ent()
     {
-        iassert(m_ent_type != ET_NONE && m_ent != NULL);
+        iassert(m_ent_type != ET_NO_ENTITY && m_ent != NULL);
         return this->m_ent;
     }
 

@@ -45,14 +45,18 @@ void __cdecl DObjCalcSkel(DObj *obj, int *partBits)
 
     PROF_SCOPED("DObjCalcSkel");
 
+#ifndef NDEBUG
     if ( !obj && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp", 530, 0, "%s", "obj") )
         __debugbreak();
+#endif
     skel = &obj->skel;
+#ifndef NDEBUG
     if ( obj == (DObj *)-20
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp", 533, 0, "%s", "skel") )
     {
         __debugbreak();
     }
+#endif
     bFinished = 1;
     for ( i = 0; i < 5; ++i )
     {
@@ -67,6 +71,7 @@ void __cdecl DObjCalcSkel(DObj *obj, int *partBits)
     else
     {
         DObjCalcAnim(obj, partBits);
+#ifndef NDEBUG
         if ( !obj->duplicateParts
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp",
@@ -77,6 +82,7 @@ void __cdecl DObjCalcSkel(DObj *obj, int *partBits)
         {
             __debugbreak();
         }
+#endif
         savedDuplicatePartBits = (const int *)SL_ConvertToString(obj->duplicateParts, SCRIPTINSTANCE_SERVER);
         duplicateParts = (const unsigned __int8 *)(savedDuplicatePartBits + 5);
         GetControlAndDuplicatePartBits(obj, partBits, ignorePartBits, savedDuplicatePartBits, calcPartBits, controlPartBits);
@@ -96,7 +102,8 @@ void __cdecl DObjCalcSkel(DObj *obj, int *partBits)
             modelParent = modelParents[j];
             pos = CalcSkelDuplicateBones(model, skel, boneIndex, pos);
             bDoneIK = 0;
-            if ( !j && IKImport_IsIKEntity((unsigned __int8 *)obj) && !DobjHasAnyPartBits(controlPartBits) )
+            const bool isIkEnt = !j && IKImport_IsIKEntity((unsigned __int8 *)obj);
+            if ( isIkEnt && !DobjHasAnyPartBits(controlPartBits) )
             {
                 IK_UpdateEntity(obj->entnum - 1, (unsigned __int8 *)obj, 1, calcPartBitsArchive);
                 bDoneIK = 1;
@@ -106,10 +113,11 @@ void __cdecl DObjCalcSkel(DObj *obj, int *partBits)
             else
                 CalcSkelRootBonesWithParent(model, skel, boneIndex, modelParent, calcPartBits, controlPartBits);
             CalcSkelNonRootBones(model, skel, boneIndex + model->numRootBones, calcPartBits, controlPartBits);
-            if ( !j && IKImport_IsIKEntity((unsigned __int8 *)obj) && !bDoneIK )
+            if ( isIkEnt && !bDoneIK )
                 IK_UpdateEntity(obj->entnum - 1, (unsigned __int8 *)obj, 0, calcPartBitsArchive);
             boneIndex += model->numBones;
         }
+#ifndef NDEBUG
         if ( *pos && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp", 693, 0, "%s", "!(*pos)") )
             __debugbreak();
         for ( boneIndexa = 0; boneIndexa < obj->numBones; ++boneIndexa )
@@ -145,6 +153,7 @@ void __cdecl DObjCalcSkel(DObj *obj, int *partBits)
                 }
             }
         }
+#endif
     }
 }
 
@@ -163,16 +172,19 @@ void __cdecl GetControlAndDuplicatePartBits(
     unsigned int boneIndexLow; // [esp+14h] [ebp-4h]
 
     skel = (DSkel*)&obj->skel;
+#ifndef NDEBUG
     if ( obj == (const DObj *)-20
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp", 60, 0, "%s", "skel") )
     {
         __debugbreak();
     }
+#endif
     for ( i = 0; i < 5; ++i )
     {
         skel->partBits.skel[i] |= partBits[i];
         controlPartBits[i] = skel->partBits.control[i];
         calcPartBits[i] = ~(savedDuplicatePartBits[i] | ignorePartBits[i]);
+#ifndef NDEBUG
         if ( (savedDuplicatePartBits[i] & controlPartBits[i]) != 0 )
         {
             DObjDumpInfo(obj);
@@ -189,6 +201,7 @@ void __cdecl GetControlAndDuplicatePartBits(
             if ( !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp", 86, 0, v6) )
                 __debugbreak();
         }
+#endif
     }
 }
 
@@ -211,6 +224,7 @@ const unsigned __int8 *__cdecl CalcSkelDuplicateBones(
         if ( boneIndex >= maxBoneIndex )
             break;
         parentIndex = pos[1] - 1;
+#ifndef NDEBUG
         if ( parentIndex >= boneIndex
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp",
@@ -221,6 +235,7 @@ const unsigned __int8 *__cdecl CalcSkelDuplicateBones(
         {
             __debugbreak();
         }
+#endif
         memcpy(&mat[boneIndex], &mat[parentIndex], sizeof(DObjAnimMat));
         pos += 2;
     }
@@ -258,32 +273,39 @@ void __cdecl CalcSkelRootBonesNoParentOrDuplicate(
             v6 = 32;
         else
             v6 = maxBoneIndex;
-        while ( 1 )
+        while ( bits )
         {
+#if defined(__GNUC__) || defined(__clang__)
+            boneIndexLow = __builtin_clz(bits);
+#else
             if (!_BitScanReverse(&v5, bits))
                 v5 = 63;// `CountLeadingZeros'::`2': : notFound;
             boneIndexLow = v5 ^ 0x1F;
-            if ( (v5 ^ 0x1F) >= v6 )
+#endif
+            if ( boneIndexLow >= v6 )
                 break;
             boneIndex = boneIndexLow + 32 * boneIndexHigh;
+#ifndef NDEBUG
             if ( ((0x80000000 >> boneIndexLow) & bits) == 0
                 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp", 182, 0, "%s", "bits & boneBit") )
             {
                 __debugbreak();
             }
+#endif
             bits &= ~(0x80000000 >> boneIndexLow);
             calcPartBits[boneIndexHigh] = bits;
             v = mat[boneIndex].quat;
             v8 = Vec4LengthSq(v);
-            if ( v8 == 0.0 )
+            if ( v8 == 0.0f )
             {
                 v[3] = 1.0f;
                 v[7] = 2.0f;
             }
             else
             {
-                v[7] = 2.0 / v8;
+                v[7] = 2.0f / v8;
             }
+#ifndef NDEBUG
             if ( ((LODWORD(mat[boneIndex].quat[0]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(mat[boneIndex].quat[1]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(mat[boneIndex].quat[2]) & 0x7F800000) == 0x7F800000
@@ -310,6 +332,7 @@ void __cdecl CalcSkelRootBonesNoParentOrDuplicate(
             {
                 __debugbreak();
             }
+#endif
         }
         ++boneIndexHigh;
         maxBoneIndex -= 32;
@@ -352,22 +375,29 @@ void __cdecl CalcSkelRootBonesWithParent(
             v8 = 32;
         else
             v8 = maxBoneIndex;
-        while ( 1 )
+        while ( bits )
         {
+#if defined(__GNUC__) || defined(__clang__)
+            boneIndexLow = (unsigned int)__builtin_clz((unsigned int)bits);
+#else
             if (!_BitScanReverse(&v7, bits))
                 v7 = 63;// `CountLeadingZeros'::`2': : notFound;
             boneIndexLow = v7 ^ 0x1F;
-            if ( (v7 ^ 0x1Fu) >= v8 )
+#endif
+            if ( boneIndexLow >= v8 )
                 break;
             boneIndex = boneIndexLow + 32 * boneIndexHigh;
             boneBit = 0x80000000 >> boneIndexLow;
+#ifndef NDEBUG
             if ( ((0x80000000 >> boneIndexLow) & bits) == 0
                 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp", 258, 0, "%s", "bits & boneBit") )
             {
                 __debugbreak();
             }
+#endif
             bits &= ~boneBit;
             calcPartBits[boneIndexHigh] = bits;
+#ifndef NDEBUG
             if ( modelParent >= boneIndex
                 && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp",
@@ -408,9 +438,11 @@ void __cdecl CalcSkelRootBonesWithParent(
             {
                 __debugbreak();
             }
+#endif
             childMat = &skel->mat[boneIndex];
             if ( (boneBit & controlPartBits[boneIndexHigh]) != 0 )
             {
+#ifndef NDEBUG
                 if ( skel->partBits.skel[0] >= 0
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp",
@@ -431,6 +463,7 @@ void __cdecl CalcSkelRootBonesWithParent(
                 {
                     __debugbreak();
                 }
+#endif
                 QuatMultiplyReverseInverse(mat->quat, parentMat->quat, quat);
                 QuatMultiplyReverseEquals(quat, childMat->quat);
                 QuatMultiplyEquals(mat->quat, childMat->quat);
@@ -439,6 +472,7 @@ void __cdecl CalcSkelRootBonesWithParent(
             {
                 QuatMultiplyEquals(parentMat->quat, childMat->quat);
             }
+#ifndef NDEBUG
             if ( ((LODWORD(childMat->quat[0]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(childMat->quat[1]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(childMat->quat[2]) & 0x7F800000) == 0x7F800000
@@ -465,17 +499,19 @@ void __cdecl CalcSkelRootBonesWithParent(
             {
                 __debugbreak();
             }
+#endif
             v9 = Vec4LengthSq(childMat->quat);
-            if ( v9 == 0.0 )
+            if ( v9 == 0.0f )
             {
                 childMat->quat[3] = 1.0f;
                 childMat->transWeight = 2.0f;
             }
             else
             {
-                childMat->transWeight = 2.0 / v9;
+                childMat->transWeight = 2.0f / v9;
             }
             MatrixTransformVectorQuatTransEquals(parentMat, childMat->trans);
+#ifndef NDEBUG
             if ( ((LODWORD(childMat->trans[0]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(childMat->trans[1]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(childMat->trans[2]) & 0x7F800000) == 0x7F800000)
@@ -488,6 +524,7 @@ void __cdecl CalcSkelRootBonesWithParent(
             {
                 __debugbreak();
             }
+#endif
         }
         ++boneIndexHigh;
         maxBoneIndex -= 32;
@@ -508,21 +545,20 @@ void __cdecl QuatMultiplyReverseInverse(const float *in1, const float *in2, floa
 
 void __cdecl MatrixTransformVectorQuatTransEquals(const DObjAnimMat *in, float *inout)
 {
-    float temp; // [esp+48h] [ebp-2Ch]
-    float temp_4; // [esp+4Ch] [ebp-28h]
-    float axis[3][3]; // [esp+50h] [ebp-24h] BYREF
-
-    ConvertQuatToMat(in, axis);
-    temp = (float)((float)((float)(*inout * axis[0][0]) + (float)(inout[1] * axis[1][0])) + (float)(inout[2] * axis[2][0]))
-             + in->trans[0];
-    temp_4 = (float)((float)((float)(*inout * axis[0][1]) + (float)(inout[1] * axis[1][1]))
-                                 + (float)(inout[2] * axis[2][1]))
-                 + in->trans[1];
-    inout[2] = (float)((float)((float)(*inout * axis[0][2]) + (float)(inout[1] * axis[1][2]))
-                                     + (float)(inout[2] * axis[2][2]))
-                     + in->trans[2];
-    *inout = temp;
-    inout[1] = temp_4;
+    const float qx = in->quat[0];
+    const float qy = in->quat[1];
+    const float qz = in->quat[2];
+    const float qw = in->quat[3];
+    const float s = in->transWeight;
+    const float vx = inout[0];
+    const float vy = inout[1];
+    const float vz = inout[2];
+    const float tx = s * (qy * vz - qz * vy);
+    const float ty = s * (qz * vx - qx * vz);
+    const float tz = s * (qx * vy - qy * vx);
+    inout[0] = vx + qw * tx + (qy * tz - qz * ty) + in->trans[0];
+    inout[1] = vy + qw * ty + (qz * tx - qx * tz) + in->trans[1];
+    inout[2] = vz + qw * tz + (qx * ty - qy * tx) + in->trans[2];
 }
 
 void __cdecl QuatMultiplyReverseEquals(const float *in, float *inout)
@@ -582,20 +618,26 @@ void __cdecl CalcSkelNonRootBones(
             v7 = 32;
         else
             v7 = maxBoneIndex;
-        while ( 1 )
+        while ( bits )
         {
+#if defined(__GNUC__) || defined(__clang__)
+            boneIndexLow = __builtin_clz((unsigned int)bits);
+#else
             if (!_BitScanReverse(&v6, bits))
                 v6 = 63;// `CountLeadingZeros'::`2': : notFound;
             boneIndexLow = v6 ^ 0x1F;
-            if ( (v6 ^ 0x1F) >= v7 )
+#endif
+            if ( boneIndexLow >= v7 )
                 break;
             boneIndex = boneIndexLow + 32 * boneIndexHigh;
             boneBit = 0x80000000 >> boneIndexLow;
+#ifndef NDEBUG
             if ( ((0x80000000 >> boneIndexLow) & bits) == 0
                 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp", 390, 0, "%s", "bits & boneBit") )
             {
                 __debugbreak();
             }
+#endif
             bits &= ~boneBit;
             calcPartBits[boneIndexHigh] = bits;
             childMat = &mat[boneIndex];
@@ -603,6 +645,7 @@ void __cdecl CalcSkelNonRootBones(
             parentList = &model->localParentList[boneIndex - minBoneIndex];
             parentOffset = *parentList;
             parentMat = &childMat[-parentOffset];
+#ifndef NDEBUG
             if ( ((LODWORD(parentMat->quat[0]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(parentMat->quat[1]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(parentMat->quat[2]) & 0x7F800000) == 0x7F800000
@@ -659,8 +702,10 @@ void __cdecl CalcSkelNonRootBones(
             {
                 __debugbreak();
             }
+#endif
             if ( (boneBit & controlPartBits[boneIndexHigh]) != 0 )
             {
+#ifndef NDEBUG
                 if ( skel->partBits.skel[0] >= 0
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp",
@@ -681,6 +726,7 @@ void __cdecl CalcSkelNonRootBones(
                 {
                     __debugbreak();
                 }
+#endif
                 QuatMultiplyReverseInverse(mat->quat, parentMat->quat, quat);
                 QuatMultiplyReverseEquals(quat, childMat->quat);
                 QuatMultiplyEquals(mat->quat, childMat->quat);
@@ -689,6 +735,7 @@ void __cdecl CalcSkelNonRootBones(
             {
                 QuatMultiplyEquals(parentMat->quat, childMat->quat);
             }
+#ifndef NDEBUG
             if ( ((LODWORD(childMat->quat[0]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(childMat->quat[1]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(childMat->quat[2]) & 0x7F800000) == 0x7F800000
@@ -715,21 +762,23 @@ void __cdecl CalcSkelNonRootBones(
             {
                 __debugbreak();
             }
+#endif
             v8 = Vec4LengthSq(childMat->quat);
-            if ( v8 == 0.0 )
+            if ( v8 == 0.0f )
             {
                 childMat->quat[3] = 1.0f;
                 childMat->transWeight = 2.0f;
             }
             else
             {
-                childMat->transWeight = 2.0 / v8;
+                childMat->transWeight = 2.0f / v8;
             }
             trans = &model->localTrans[3 * boneOffset];
             childMat->trans[0] = childMat->trans[0] + *trans;
             childMat->trans[1] = childMat->trans[1] + trans[1];
             childMat->trans[2] = childMat->trans[2] + trans[2];
             MatrixTransformVectorQuatTransEquals(parentMat, childMat->trans);
+#ifndef NDEBUG
             if ( ((LODWORD(childMat->trans[0]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(childMat->trans[1]) & 0x7F800000) == 0x7F800000
                  || (LODWORD(childMat->trans[2]) & 0x7F800000) == 0x7F800000)
@@ -742,6 +791,7 @@ void __cdecl CalcSkelNonRootBones(
             {
                 __debugbreak();
             }
+#endif
         }
         ++boneIndexHigh;
         maxBoneIndex -= 32;
@@ -766,10 +816,12 @@ void __cdecl DObjCalcBaseSkel(const DObj *obj, DObjAnimMat *mat, int *partBits)
     XModel **models; // [esp+B4h] [ebp-8h]
     const int *savedDuplicatePartBits; // [esp+B8h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( !obj && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp", 792, 0, "%s", "obj") )
         __debugbreak();
     if ( !mat && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\dobj_skel.cpp", 793, 0, "%s", "mat") )
         __debugbreak();
+#endif
     skel.mat = mat;
     skel.timeStamp = 0;
     for ( i = 0; i < 5; ++i )

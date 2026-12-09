@@ -1634,6 +1634,7 @@ char __cdecl GetOperand(OperandStack *dataStack, Operand *data)
             data->dataType = list->operands[0].dataType;
             data->internals = v4;
             --dataStack->numOperandLists;
+#ifndef NDEBUG
             if ( data->dataType == VAL_STRING
                 && !data->internals.string
                 && !Assert_MyHandler(
@@ -1645,6 +1646,7 @@ char __cdecl GetOperand(OperandStack *dataStack, Operand *data)
             {
                 __debugbreak();
             }
+#endif
             return 1;
         }
         else
@@ -1675,14 +1677,24 @@ char __cdecl GetOperandList(OperandStack *dataStack, OperandList *list)
 {
     if ( dataStack->numOperandLists >= 1 )
     {
-        memcpy(list, &dataStack->stack[--dataStack->numOperandLists], sizeof(OperandList));
+        const OperandList &src = dataStack->stack[--dataStack->numOperandLists];
+        int n = src.operandCount;
+        if ( n < 0 )
+            n = 0;
+        if ( n > 10 )
+            n = 10;
+        list->operandCount = n;
+        if ( n > 0 )
+            memcpy(list->operands, src.operands, static_cast<size_t>(n) * sizeof(Operand));
+        if ( n < 10 )
+            memset(&list->operands[n], 0, static_cast<size_t>(10 - n) * sizeof(Operand));
         return 1;
     }
     else
     {
         Expression_Error(" Invalid operation - missing parameter inside function or parenthesis\n");
         dataStack->numOperandLists = 1;
-        memcpy(list, dataStack, sizeof(OperandList));
+        memset(list, 0, sizeof(OperandList));
         list->operandCount = 1;
         list->operands[0].dataType = VAL_INT;
         list->operands[0].internals.intVal = 0;
@@ -1843,6 +1855,7 @@ void __cdecl AddOperandToStack(OperandStack *dataStack, Operand *data)
     operandInternalDataUnion v2; // eax
     int numOperandLists; // ecx
 
+#ifndef NDEBUG
     if ( data->dataType == VAL_STRING
         && !data->internals.string
         && !Assert_MyHandler(
@@ -1854,6 +1867,7 @@ void __cdecl AddOperandToStack(OperandStack *dataStack, Operand *data)
     {
         __debugbreak();
     }
+#endif
     // nx-port: (int) here invoked operandInternalDataUnion::operator int(), which
     // returns intVal -- so every operand pushed lost the top half of its pointer
     // on LP64, and the high word kept whatever v2 happened to hold.
@@ -1868,6 +1882,7 @@ char *__cdecl CopyTempString(const char *string)
 {
     char *result; // [esp+0h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( (unsigned int)currentTempOperand >= 0x20
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\universal\\com_expressions_eval.cpp",
@@ -1879,9 +1894,10 @@ char *__cdecl CopyTempString(const char *string)
     {
         __debugbreak();
     }
+#endif
     result = s_tempOperandValueAsString[currentTempOperand];
-    currentTempOperand = (currentTempOperand + 1) % 32;
-    Com_sprintf(result, 0x100u, "%s", string);
+    currentTempOperand = (currentTempOperand + 1) & 31;
+    I_strncpyz(result, string, 256);
     return result;
 }
 
@@ -14280,7 +14296,8 @@ char __cdecl EvaluateExpression(
     //if ( uiscript_debug && uiscript_debug->current.integer )
         //BLOPS_NULLSUB();
 
-    memset(&dataStack, 0, sizeof(dataStack));
+    // OperandStack ctor already initialized numOperandLists = 0 and stack[0] header;
+    // avoid 10 KiB stack memset on every UI expression evaluation.
 
     for (expressionRpn *i = rpn; i->type != 3; ++i )
     {

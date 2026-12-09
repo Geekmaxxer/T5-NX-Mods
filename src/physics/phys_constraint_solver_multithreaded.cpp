@@ -16,59 +16,27 @@ jqModule phys_jq_constraint_solverModule=
 
 void __cdecl orthonormalize(phys_mat44 *mat)
 {
-    double v2; // st7
-    double v3; // st6
-    double v4; // rt2
-    double v5; // st5
-    float v6; // [esp-20h] [ebp-2Ch]
-    float v7; // [esp-20h] [ebp-2Ch]
-    float v8; // [esp-1Ch] [ebp-28h]
-    float v9; // [esp-1Ch] [ebp-28h]
-    float v10; // [esp-18h] [ebp-24h]
-    float v11; // [esp-18h] [ebp-24h]
-    float v12; // [esp-4h] [ebp-10h]
-    float v13; // [esp-4h] [ebp-10h]
-    float v14; // [esp-4h] [ebp-10h]
-    float v15; // [esp-4h] [ebp-10h]
-    float v16; // [esp-4h] [ebp-10h]
-    float v17; // [esp-4h] [ebp-10h]
-    float v18; // [esp-4h] [ebp-10h]
-    float v19; // [esp-4h] [ebp-10h]
-    float v20; // [esp-4h] [ebp-10h]
-    float v21; // [esp-4h] [ebp-10h]
-
-    v12 = mat->x.y * mat->x.y + mat->x.x * mat->x.x + mat->x.z * mat->x.z;
-    v13 = sqrt(v12);
-    v14 = 1.0 / v13;
-    v2 = v14;
-    v15 = mat->x.x * v14;
-    v3 = v15;
-    mat->x.x = v15;
-    v16 = v2 * mat->x.y;
-    mat->x.y = v16;
-    v4 = v16;
-    v17 = v2 * mat->x.z;
-    v5 = v17;
-    mat->x.z = v17;
-    v18 = mat->y.y * v4 + v3 * mat->y.x + mat->y.z * v17;
-    v6 = v3 * v18;
-    v8 = v4 * v18;
-    v10 = v5 * v18;
-    mat->y.x = mat->y.x - v6;
-    mat->y.y = mat->y.y - v8;
-    mat->y.z = mat->y.z - v10;
-    v19 = mat->y.y * mat->y.y + mat->y.x * mat->y.x + mat->y.z * mat->y.z;
-    v20 = sqrt(v19);
-    v21 = 1.0 / v20;
-    mat->y.x = mat->y.x * v21;
-    mat->y.y = mat->y.y * v21;
-    mat->y.z = v21 * mat->y.z;
-    v7 = mat->y.z * mat->x.y - mat->y.y * mat->x.z;
-    v9 = mat->x.z * mat->y.x - mat->y.z * mat->x.x;
-    v11 = mat->y.y * mat->x.x - mat->y.x * mat->x.y;
-    mat->z.x = v7;
-    mat->z.y = v9;
-    mat->z.z = v11;
+    const float invLenX = 1.0f / sqrtf(mat->x.x * mat->x.x + mat->x.y * mat->x.y + mat->x.z * mat->x.z);
+    const float xx = mat->x.x * invLenX;
+    const float xy = mat->x.y * invLenX;
+    const float xz = mat->x.z * invLenX;
+    mat->x.x = xx;
+    mat->x.y = xy;
+    mat->x.z = xz;
+    const float dotXY = mat->y.x * xx + mat->y.y * xy + mat->y.z * xz;
+    const float yx0 = mat->y.x - xx * dotXY;
+    const float yy0 = mat->y.y - xy * dotXY;
+    const float yz0 = mat->y.z - xz * dotXY;
+    const float invLenY = 1.0f / sqrtf(yx0 * yx0 + yy0 * yy0 + yz0 * yz0);
+    const float yx = yx0 * invLenY;
+    const float yy = yy0 * invLenY;
+    const float yz = yz0 * invLenY;
+    mat->y.x = yx;
+    mat->y.y = yy;
+    mat->y.z = yz;
+    mat->z.x = yz * xy - yy * xz;
+    mat->z.y = xz * yx - yz * xx;
+    mat->z.z = yy * xx - yx * xy;
 }
 
 void __thiscall pulse_sum_normal::set_object_vel(const phys_vec3 *object_vel)
@@ -3823,27 +3791,13 @@ void __thiscall pulse_sum_wheel::SOLVER_solver_prolog(float delta_t)
 
 void __thiscall pulse_sum_contact_point::clamp_f(pulse_sum_contact *psc)
 {
-    double v3; // st7
-    long double v4; // st7
-    float pulse_sum_fric_sqa; // [esp+4h] [ebp-8h]
-    float pulse_sum_fric_sqb; // [esp+4h] [ebp-8h]
-    float pulse_sum_fric_sqc; // [esp+4h] [ebp-8h]
-    float pulse_sum_fric_sqd; // [esp+4h] [ebp-8h]
-    float pulse_sum_fric_sq; // [esp+4h] [ebp-8h]
-    float ratio; // [esp+14h] [ebp+8h]
-    float ratioa; // [esp+14h] [ebp+8h]
-
-    ratio = -psc->m_fric_coef * this->m_pulse_sum.x;
-    pulse_sum_fric_sqa = this->m_pulse_sum.y * this->m_pulse_sum.y;
-    v3 = pulse_sum_fric_sqa;
-    pulse_sum_fric_sqb = this->m_pulse_sum.z * this->m_pulse_sum.z;
-    pulse_sum_fric_sqc = v3 + pulse_sum_fric_sqb;
-    v4 = pulse_sum_fric_sqc;
-    pulse_sum_fric_sqd = ratio * ratio;
-    if ( pulse_sum_fric_sqd < v4 )
+    const float ratio = -psc->m_fric_coef * this->m_pulse_sum.x;
+    const float pulse_sum_fric_sqc = this->m_pulse_sum.y * this->m_pulse_sum.y + this->m_pulse_sum.z * this->m_pulse_sum.z;
+    if ( ratio * ratio < pulse_sum_fric_sqc )
     {
-        pulse_sum_fric_sq = sqrt(v4);
-        if ( pulse_sum_fric_sq <= 0.0
+        const float pulse_sum_fric_sq = sqrtf(pulse_sum_fric_sqc);
+#ifndef NDEBUG
+        if ( pulse_sum_fric_sq <= 0.0f
             && _tlAssert(
                      "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\constraint_solver\\pulse_sum_contact_inline.h",
                      100,
@@ -3852,7 +3806,7 @@ void __thiscall pulse_sum_contact_point::clamp_f(pulse_sum_contact *psc)
         {
             __debugbreak();
         }
-        if ( ratio < 0.0 )
+        if ( ratio < 0.0f )
         {
             if ( _tlAssert(
                          "c:\\projects_pc\\cod\\codsrc\\tl\\physics\\include\\constraint_solver\\pulse_sum_contact_inline.h",
@@ -3863,9 +3817,10 @@ void __thiscall pulse_sum_contact_point::clamp_f(pulse_sum_contact *psc)
                 __debugbreak();
             }
         }
-        ratioa = ratio / pulse_sum_fric_sq;
-        this->m_pulse_sum.y = ratioa * this->m_pulse_sum.y;
-        this->m_pulse_sum.z = ratioa * this->m_pulse_sum.z;
+#endif
+        const float ratioa = ratio / pulse_sum_fric_sq;
+        this->m_pulse_sum.y *= ratioa;
+        this->m_pulse_sum.z *= ratioa;
     }
 }
 

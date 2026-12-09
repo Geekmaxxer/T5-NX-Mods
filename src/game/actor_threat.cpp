@@ -36,10 +36,12 @@ const char *g_threatDebugLabels[10] =
 
 bool __fastcall Actor_CheckIgnore(sentient_s *self, sentient_s *enemy)
 {
+#ifndef NDEBUG
     if ( !self && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_threat.cpp", 135, 0, "%s", "self") )
         __debugbreak();
     if ( !enemy && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_threat.cpp", 136, 0, "%s", "enemy") )
         __debugbreak();
+#endif
     return enemy->bIgnoreMe
             || Actor_GetThreatBias(enemy->iThreatBiasGroupIndex, self->iThreatBiasGroupIndex) == 0x80000000;
 }
@@ -230,8 +232,11 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
         {
             if ( Actor_GetTargetEntity(self) == scriptTargetEnt )
             {
-                v1 = va("scripted enemy (%0.3f)", 1.0);
-                DebugThreatStringSimple(self, scriptTargetEnt, v1, colorGreen);
+                if ( ai_debugThreatSelection->current.enabled )
+                {
+                    v1 = va("scripted enemy (%0.3f)", 1.0);
+                    DebugThreatStringSimple(self, scriptTargetEnt, v1, colorGreen);
+                }
             }
             else
             {
@@ -240,10 +245,13 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
         }
         return;
     }
-    if ( scriptTargetEnt && self->sentient->entityTargetThreat == 1.0 )
+    if ( scriptTargetEnt && self->sentient->entityTargetThreat == 1.0f )
     {
-        v2 = va("scripted enemy (%0.3f)", 1.0);
-        DebugThreatStringSimple(self, scriptTargetEnt, v2, colorGreen);
+        if ( ai_debugThreatSelection->current.enabled )
+        {
+            v2 = va("scripted enemy (%0.3f)", 1.0);
+            DebugThreatStringSimple(self, scriptTargetEnt, v2, colorGreen);
+        }
         Sentient_SetEnemy(self->sentient, scriptTargetEnt, 1);
         return;
     }
@@ -359,21 +367,27 @@ LABEL_77:
     }
     if ( scriptTargetEnt )
     {
-        if ( self->sentient->entityTargetThreat <= (float)((float)maxThreat / 7000.0) )
+        if ( self->sentient->entityTargetThreat <= (float)((float)maxThreat / 7000.0f) )
         {
-            v5 = va("enemy (%0.3f)", self->sentient->entityTargetThreat);
-            DebugThreatStringSimple(self, scriptTargetEnt, v5, colorYellow);
-            if ( pScariestEnemy )
-                DebugThreatStringSimple(self, pScariestEnemy, (char *)"enemy", colorGreen);
+            if ( ai_debugThreatSelection->current.enabled )
+            {
+                v5 = va("enemy (%0.3f)", self->sentient->entityTargetThreat);
+                DebugThreatStringSimple(self, scriptTargetEnt, v5, colorYellow);
+                if ( pScariestEnemy )
+                    DebugThreatStringSimple(self, pScariestEnemy, (char *)"enemy", colorGreen);
+            }
         }
         else
         {
             pScariestEnemy = scriptTargetEnt;
-            v4 = va("scripted enemy (%0.3f)", self->sentient->entityTargetThreat);
-            DebugThreatStringSimple(self, scriptTargetEnt, v4, colorGreen);
+            if ( ai_debugThreatSelection->current.enabled )
+            {
+                v4 = va("scripted enemy (%0.3f)", self->sentient->entityTargetThreat);
+                DebugThreatStringSimple(self, scriptTargetEnt, v4, colorGreen);
+            }
         }
     }
-    else if ( pScariestEnemy )
+    else if ( pScariestEnemy && ai_debugThreatSelection->current.enabled )
     {
         DebugThreatStringSimple(self, pScariestEnemy, (char *)"enemy", colorGreen);
     }
@@ -435,10 +449,12 @@ int __fastcall Actor_UpdateSingleThreat(actor_s *self, sentient_s *enemy)
     int threatf; // [esp+4Ch] [ebp-8h]
     bool isDamaged; // [esp+50h] [ebp-4h]
 
+#ifndef NDEBUG
     if ( !self && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_threat.cpp", 853, 0, "%s", "self") )
         __debugbreak();
     if ( !enemy && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_threat.cpp", 854, 0, "%s", "enemy") )
         __debugbreak();
+#endif
     friendlyTimingOut = 0;
     pInfo = &self->sentientInfo[enemy - level.sentients];
     if ( !self->bPacifist
@@ -493,9 +509,12 @@ int __fastcall Actor_UpdateSingleThreat(actor_s *self, sentient_s *enemy)
                 if ( enemyDist > 256.0 )
                     threat += Actor_ThreatCoveringFire(self, enemy);
                 threatf = threat + Actor_ThreatFlashed(enemy);
-                v3 = va("%d (%0.3f)", threatf, (float)((float)threatf / 7000.0));
-                DebugSetThreatStringFromString(TDS_TOTAL_THREAT, v3);
-                DebugThreatStringAll(self, enemy, threatf);
+                if ( !g_skipDebugString )
+                {
+                    v3 = va("%d (%0.3f)", threatf, (float)((float)threatf / 7000.0f));
+                    DebugSetThreatStringFromString(TDS_TOTAL_THREAT, v3);
+                    DebugThreatStringAll(self, enemy, threatf);
+                }
                 return threatf;
             }
 #ifndef KISAK_SP
@@ -626,8 +645,9 @@ int __fastcall Actor_ThreatFromDistance(float fDistance)
     if ( fDistance >= 2500.0 )
         return 0;
 
-    threat = (int)((float)((float)(AI_THREAT_DISTANCE_RATE * (float)(2500.0 - fDistance)) * (float)(2500.0 - fDistance)) + 9.313225746154785e-10);
-    DebugSetThreatStringFromString(TDS_DIST_THREAT, va("%d (%0.1f)", threat, fDistance));
+    threat = (int)((float)((float)(AI_THREAT_DISTANCE_RATE * (float)(2500.0f - fDistance)) * (float)(2500.0f - fDistance)) + 9.313225746154785e-10);
+    if ( !g_skipDebugString )
+        DebugSetThreatStringFromString(TDS_DIST_THREAT, va("%d (%0.1f)", threat, fDistance));
     return threat;
 }
 
@@ -737,14 +757,17 @@ int __fastcall Actor_ThreatFromVisibilityAndAwareness(int isVisible, int isFully
     {
         threat = 250;
     }
-    if ( isVisible )
+    if ( !g_skipDebugString )
     {
-        v3 = va("%d (visible)", threat);
-        DebugSetThreatStringFromString(TDS_AWARENESS, v3);
-    }
-    else
-    {
-        DebugSetThreatString(TDS_AWARENESS, threat);
+        if ( isVisible )
+        {
+            v3 = va("%d (visible)", threat);
+            DebugSetThreatStringFromString(TDS_AWARENESS, v3);
+        }
+        else
+        {
+            DebugSetThreatString(TDS_AWARENESS, threat);
+        }
     }
     return threat;
 }
@@ -924,8 +947,9 @@ void __fastcall Actor_SetPotentialThreat(potential_threat_t *self, float yaw)
 {
     self->isEnabled = 1;
 
-    self->direction[0] = cos(DEG2RAD(yaw));
-    self->direction[1] = sin(DEG2RAD(yaw));
+    const float rad = yaw * 0.017453292519943295f;
+    self->direction[0] = cosf(rad);
+    self->direction[1] = sinf(rad);
 }
 
 void __fastcall Actor_ClearPotentialThreat(potential_threat_t *self)

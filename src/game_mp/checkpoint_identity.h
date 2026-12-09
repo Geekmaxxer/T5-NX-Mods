@@ -15,10 +15,14 @@ class SourceIdentity {
     std::uint32_t digest_=0,count_=0;
 public:
     void Reset(){digest_=count_=0;}
+    void RecordDigest(std::uint32_t filename, std::uint32_t size, std::uint32_t source) {
+        digest_ = IdentityWords({digest_, filename, size, source});
+        ++count_;
+    }
     void Record(const char* filename,const char* source,int size){
         // Missing optional files are not compiled and do not contribute.
         if(!source||size<0)return;
-        digest_=IdentityWords({digest_,Crc32(filename,std::strlen(filename)),static_cast<std::uint32_t>(size),Crc32(source,static_cast<std::size_t>(size))});++count_;
+        RecordDigest(Crc32(filename,std::strlen(filename)),static_cast<std::uint32_t>(size),Crc32(source,static_cast<std::size_t>(size)));
     }
     std::uint32_t Count()const{return count_;}
     std::uint32_t Finish(std::uint32_t compilerChecksum,std::uint32_t programBytes,std::uint32_t pointerBytes)const{

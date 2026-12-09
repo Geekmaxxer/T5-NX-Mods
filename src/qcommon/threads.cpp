@@ -369,6 +369,11 @@ char __cdecl Sys_SpawnServerThread(void (__cdecl *function)(unsigned int))
     Sys_CreateThread(function, THREAD_CONTEXT_SERVER);
     if ( !threadHandle[10] )
         return 0;
+#ifdef KISAK_NX
+    // Keep the 20 Hz server tick off Core 1 (Render Backend @ 0x2A) and Core 0 (Main @ 0x2C):
+    // ideal Core 2 with shared mask 0x7, staying at default priority 0x2C to avoid priority inversion.
+    SetThreadIdealProcessor(threadHandle[10], s_cpuCount >= 3 ? 2u : 0u);
+#endif
     Sys_ResumeThread(THREAD_CONTEXT_SERVER);
     return 1;
 }
@@ -951,10 +956,14 @@ void __cdecl Sys_SpawnOcclusion(void (__cdecl *function)(unsigned int))
         Sys_CreateEvent(0, 0, &occlusionEvent);
         Sys_CreateThread(function, THREAD_CONTEXT_OCCLUSION);
         iassert(threadHandle[THREAD_CONTEXT_OCCLUSION]);
+#ifdef KISAK_NX
+        SetThreadIdealProcessor(threadHandle[11], s_cpuCount >= 3 ? 2u : 0u);
+#else
         if ( s_cpuCount && s_cpuCount <= 3 )
             SetThreadIdealProcessor(threadHandle[11], 0);
         else
             SetThreadIdealProcessor(threadHandle[11], 3u);
+#endif
         SetThreadPriority(threadHandle[11], -1);
         Sys_ResumeThread(THREAD_CONTEXT_OCCLUSION);
     }
@@ -1043,6 +1052,11 @@ void __cdecl Sys_WaitServerNetworkCompleted()
 
 void __cdecl Win_LockThreadAffinity()
 {
+#ifdef KISAK_NX
+    // Horizon OS has no equal-priority time-slicing; hard-pinning single-core masks
+    // prevents work-stealing across cores 0..2 and stalls workers behind Main/Backend.
+    return;
+#endif
     if ( s_cpuCount != 1 && _InterlockedIncrement(&s_winThreadLock) == 1 )
     {
         if ( s_cpuCount < 2
@@ -1081,6 +1095,9 @@ void __cdecl Win_LockThreadAffinity()
 
 void __cdecl Win_UnlockThreadAffinity()
 {
+#ifdef KISAK_NX
+    return;
+#endif
     if ( s_cpuCount != 1 && !_InterlockedDecrement(&s_winThreadLock) )
     {
         if ( s_cpuCount < 2

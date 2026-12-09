@@ -1,6 +1,9 @@
 #include <universal/local_client_limits.h>
 #ifdef KISAK_SP
 #include "cg_animscripted_mp.h"
+#ifdef KISAK_NX
+#include <game_mp/g_zmsaver_sp.h>
+#endif
 #endif
 #include <bit>
 #ifdef KISAK_SP
@@ -4695,6 +4698,9 @@ static void CG_RunClientScriptFrame_SP()
             bMoreTriggered = CG_NotifyTriggers();
             Scr_RunCurrentThreads(SCRIPTINSTANCE_CLIENT);
         } while (bMoreTriggered);
+#ifdef KISAK_NX
+        CG_ZMSaverTickRadio_SP();
+#endif
         if (cg_level.currentTriggerListSize
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\cgame_mp\\cg_view_mp.cpp",
@@ -5442,6 +5448,7 @@ void __cdecl CG_UpdateEntInfo(int localClientNum)
     PROF_SCOPED("update ent info");
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    XAnimClientNotifyList veryLargeNameOfNotifyListToMinimizeContact;
     for ( num = 0; num < cgameGlob->nextSnap->numEntities; ++num )
     {
         entnum = cgameGlob->nextSnap->entities[num].number;
@@ -5450,6 +5457,7 @@ void __cdecl CG_UpdateEntInfo(int localClientNum)
             obj = Com_GetClientDObj(entnum, localClientNum);
             if ( obj )
             {
+#ifndef NDEBUG
                 if ( !Sys_IsMainThread()
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\cgame_mp\\cg_view_mp.cpp",
@@ -5460,13 +5468,28 @@ void __cdecl CG_UpdateEntInfo(int localClientNum)
                 {
                     __debugbreak();
                 }
-                XAnimClientNotifyList veryLargeNameOfNotifyListToMinimizeContact; // [esp+630h] [ebp-620h] BYREF
+#endif
+                veryLargeNameOfNotifyListToMinimizeContact.m_numNotifies = 0;
 
                 //XAnimClientNotifyList::XAnimClientNotifyList(&veryLargeNameOfNotifyListToMinimizeContact);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                if (!G_ZMSaverFreezesClientEntity_SP(entnum))
+                {
+                    DObjSetClientNotifies(&veryLargeNameOfNotifyListToMinimizeContact);
+                    CG_DObjUpdateInfo(cgameGlob, obj, 2);
+                    CG_ProcessFakeEntClientNoteTracks(localClientNum, entnum);
+                    DObjClearClientNotifies();
+                }
+                else
+                {
+                    G_ZMSaverEnsureClientActorPosed_SP(entnum, obj);
+                }
+#else
                 DObjSetClientNotifies(&veryLargeNameOfNotifyListToMinimizeContact);
                 CG_DObjUpdateInfo(cgameGlob, obj, 2);
                 CG_ProcessFakeEntClientNoteTracks(localClientNum, entnum);
                 DObjClearClientNotifies();
+#endif
                 //XAnimClientNotifyList::~XAnimClientNotifyList(&veryLargeNameOfNotifyListToMinimizeContact);
             }
         }

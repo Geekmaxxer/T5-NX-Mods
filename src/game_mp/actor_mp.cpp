@@ -1,4 +1,7 @@
 #include "actor_mp.h"
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include "g_zmsaver_sp.h"
+#endif
 #ifdef KISAK_SP
 #include "g_scr_main_mp.h"
 #include <game/turret.h>
@@ -1622,6 +1625,23 @@ gentity_s *__fastcall Actor_GetScriptTargetEntity(actor_s *self)
 
 void __cdecl Actor_Think(gentity_s *self)
 {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (self && G_ZMSaverHoldsActor_SP(*self))
+    {
+        if (self->actor && self->actor->inuse && Com_GetServerDObj(self->s.number))
+        {
+            const bool isPosRagdoll = Com_IsRagdollTrajectory(&self->s.lerp.pos);
+            AssignToSmallerType<unsigned char>(&self->s.lerp.pos.trType, isPosRagdoll ? 14 : 1);
+            Vec3Copy(self->r.currentOrigin, self->s.lerp.pos.trBase);
+            const bool isAposRagdoll = Com_IsRagdollTrajectory(&self->s.lerp.apos);
+            AssignToSmallerType<unsigned char>(&self->s.lerp.apos.trType, isAposRagdoll ? 14 : 1);
+            Vec3Copy(self->r.currentAngles, self->s.lerp.apos.trBase);
+            Actor_UpdateActorInfo(self);
+        }
+        self->nextthink = level.time + 50;
+        return;
+    }
+#endif
     const char *v1; // eax
     bool isRagdoll; // [esp+4Bh] [ebp-15h]
     actor_think_result_t result; // [esp+4Ch] [ebp-14h]

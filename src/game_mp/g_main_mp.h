@@ -372,6 +372,10 @@ struct __declspec(align(64)) level_locals_t // sizeof=0x3880
 int __cdecl G_GetTime();
 #ifdef KISAK_SP
 // True when the host's Quit should end the Zombies match instead (see g_main_mp.cpp).
+#ifdef KISAK_NX
+void G_MarkZombiesIntermission_SP();
+bool G_ZombiesIntermission_SP();
+#endif
 bool G_RequestZombiesEndGame_SP();
 bool G_ZombiesHostQuitEnded_SP();
 #endif

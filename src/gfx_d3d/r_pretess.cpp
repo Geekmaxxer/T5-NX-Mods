@@ -113,6 +113,28 @@ void __cdecl R_MergeAndEmitDrawSurfLists(unsigned int firstStage, unsigned int s
                 primarySortKey = v3;
             }
             dstStageIndex = 0;
+#ifdef KISAK_NX
+            // Without a depth prepass on Switch 1, emitting opaque solid buckets
+            // (primarySortKey < SORTKEY_DECAL=24) in Entities -> SModels -> BSP
+            // order lets Maxwell Early-Z reject world/smodel pixels behind up-close
+            // zombies, viewmodels, and props with zero visual difference.
+            if ( firstStage == 0 && stageCount == 3u && primarySortKey < 24 )
+            {
+                unsigned int usedCounts[3];
+                for ( srcStageIndexa = 0; srcStageIndexa < stageCounta; ++srcStageIndexa )
+                    usedCounts[srcStageIndexa] = R_GetKeyCount(drawSurfs[srcStageIndexa], drawSurfCount[srcStageIndexa], primarySortKey);
+                for ( int revIdx = (int)stageCounta - 1; revIdx >= 0; --revIdx )
+                    R_EmitDrawSurfList(drawSurfs[revIdx], usedCounts[revIdx], data);
+                for ( srcStageIndexa = 0; srcStageIndexa < stageCounta; ++srcStageIndexa )
+                {
+                    usedCount = usedCounts[srcStageIndexa];
+                    drawSurfs[dstStageIndex] = &drawSurfs[srcStageIndexa][usedCount];
+                    drawSurfCount[dstStageIndex] = drawSurfCount[srcStageIndexa] - usedCount;
+                    dstStageIndex += drawSurfCount[dstStageIndex] != 0;
+                }
+            }
+            else
+#endif
             for ( srcStageIndexa = 0; srcStageIndexa < stageCounta; ++srcStageIndexa )
             {
                 usedCount = R_GetKeyCount(drawSurfs[srcStageIndexa], drawSurfCount[srcStageIndexa], primarySortKey);

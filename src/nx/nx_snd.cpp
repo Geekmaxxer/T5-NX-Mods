@@ -32,10 +32,18 @@
 #include <qcommon/common.h>
 
 #include <malloc.h>
+#include <math.h>
+#include <stddef.h>
 #include <string.h>
+#if defined(__aarch64__) && !defined(_MSC_VER)
+#include <arm_neon.h>
+#endif
 
 #include <switch.h>
 #include <binklib/bink_audio.h>
+#ifdef KISAK_SP
+#include <game_mp/g_zmsaver_sp.h>
+#endif
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -73,6 +81,7 @@ struct NxVoice {
     unsigned rate;
     unsigned totalFrames;     // frame_count of the asset
     unsigned framesOut;       // source frames handed to the resampler
+    unsigned skipFrames;      // residual frames to discard after a seek
 
     // In-memory source.
     const uint8_t *data;
@@ -88,8 +97,7 @@ struct NxVoice {
     bool windowDone[2];
     unsigned submitted;        // StreamVoice::bufferQueuedCount
 
-    // Decoded frames not yet consumed.
-    int16_t stage[NX_STAGE_FRAMES * 2];
+    bool stageIsFloat;
     unsigned stageFrames, stagePos;
 
     // Resampler.
@@ -101,10 +109,21 @@ struct NxVoice {
     float gain[2][2];          // [input channel][L, R]
     float pitch;
     uint64_t samplesPlayed;
+
+    // Decoded frames not yet consumed. Placed at the tail so createVoice()
+    // only zeroes the ~176-byte control header instead of 32 KiB per start.
+    // WMA stages directly as float to skip float -> int16 -> float round-tripping;
+    // mutually exclusive via stageIsFloat.
+    union {
+        int16_t stage[NX_STAGE_FRAMES * 2];
+        float stageF[NX_STAGE_FRAMES * 2];
+    };
 };
 
 NxVoice s_voice[SND_MAX_VOICES];
-RMutex s_lock;
+int s_pendingTimeshift[SND_MAX_VOICES];
+RMutex s_voiceLock[SND_MAX_VOICES];
+RMutex s_cinematicLock;
 BinkAudioQueue *s_cinematicAudio;
 
 // A WMA decoder per voice slot, kept across sounds (flushed when the next one
@@ -142,9 +161,15 @@ unsigned s_peakRunning;
 u64 s_mixTicks, s_reportTick;
 char s_lastRefused[64];
 
-struct Lock {
-    Lock() { rmutexLock(&s_lock); }
-    ~Lock() { rmutexUnlock(&s_lock); }
+struct VoiceLock {
+    RMutex *m;
+    explicit VoiceLock(int idx) : m(&s_voiceLock[idx]) { rmutexLock(m); }
+    ~VoiceLock() { rmutexUnlock(m); }
+};
+
+struct CinLock {
+    CinLock() { rmutexLock(&s_cinematicLock); }
+    ~CinLock() { rmutexUnlock(&s_cinematicLock); }
 };
 
 // ---------------------------------------------------------------------------
@@ -233,16 +258,34 @@ bool refillWma(NxVoice &v)
             unsigned n = d.frameLeft < NX_STAGE_FRAMES ? d.frameLeft : NX_STAGE_FRAMES;
             const unsigned at = (unsigned)d.frame->nb_samples - d.frameLeft;
             const bool planar = d.frame->format == AV_SAMPLE_FMT_FLTP;
-            for (unsigned c = 0; c < v.channels; ++c) {
-                const float *src = (const float *)d.frame->extended_data[planar ? c : 0];
-                for (unsigned i = 0; i < n; ++i) {
-                    float s = planar ? src[at + i] : src[(at + i) * v.channels + c];
-                    v.stage[i * v.channels + c] = clamp16((int)(s * 32767.0f));
+            if (v.channels == 1) {
+                const float *src = (const float *)d.frame->extended_data[0] + at;
+                memcpy(v.stageF, src, n * sizeof(float));
+            } else if (planar) {
+                const float *srcL = (const float *)d.frame->extended_data[0] + at;
+                const float *srcR = (const float *)d.frame->extended_data[1] + at;
+                float *dst = v.stageF;
+                unsigned i = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+                for (; i + 4 <= n; i += 4) {
+                    float32x4x2_t pair;
+                    pair.val[0] = vld1q_f32(srcL + i);
+                    pair.val[1] = vld1q_f32(srcR + i);
+                    vst2q_f32(dst + i * 2, pair);
                 }
+#endif
+                for (; i < n; ++i) {
+                    dst[i * 2]     = srcL[i];
+                    dst[i * 2 + 1] = srcR[i];
+                }
+            } else {
+                const float *src = (const float *)d.frame->extended_data[0] + at * 2;
+                memcpy(v.stageF, src, n * 2 * sizeof(float));
             }
             d.frameLeft -= n;
             if (!d.frameLeft)
                 av_frame_unref(d.frame);
+            v.stageIsFloat = true;
             v.stageFrames = n;
             v.stagePos = 0;
             return true;
@@ -298,6 +341,7 @@ bool refillRam(NxVoice &v)
                 if (frames > v.totalFrames - first)
                     frames = v.totalFrames - first;
                 ++v.nextUnit;
+                v.stageIsFloat = false;
                 v.stageFrames = frames;
                 v.stagePos = 0;
                 return frames != 0;
@@ -313,6 +357,7 @@ bool refillRam(NxVoice &v)
                     frames = NX_STAGE_FRAMES;
                 memcpy(v.stage, v.data + v.nextUnit * frameBytes, frames * frameBytes);
                 v.nextUnit += frames;
+                v.stageIsFloat = false;
                 v.stageFrames = frames;
                 v.stagePos = 0;
                 return true;
@@ -346,6 +391,7 @@ bool refillStream(NxVoice &v)
         if (v.format == SND_ASSET_FORMAT_MSADPCM) {
             unsigned bb = blockBytes(v);
             if (left >= bb) {
+                v.stageIsFloat = false;
                 v.stageFrames = decodeAdpcmBlock(w.data + w.offset, v.channels, v.stage);
                 w.offset += bb;
                 v.stagePos = 0;
@@ -359,6 +405,7 @@ bool refillStream(NxVoice &v)
                     frames = NX_STAGE_FRAMES;
                 memcpy(v.stage, w.data + w.offset, frames * frameBytes);
                 w.offset += frames * frameBytes;
+                v.stageIsFloat = false;
                 v.stageFrames = frames;
                 v.stagePos = 0;
                 return true;
@@ -371,17 +418,130 @@ bool refillStream(NxVoice &v)
 
 bool readFrame(NxVoice &v, float out[2])
 {
-    if (v.stagePos >= v.stageFrames) {
-        bool ok = v.stream ? refillStream(v) : refillRam(v);
-        if (!ok || !v.stageFrames)
-            return false;
+    for (;;) {
+        if (v.stagePos >= v.stageFrames) {
+            bool ok = v.stream ? refillStream(v) : refillRam(v);
+            if (!ok || !v.stageFrames)
+                return false;
+        }
+        if (!v.skipFrames)
+            break;
+        unsigned avail = v.stageFrames - v.stagePos;
+        unsigned drop = v.skipFrames < avail ? v.skipFrames : avail;
+        v.stagePos += drop;
+        v.framesOut += drop;
+        v.skipFrames -= drop;
     }
-    const int16_t *f = v.stage + v.stagePos * v.channels;
-    out[0] = f[0] * (1.0f / 32768.0f);
-    out[1] = v.channels > 1 ? f[1] * (1.0f / 32768.0f) : out[0];
+    if (v.stageIsFloat) {
+        const float *f = v.stageF + v.stagePos * v.channels;
+        out[0] = f[0];
+        out[1] = v.channels > 1 ? f[1] : out[0];
+    } else {
+        const int16_t *f = v.stage + v.stagePos * v.channels;
+        out[0] = f[0] * (1.0f / 32768.0f);
+        out[1] = v.channels > 1 ? f[1] * (1.0f / 32768.0f) : out[0];
+    }
     ++v.stagePos;
     ++v.framesOut;
     return true;
+}
+
+static inline void mixUnityStageFloatMono(float *dst, const float *src, unsigned count, float g00, float g01)
+{
+    unsigned k = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vg00 = vdupq_n_f32(g00);
+    const float32x4_t vg01 = vdupq_n_f32(g01);
+    for (; k + 4 <= count; k += 4) {
+        const float32x4_t s = vld1q_f32(src + k);
+        float32x4x2_t acc = vld2q_f32(dst + k * 2);
+        acc.val[0] = vfmaq_f32(acc.val[0], s, vg00);
+        acc.val[1] = vfmaq_f32(acc.val[1], s, vg01);
+        vst2q_f32(dst + k * 2, acc);
+    }
+#endif
+    for (; k < count; ++k) {
+        const float a = src[k];
+        dst[2 * k]     += a * g00;
+        dst[2 * k + 1] += a * g01;
+    }
+}
+
+static inline void mixUnityStageFloatStereo(float *dst, const float *src, unsigned count, float g00, float g01, float g10, float g11)
+{
+    unsigned k = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vg00 = vdupq_n_f32(g00);
+    const float32x4_t vg01 = vdupq_n_f32(g01);
+    const float32x4_t vg10 = vdupq_n_f32(g10);
+    const float32x4_t vg11 = vdupq_n_f32(g11);
+    for (; k + 4 <= count; k += 4) {
+        const float32x4x2_t s = vld2q_f32(src + k * 2);
+        float32x4x2_t acc = vld2q_f32(dst + k * 2);
+        acc.val[0] = vfmaq_f32(vfmaq_f32(acc.val[0], s.val[0], vg00), s.val[1], vg10);
+        acc.val[1] = vfmaq_f32(vfmaq_f32(acc.val[1], s.val[0], vg01), s.val[1], vg11);
+        vst2q_f32(dst + k * 2, acc);
+    }
+#endif
+    for (; k < count; ++k) {
+        const float a = src[2 * k];
+        const float b = src[2 * k + 1];
+        dst[2 * k]     += a * g00 + b * g10;
+        dst[2 * k + 1] += a * g01 + b * g11;
+    }
+}
+
+static inline void mixUnityStageS16Mono(float *dst, const int16_t *src, unsigned count, float g00, float g01)
+{
+    const float s00 = g00 * (1.0f / 32768.0f);
+    const float s01 = g01 * (1.0f / 32768.0f);
+    unsigned k = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vg00 = vdupq_n_f32(s00);
+    const float32x4_t vg01 = vdupq_n_f32(s01);
+    for (; k + 4 <= count; k += 4) {
+        const float32x4_t s = vcvtq_f32_s32(vmovl_s16(vld1_s16(src + k)));
+        float32x4x2_t acc = vld2q_f32(dst + k * 2);
+        acc.val[0] = vfmaq_f32(acc.val[0], s, vg00);
+        acc.val[1] = vfmaq_f32(acc.val[1], s, vg01);
+        vst2q_f32(dst + k * 2, acc);
+    }
+#endif
+    for (; k < count; ++k) {
+        const float a = (float)src[k];
+        dst[2 * k]     += a * s00;
+        dst[2 * k + 1] += a * s01;
+    }
+}
+
+static inline void mixUnityStageS16Stereo(float *dst, const int16_t *src, unsigned count, float g00, float g01, float g10, float g11)
+{
+    const float s00 = g00 * (1.0f / 32768.0f);
+    const float s01 = g01 * (1.0f / 32768.0f);
+    const float s10 = g10 * (1.0f / 32768.0f);
+    const float s11 = g11 * (1.0f / 32768.0f);
+    unsigned k = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vg00 = vdupq_n_f32(s00);
+    const float32x4_t vg01 = vdupq_n_f32(s01);
+    const float32x4_t vg10 = vdupq_n_f32(s10);
+    const float32x4_t vg11 = vdupq_n_f32(s11);
+    for (; k + 4 <= count; k += 4) {
+        const int16x4x2_t raw = vld2_s16(src + k * 2);
+        const float32x4_t a = vcvtq_f32_s32(vmovl_s16(raw.val[0]));
+        const float32x4_t b = vcvtq_f32_s32(vmovl_s16(raw.val[1]));
+        float32x4x2_t acc = vld2q_f32(dst + k * 2);
+        acc.val[0] = vfmaq_f32(vfmaq_f32(acc.val[0], a, vg00), b, vg10);
+        acc.val[1] = vfmaq_f32(vfmaq_f32(acc.val[1], a, vg01), b, vg11);
+        vst2q_f32(dst + k * 2, acc);
+    }
+#endif
+    for (; k < count; ++k) {
+        const float a = (float)src[2 * k];
+        const float b = (float)src[2 * k + 1];
+        dst[2 * k]     += a * s00 + b * s10;
+        dst[2 * k + 1] += a * s01 + b * s11;
+    }
 }
 
 // Mixes one running voice into s_mix.
@@ -406,37 +566,183 @@ void mixVoice(NxVoice &v)
     const float g00 = v.gain[0][0], g01 = v.gain[0][1];
     const float g10 = v.gain[1][0], g11 = v.gain[1][1];
     const bool stereo = v.channels > 1;
+    const bool silent = (g00 == 0.0f && g01 == 0.0f && (!stereo || (g10 == 0.0f && g11 == 0.0f)));
     unsigned i = 0;
-    for (; i < NX_MIX_FRAMES; ++i) {
-        float a = v.cur[0] + (v.next[0] - v.cur[0]) * v.frac;
-        if (stereo) {
-            float b = v.cur[1] + (v.next[1] - v.cur[1]) * v.frac;
-            s_mix[2 * i]     += a * g00 + b * g10;
-            s_mix[2 * i + 1] += a * g01 + b * g11;
-        } else {
-            s_mix[2 * i]     += a * g00;
-            s_mix[2 * i + 1] += a * g01;
-        }
-        v.frac += step;
-        bool dry = false;
-        while (v.frac >= 1.0f) {
-            v.frac -= 1.0f;
-            v.cur[0] = v.next[0];
-            v.cur[1] = v.next[1];
-            if (!readFrame(v, v.next)) {
-                dry = true;
+
+    // Zero-gain fast-skip: advance timeline, stagePos, cur/next, and EOF identically
+    // without doing any sample multiply/add into s_mix.
+    if (silent) {
+        for (; i < NX_MIX_FRAMES; ++i) {
+            v.frac += step;
+            bool dry = false;
+            while (v.frac >= 1.0f) {
+                v.frac -= 1.0f;
+                v.cur[0] = v.next[0];
+                v.cur[1] = v.next[1];
+                if (!readFrame(v, v.next)) {
+                    dry = true;
+                    break;
+                }
+            }
+            if (dry) {
+                ++i;
+                if (!v.stream)
+                    v.finished = true;
+                else
+                    __atomic_fetch_add(&s_nStarved, 1u, __ATOMIC_RELAXED);
+                v.primed = false;
                 break;
             }
         }
-        if (dry) {
+        v.samplesPlayed += i;
+        return;
+    }
+
+    // Fast path for unity-pitch 48 kHz voices (the majority of loaded & streamed sounds):
+    // consumes contiguous stage slices directly with NEON FMA while keeping v.cur/v.next
+    // bit-identical to the scalar resampler at every stage boundary.
+    if (fabsf(step - 1.0f) < 1e-6f && v.frac == 0.0f) {
+        while (i < NX_MIX_FRAMES) {
+            const unsigned avail = (v.skipFrames == 0 && v.stagePos < v.stageFrames) ? (v.stageFrames - v.stagePos) : 0;
+            const unsigned rem = NX_MIX_FRAMES - i;
+            if (avail >= 4 && rem >= 4) {
+                const unsigned chunk = rem < avail ? rem : avail;
+                if (stereo) {
+                    s_mix[2 * i]     += v.cur[0] * g00 + v.cur[1] * g10;
+                    s_mix[2 * i + 1] += v.cur[0] * g01 + v.cur[1] * g11;
+                    s_mix[2 * i + 2] += v.next[0] * g00 + v.next[1] * g10;
+                    s_mix[2 * i + 3] += v.next[0] * g01 + v.next[1] * g11;
+                    if (v.stageIsFloat) {
+                        const float *src = v.stageF + v.stagePos * 2;
+                        mixUnityStageFloatStereo(s_mix + 2 * (i + 2), src, chunk - 2, g00, g01, g10, g11);
+                        v.cur[0]  = src[2 * (chunk - 2)];
+                        v.cur[1]  = src[2 * (chunk - 2) + 1];
+                        v.next[0] = src[2 * (chunk - 1)];
+                        v.next[1] = src[2 * (chunk - 1) + 1];
+                    } else {
+                        const int16_t *src = v.stage + v.stagePos * 2;
+                        mixUnityStageS16Stereo(s_mix + 2 * (i + 2), src, chunk - 2, g00, g01, g10, g11);
+                        v.cur[0]  = src[2 * (chunk - 2)] * (1.0f / 32768.0f);
+                        v.cur[1]  = src[2 * (chunk - 2) + 1] * (1.0f / 32768.0f);
+                        v.next[0] = src[2 * (chunk - 1)] * (1.0f / 32768.0f);
+                        v.next[1] = src[2 * (chunk - 1) + 1] * (1.0f / 32768.0f);
+                    }
+                } else {
+                    s_mix[2 * i]     += v.cur[0] * g00;
+                    s_mix[2 * i + 1] += v.cur[0] * g01;
+                    s_mix[2 * i + 2] += v.next[0] * g00;
+                    s_mix[2 * i + 3] += v.next[0] * g01;
+                    if (v.stageIsFloat) {
+                        const float *src = v.stageF + v.stagePos;
+                        mixUnityStageFloatMono(s_mix + 2 * (i + 2), src, chunk - 2, g00, g01);
+                        v.cur[0]  = v.cur[1]  = src[chunk - 2];
+                        v.next[0] = v.next[1] = src[chunk - 1];
+                    } else {
+                        const int16_t *src = v.stage + v.stagePos;
+                        mixUnityStageS16Mono(s_mix + 2 * (i + 2), src, chunk - 2, g00, g01);
+                        v.cur[0]  = v.cur[1]  = src[chunk - 2] * (1.0f / 32768.0f);
+                        v.next[0] = v.next[1] = src[chunk - 1] * (1.0f / 32768.0f);
+                    }
+                }
+                v.stagePos += chunk;
+                v.framesOut += chunk;
+                i += chunk;
+                continue;
+            }
+            if (stereo) {
+                s_mix[2 * i]     += v.cur[0] * g00 + v.cur[1] * g10;
+                s_mix[2 * i + 1] += v.cur[0] * g01 + v.cur[1] * g11;
+            } else {
+                s_mix[2 * i]     += v.cur[0] * g00;
+                s_mix[2 * i + 1] += v.cur[0] * g01;
+            }
+            v.cur[0] = v.next[0];
+            v.cur[1] = v.next[1];
             ++i;
-            // An in-memory sound has ended; a stream waits for its next window.
-            if (!v.stream)
-                v.finished = true;
-            else
-                ++s_nStarved;
-            v.primed = false;
-            break;
+            if (!readFrame(v, v.next)) {
+                if (!v.stream)
+                    v.finished = true;
+                else
+                    ++s_nStarved;
+                v.primed = false;
+                break;
+            }
+        }
+        v.samplesPlayed += i;
+        return;
+    }
+
+    if (stereo) {
+        const bool isFloat = v.stageIsFloat;
+        for (; i < NX_MIX_FRAMES; ++i) {
+            const float a = v.cur[0] + (v.next[0] - v.cur[0]) * v.frac;
+            const float b = v.cur[1] + (v.next[1] - v.cur[1]) * v.frac;
+            s_mix[2 * i]     += a * g00 + b * g10;
+            s_mix[2 * i + 1] += a * g01 + b * g11;
+            v.frac += step;
+            bool dry = false;
+            while (v.frac >= 1.0f) {
+                v.frac -= 1.0f;
+                v.cur[0] = v.next[0];
+                v.cur[1] = v.next[1];
+                if (v.skipFrames == 0 && v.stagePos < v.stageFrames) {
+                    if (isFloat) {
+                        const float *f = v.stageF + v.stagePos * 2;
+                        v.next[0] = f[0];
+                        v.next[1] = f[1];
+                    } else {
+                        const int16_t *f = v.stage + v.stagePos * 2;
+                        v.next[0] = f[0] * (1.0f / 32768.0f);
+                        v.next[1] = f[1] * (1.0f / 32768.0f);
+                    }
+                    ++v.stagePos;
+                    ++v.framesOut;
+                } else if (!readFrame(v, v.next)) {
+                    dry = true;
+                    break;
+                }
+            }
+            if (dry) {
+                ++i;
+                if (!v.stream)
+                    v.finished = true;
+                else
+                    __atomic_fetch_add(&s_nStarved, 1u, __ATOMIC_RELAXED);
+                v.primed = false;
+                break;
+            }
+        }
+    } else {
+        const bool isFloat = v.stageIsFloat;
+        for (; i < NX_MIX_FRAMES; ++i) {
+            const float a = v.cur[0] + (v.next[0] - v.cur[0]) * v.frac;
+            s_mix[2 * i]     += a * g00;
+            s_mix[2 * i + 1] += a * g01;
+            v.frac += step;
+            bool dry = false;
+            while (v.frac >= 1.0f) {
+                v.frac -= 1.0f;
+                v.cur[0] = v.next[0];
+                v.cur[1] = v.next[1];
+                if (v.skipFrames == 0 && v.stagePos < v.stageFrames) {
+                    const float s = isFloat ? v.stageF[v.stagePos] : (v.stage[v.stagePos] * (1.0f / 32768.0f));
+                    v.next[0] = v.next[1] = s;
+                    ++v.stagePos;
+                    ++v.framesOut;
+                } else if (!readFrame(v, v.next)) {
+                    dry = true;
+                    break;
+                }
+            }
+            if (dry) {
+                ++i;
+                if (!v.stream)
+                    v.finished = true;
+                else
+                    __atomic_fetch_add(&s_nStarved, 1u, __ATOMIC_RELAXED);
+                v.primed = false;
+                break;
+            }
         }
     }
     v.samplesPlayed += i;
@@ -447,30 +753,48 @@ void mixInto(int16_t *out)
     u64 t0 = armGetSystemTick();
     memset(s_mix, 0, sizeof(s_mix));
     unsigned running = 0;
+    for (int idx = 0; idx < SND_MAX_VOICES; ++idx) {
+        VoiceLock lock(idx);
+        NxVoice &v = s_voice[idx];
+        if (!v.active || !v.running || v.finished)
+            continue;
+        ++running;
+        mixVoice(v);
+    }
+#ifdef KISAK_SP
+    if (G_ZMSaverAudioMuted_SP())
+        memset(s_mix, 0, sizeof(s_mix));
+#endif
+    if (__atomic_load_n(&s_cinematicAudio, __ATOMIC_RELAXED) && Sys_BinkHasFocus())
     {
-        Lock lock;
-        for (NxVoice &v : s_voice) {
-            if (!v.active || !v.running || v.finished)
-                continue;
-            ++running;
-            mixVoice(v);
-        }
-        if (s_cinematicAudio && Sys_BinkHasFocus())
+        unsigned queued = (NX_OUT_BUFFERS - 1) * NX_MIX_FRAMES;
+        u64 played;
+        if (hosversionAtLeast(4, 0, 0) && R_SUCCEEDED(audoutGetAudioOutPlayedSampleCount(&played)))
         {
-            unsigned queued = (NX_OUT_BUFFERS - 1) * NX_MIX_FRAMES;
-            u64 played;
-            if (hosversionAtLeast(4, 0, 0) && R_SUCCEEDED(audoutGetAudioOutPlayedSampleCount(&played)))
-            {
-                const u64 pending = s_outputSubmitted > played ? s_outputSubmitted - played : 0;
-                if (pending <= NX_OUT_BUFFERS * NX_MIX_FRAMES)
-                    queued = unsigned(pending);
-            }
-            s_cinematicAudio->mix(s_mix, NX_MIX_FRAMES, queued, Sys_BinkTimeUs());
+            const u64 pending = s_outputSubmitted > played ? s_outputSubmitted - played : 0;
+            if (pending <= NX_OUT_BUFFERS * NX_MIX_FRAMES)
+                queued = unsigned(pending);
         }
+        CinLock lock;
+        if (s_cinematicAudio)
+            s_cinematicAudio->mix(s_mix, NX_MIX_FRAMES, queued, Sys_BinkTimeUs());
     }
     if (running > s_peakRunning)
         s_peakRunning = running;
-    for (unsigned i = 0; i < NX_MIX_FRAMES * 2; ++i)
+    unsigned i = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+    const float32x4_t vScale = vdupq_n_f32(32767.0f);
+    const float32x4_t vMin = vdupq_n_f32(-32768.0f);
+    const float32x4_t vMax = vdupq_n_f32(32767.0f);
+    for (; i + 8 <= NX_MIX_FRAMES * 2; i += 8) {
+        const float32x4_t loF = vmaxq_f32(vminq_f32(vmulq_f32(vld1q_f32(s_mix + i), vScale), vMax), vMin);
+        const float32x4_t hiF = vmaxq_f32(vminq_f32(vmulq_f32(vld1q_f32(s_mix + i + 4), vScale), vMax), vMin);
+        const int16x4_t lo16 = vqmovn_s32(vcvtq_s32_f32(loF));
+        const int16x4_t hi16 = vqmovn_s32(vcvtq_s32_f32(hiF));
+        vst1q_s16(out + i, vcombine_s16(lo16, hi16));
+    }
+#endif
+    for (; i < NX_MIX_FRAMES * 2; ++i)
         out[i] = clamp16((int)(s_mix[i] * 32767.0f));
     s_mixTicks += armGetSystemTick() - t0;
 }
@@ -510,9 +834,18 @@ bool startOutput()
             s_outputSubmitted += NX_MIX_FRAMES;
     }
     s_quit = false;
-    // Above the main thread (0x2C) so a long frame does not starve the output.
-    if (R_FAILED(threadCreate(&s_thread, mixerThread, nullptr, nullptr, 0x10000, 0x2B, -2))
-        || R_FAILED(threadStart(&s_thread))) {
+    // Well above the main thread (0x2C) so a long frame does not starve audio,
+    // preferring core 2 on Switch 1 (mask 0x7) so audio does not preempt Main on core 0.
+    if (R_FAILED(threadCreate(&s_thread, mixerThread, nullptr, nullptr, 0x10000, 0x29, -2))) {
+        audoutStopAudioOut();
+        audoutExit();
+        return false;
+    }
+#ifndef KISAK_NX2
+    svcSetThreadCoreMask(s_thread.handle, 2, 0x7);
+#endif
+    if (R_FAILED(threadStart(&s_thread))) {
+        threadClose(&s_thread);
         audoutStopAudioOut();
         audoutExit();
         return false;
@@ -593,18 +926,25 @@ bool createVoice(int voiceIndex, const snd_alias_t *alias, const snd_asset *snd,
     const bool wma = snd->format == SND_ASSET_FORMAT_WMA && !stream && snd->seek_table_count;
     bool ok = (snd->format == SND_ASSET_FORMAT_PCMS16 || snd->format == SND_ASSET_FORMAT_MSADPCM || wma)
            && (snd->channel_count == 1 || snd->channel_count == 2) && snd->frame_rate;
-    Lock lock;
+    // Quiesce this voice slot first so openWma() can run completely unlocked
+    // without blocking the mixer thread on other voices.
+    {
+        VoiceLock lock(voiceIndex);
+        s_voice[voiceIndex].active = false;
+        s_voice[voiceIndex].running = false;
+    }
     if (ok && wma && !openWma(voiceIndex, snd))
         ok = false;
     if (!ok) {
         noteRefused(alias, snd->format);
         return false;
     }
+    VoiceLock lock(voiceIndex);
     NxVoice &v = s_voice[voiceIndex];
-    memset(&v, 0, sizeof(v));
+    memset(&v, 0, offsetof(NxVoice, stage));
     v.totalUnits = wma ? snd->seek_table_count : 0;
     v.active = true;
-    v.stream = SND_IsStream(voiceIndex);
+    v.stream = stream;
     v.looping = isLooping;
     v.format = snd->format;
     v.channels = snd->channel_count;
@@ -616,11 +956,11 @@ bool createVoice(int voiceIndex, const snd_alias_t *alias, const snd_asset *snd,
         v.dataSize = snd->data_size;
     }
     if (snd->format == SND_ASSET_FORMAT_MSADPCM)
-        ++s_nStartAdpcm;
+        __atomic_fetch_add(&s_nStartAdpcm, 1u, __ATOMIC_RELAXED);
     else if (wma)
-        ++s_nStartWma;
+        __atomic_fetch_add(&s_nStartWma, 1u, __ATOMIC_RELAXED);
     else
-        ++s_nStartPcm;
+        __atomic_fetch_add(&s_nStartPcm, 1u, __ATOMIC_RELAXED);
     return true;
 }
 
@@ -653,6 +993,46 @@ void channelError(int voiceIndex)
         alias->soundFile->exists = 0;
 }
 
+struct TimeshiftPlan {
+    bool finished;
+    unsigned skipFrames;
+    unsigned alignedFrames;
+    unsigned block;
+    unsigned intraSkip;
+    unsigned byteSkip;
+    int appliedMs;
+};
+
+TimeshiftPlan planTimeshift(const snd_asset *snd, bool isLooping, int timeshiftMs)
+{
+    TimeshiftPlan plan{};
+    if (timeshiftMs <= 0 || !snd || !snd->frame_rate)
+        return plan;
+    uint64_t frames = ((uint64_t)(unsigned)timeshiftMs * snd->frame_rate) / 1000ull;
+    if (snd->frame_count) {
+        if (isLooping)
+            frames %= snd->frame_count;
+        else if (frames >= snd->frame_count) {
+            plan.finished = true;
+            return plan;
+        }
+    }
+    plan.skipFrames = (unsigned)frames;
+    plan.appliedMs = (int)(1000ull * plan.skipFrames / snd->frame_rate);
+    if (snd->format == SND_ASSET_FORMAT_MSADPCM) {
+        plan.block = plan.skipFrames / NX_ADPCM_BLOCK_FRAMES;
+        plan.alignedFrames = plan.block * NX_ADPCM_BLOCK_FRAMES;
+        plan.intraSkip = plan.skipFrames - plan.alignedFrames;
+        plan.byteSkip = plan.block * (NX_ADPCM_BLOCK_BYTES * snd->channel_count);
+    } else if (snd->format == SND_ASSET_FORMAT_PCMS16) {
+        plan.alignedFrames = plan.skipFrames;
+        plan.byteSkip = plan.skipFrames * (2u * snd->channel_count);
+    } else {
+        plan.intraSkip = plan.skipFrames;
+    }
+    return plan;
+}
+
 void updateStreamVoice(int voiceIndex)
 {
     NxVoice &v = s_voice[voiceIndex];
@@ -670,12 +1050,26 @@ void updateStreamVoice(int voiceIndex)
             return;
         const snd_asset *header = Snd_StreamGetHeader(voiceIndex);
         bool isLooping = (g_snd.voice[voiceIndex].alias->flags & 1) != 0;
+        const TimeshiftPlan plan = planTimeshift(header, isLooping, s_pendingTimeshift[voiceIndex]);
+        s_pendingTimeshift[voiceIndex] = 0;
+        if (plan.finished) {
+            SND_StopVoice(voiceIndex);
+            return;
+        }
         if (!createVoice(voiceIndex, g_snd.voice[voiceIndex].alias, header, isLooping)) {
             channelError(voiceIndex);
             return;
         }
+        if (plan.byteSkip)
+            Snd_StreamSeek(voiceIndex, plan.byteSkip);
+        if (plan.skipFrames) {
+            v.framesOut = plan.alignedFrames;
+            v.skipFrames = plan.intraSkip;
+        }
         unsigned lengthMS = (unsigned)(1000ull * header->frame_count / header->frame_rate);
-        SND_SetSoundFileVoiceInfo(voiceIndex, header->channel_count, header->frame_rate, lengthMS, 0, SFLS_LOADED);
+        SND_SetSoundFileVoiceInfo(voiceIndex, header->channel_count, header->frame_rate, lengthMS, plan.appliedMs, SFLS_LOADED);
+        if (plan.appliedMs)
+            g_snd.voice[voiceIndex].startTime = g_snd.time + g_snd.voice[voiceIndex].startDelay - plan.appliedMs;
         SND_UpdateVoice(&g_snd.voice[voiceIndex], 0.0f);
     }
     while (Snd_StreamGetFreeWindows(voiceIndex)) {
@@ -730,6 +1124,7 @@ int startAliasStream(SndStartAliasInfo *startAliasInfo, unsigned int voiceIndex)
         primeSize = alias->soundFile->u.streamSnd->primeSnd->size;
     }
     Snd_StreamOpen(voiceIndex, filename, (alias->flags & 1) != 0, primeSize, primeData);
+    s_pendingTimeshift[voiceIndex] = startAliasInfo->timeshift > 0 ? startAliasInfo->timeshift : 0;
     SND_SetVoiceStartInfo(voiceIndex, startAliasInfo);
     SND_SetSoundFileVoiceInfo(voiceIndex, 0, 0, 0, 0, SFLS_LOADING);
     SD_UpdateVoice(voiceIndex);
@@ -740,13 +1135,37 @@ int startAliasRam(SndStartAliasInfo *startAliasInfo, int voiceIndex)
 {
     bool isLooping = (startAliasInfo->alias->flags & 1) != 0;
     const snd_asset *snd = &startAliasInfo->alias->soundFile->u.loadSnd->sound;
+    const TimeshiftPlan plan = planTimeshift(snd, isLooping, startAliasInfo->timeshift);
+    if (plan.finished)
+        return -1;
     if (!createVoice(voiceIndex, startAliasInfo->alias, snd, isLooping))
         return -1;
+    if (plan.skipFrames) {
+        VoiceLock lock(voiceIndex);
+        NxVoice &v = s_voice[voiceIndex];
+        if (snd->format == SND_ASSET_FORMAT_PCMS16) {
+            unsigned avail = v.dataSize / (2u * v.channels);
+            unsigned applied = plan.skipFrames < avail ? plan.skipFrames : avail;
+            v.nextUnit = applied;
+            v.framesOut = applied;
+        } else if (snd->format == SND_ASSET_FORMAT_MSADPCM) {
+            unsigned bb = blockBytes(v);
+            unsigned maxBlocks = bb ? (v.dataSize / bb) : 0;
+            unsigned block = plan.block < maxBlocks ? plan.block : maxBlocks;
+            v.nextUnit = block;
+            v.framesOut = block * NX_ADPCM_BLOCK_FRAMES;
+            v.skipFrames = (block == plan.block) ? plan.intraSkip : 0;
+        } else {
+            v.skipFrames = plan.intraSkip;
+        }
+    }
     unsigned rate = snd->frame_rate;
     unsigned totalMsec = isLooping ? 0
         : startAliasInfo->startDelay + (unsigned)((double)snd->frame_count * 1000.0 / (double)rate);
-    SND_SetSoundFileVoiceInfo(voiceIndex, snd->channel_count, rate, totalMsec, 0, SFLS_LOADED);
+    SND_SetSoundFileVoiceInfo(voiceIndex, snd->channel_count, rate, totalMsec, plan.appliedMs, SFLS_LOADED);
     SND_SetVoiceStartInfo(voiceIndex, startAliasInfo);
+    if (plan.appliedMs)
+        g_snd.voice[voiceIndex].startTime -= plan.appliedMs;
     return startAliasInfo->playbackId;
 }
 
@@ -816,18 +1235,18 @@ bool Snd_AttachCinematicAudio(BinkAudioQueue *audio)
 {
     if (!s_threadRunning)
         return false;
-    Lock lock;
+    CinLock lock;
     if (s_cinematicAudio)
         return false;
-    s_cinematicAudio = audio;
+    __atomic_store_n(&s_cinematicAudio, audio, __ATOMIC_RELEASE);
     return true;
 }
 
 void Snd_DetachCinematicAudio(BinkAudioQueue *audio)
 {
-    Lock lock;
+    CinLock lock;
     if (s_cinematicAudio == audio)
-        s_cinematicAudio = nullptr;
+        __atomic_store_n(&s_cinematicAudio, (BinkAudioQueue *)nullptr, __ATOMIC_RELEASE);
 }
 
 extern "C++" {
@@ -839,7 +1258,9 @@ bool __cdecl SD_Xaudio2CanInit()
 
 char __cdecl SD_Init()
 {
-    rmutexInit(&s_lock);
+    for (int i = 0; i < SND_MAX_VOICES; ++i)
+        rmutexInit(&s_voiceLock[i]);
+    rmutexInit(&s_cinematicLock);
     memset(s_voice, 0, sizeof(s_voice));
 
     // SND_InitMasterVoice: the engine pans for the speakers the device has.
@@ -884,7 +1305,7 @@ int __cdecl SD_StartAlias(SndStartAliasInfo *startAliasInfo, unsigned int voice)
 
 void __cdecl SD_StopVoice(int voiceIndex)
 {
-    Lock lock;
+    VoiceLock lock(voiceIndex);
     NxVoice &v = s_voice[voiceIndex];
     if (v.active && v.looping) {
         ++s_nLoopStops;
@@ -899,6 +1320,7 @@ void __cdecl SD_StopVoice(int voiceIndex)
     }
     v.active = false;
     v.running = false;
+    s_pendingTimeshift[voiceIndex] = 0;
     if (SND_IsStream(voiceIndex)) {
         for (int i = 0; i < 2; ++i) {
             if (v.windows[i]) {
@@ -916,7 +1338,7 @@ void __cdecl SD_StopVoice(int voiceIndex)
 
 void __cdecl SD_UpdateVoice(unsigned int voiceIndex)
 {
-    Lock lock;
+    VoiceLock lock((int)voiceIndex);
     if (SND_IsStream(voiceIndex)) {
         updateStreamVoice((int)voiceIndex);
         if (!g_snd.voiceAliasHash[voiceIndex])
@@ -945,7 +1367,7 @@ void __cdecl SD_PreUpdate()
 
 void __cdecl SD_PauseVoice(int voiceIndex)
 {
-    Lock lock;
+    VoiceLock lock(voiceIndex);
     g_snd.voice[voiceIndex].paused = 1;
     if (g_snd.voice[voiceIndex].soundFileInfo.loadingState != SFLS_LOADING)
         s_voice[voiceIndex].running = false;
@@ -953,7 +1375,7 @@ void __cdecl SD_PauseVoice(int voiceIndex)
 
 void __cdecl SD_UnpauseVoice(int voiceIndex)
 {
-    Lock lock;
+    VoiceLock lock(voiceIndex);
     if (g_snd.voice[voiceIndex].soundFileInfo.loadingState != SFLS_LOADING)
         s_voice[voiceIndex].running = true;
 }

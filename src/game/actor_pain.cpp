@@ -6,6 +6,9 @@
 #include "actor_events.h"
 #include "actor_orientation.h"
 #include "actor_state.h"
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <game_mp/g_zmsaver_sp.h>
+#endif
 
 bool __fastcall Actor_InPain(const actor_s *self)
 {
@@ -20,6 +23,10 @@ bool __fastcall Actor_Pain_Start(actor_s *self, ai_state_t ePrevState)
         __debugbreak();
     self->iPainTime = level.time;
     Actor_ClearPath(self);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (G_ZMSaverStartingActorPain_SP(*self->ent))
+        return true;
+#endif
     Actor_AnimPain(self);
     Scr_Notify(self->ent, scr_const.pain, 0);
     return 1;

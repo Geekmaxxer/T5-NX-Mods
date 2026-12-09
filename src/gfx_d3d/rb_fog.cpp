@@ -30,14 +30,16 @@ void    R_SetFrameFog(GfxCmdBufInput *input, const GfxViewInfo *viewInfo)
         fog = &data->fogSettings;
         R_SetInputCodeConstantFromVec4(input, CONST_SRC_CODE_SUN_FOG_COLOR, data->fogSettings.sunFogColor);
         R_SetInputCodeConstantFromVec4(input, CONST_SRC_CODE_SUN_FOG_DIR, data->fogSettings.sunFogDir);
-        slopeAng = 1.0e7;
-        startAng = cos(data->fogSettings.sunFogStartAng * 0.017453292);
-        endAng = cos(data->fogSettings.sunFogEndAng * 0.017453292);
+        constexpr float kDegToRad = 0.017453292f;
+        constexpr float kLn2 = 0.69314718f;
+        slopeAng = 1.0e7f;
+        startAng = cosf(data->fogSettings.sunFogStartAng * kDegToRad);
+        endAng = cosf(data->fogSettings.sunFogEndAng * kDegToRad);
 
-        if ((startAng - endAng) != 0.0)
-            slopeAng = 1.0 / (startAng - endAng);
+        if ((startAng - endAng) != 0.0f)
+            slopeAng = 1.0f / (startAng - endAng);
 
-        parms[0] = (-(endAng)) * slopeAng;
+        parms[0] = -endAng * slopeAng;
         parms[1] = slopeAng;
         parms[2] = 0.0f;
         parms[3] = 0.0f;
@@ -50,37 +52,39 @@ void    R_SetFrameFog(GfxCmdBufInput *input, const GfxViewInfo *viewInfo)
         viewerZ = viewInfo->cullViewInfo.viewParms.origin[2] - fog->baseHeight;
         fog_density = fog->density;
         fog_maxDensity = fog->maxDensity;
-        if (fog_density == 0.0)
+        if (fog_density == 0.0f)
         {
-            R_SetInputCodeConstant(input, CONST_SRC_CODE_FOG, 0.0, 0.0, 0.0, 0.0);
-            R_SetInputCodeConstant(input, CONST_SRC_CODE_FOG2, 0.0, 0.0, 0.0, 0.0);
+            R_SetInputCodeConstant(input, CONST_SRC_CODE_FOG, 0.0f, 0.0f, 0.0f, 0.0f);
+            R_SetInputCodeConstant(input, CONST_SRC_CODE_FOG2, 0.0f, 0.0f, 0.0f, 0.0f);
         }
         else
         {
-            memset(&parms2[1], 0, 12);
+            parms2[1] = 0.0f;
+            parms2[2] = 0.0f;
+            parms2[3] = 0.0f;
 
-            if (fog_maxDensity > (100.0 * fog_density))
-                fog_maxDensity = 100.0 * fog_density;
+            if (fog_maxDensity > (100.0f * fog_density))
+                fog_maxDensity = 100.0f * fog_density;
             if (fog_density > fog_maxDensity)
                 fog_maxDensity = fog_density;
 
-            parms[0] = log((float)(fog_density / fog_maxDensity)) - (float)((float)(fog->heightDensity * viewerZ) * log(2.0));
-            if (parms[0] >= 0.0)
+            parms[0] = logf(fog_density / fog_maxDensity) - (fog->heightDensity * viewerZ) * kLn2;
+            if (parms[0] >= 0.0f)
             {
-                parms2[0] = parms[0] + 1.0;
+                parms2[0] = parms[0] + 1.0f;
             }
             else
             {
-                parms2[0] = exp(parms[0]);
+                parms2[0] = expf(parms[0]);
             }
 
             parms[1] = -fog_maxDensity;
             parms[2] = fog_density * fog->fogStart;
-            parms[3] = -fog->heightDensity * log(2.0);
+            parms[3] = -fog->heightDensity * kLn2;
 
-            if (fog->heightDensity > 0.0)
+            if (fog->heightDensity > 0.0f)
             {
-                parms[1] *= log(2.0);
+                parms[1] *= kLn2;
             }
             R_SetInputCodeConstantFromVec4(input, CONST_SRC_CODE_FOG, parms);
             R_SetInputCodeConstantFromVec4(input, CONST_SRC_CODE_FOG2, parms2);

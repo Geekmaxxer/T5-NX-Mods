@@ -21,12 +21,12 @@ profile=clean((root/'src/universal/profile.h').read_text())
 profile=profile.replace(function('src/universal/profile.h','static inline uint64_t NxProf_Now()'),'static inline uint64_t NxProf_Now(){return ++reads;}')
 code+=profile+'\n'+clean((root/'src/nx/nx_stall_scope.h').read_text())
 code+=r"""
-NxProfSite::NxProfSite(const char*n):name(n),next(nullptr),ticks{},calls{},gpuScope(-1){}
+void NxProf_RegisterSite(NxProfSite*s){s->registered=2;}
 NxProfSite *volatile g_nxProfStack[NX_PROF_THREADS][NX_PROF_STACK]{};
 volatile int g_nxProfDepth[NX_PROF_THREADS]{};
 std::atomic<int> s_nextSlot{1};char s_threadNames[NX_PROF_THREADS][32]{"main"};
-bool enabled=false;int selectedSlot=0;
-bool NxProf_Enabled(){return enabled;}
+bool g_nxProfEnabled=false;int selectedSlot=0;
+bool NxProf_Enabled(){return g_nxProfEnabled;}
 int NxProf_ThreadSlot(){return selectedSlot;}
 void NxProf_GpuBegin(int){++gpuBegins;}
 void NxProf_GpuEnd(int){++gpuEnds;}
@@ -34,7 +34,7 @@ void NxProf_GpuEnd(int){++gpuEnds;}
 code+=function('src/nx/nx_prof.cpp','int NxProf_DescribeOpenScopes(')
 code+=r"""
 int main(){
- NxProfSite frame("Main frame"),present("Graphics present"),timed("timed");timed.gpuScope=0;
+ NxProfSite frame{"Main frame",nullptr,{},{},-1,2},present{"Graphics present",nullptr,{},{},-1,2},timed{"timed",nullptr,{},{},0,2};
  char report[1024];
  {
   NxStallScope main(&frame);assert(g_nxProfDepth[0]==1);
@@ -42,10 +42,10 @@ int main(){
   {NxStallScope child(&present);NxProf_DescribeOpenScopes(report,sizeof(report));
    assert(strstr(report,"main")&&strstr(report,"Main frame > Graphics present")&&g_nxProfDepth[0]==2);}
   assert(g_nxProfDepth[0]==1&&reads==0&&gpuBegins==0);
-  enabled=true;
+  g_nxProfEnabled=true;
   {NxProfZone active(&timed);assert(g_nxProfDepth[0]==2&&gpuBegins==1);
    {NxStallScope child(&present);assert(g_nxProfDepth[0]==3);}
-   enabled=false;}
+   g_nxProfEnabled=false;}
   assert(g_nxProfDepth[0]==1&&timed.calls[0]==1&&gpuEnds==1);
  }
  assert(g_nxProfDepth[0]==0);

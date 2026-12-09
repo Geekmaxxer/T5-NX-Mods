@@ -194,14 +194,10 @@ void __cdecl R_EndPixMaterialInternal(GfxCmdBufState *state)
 
 void __cdecl R_SetPixPrimarySortKey(GfxCmdBufState *state, unsigned int primarySortKey)
 {
-    const char *v2; // eax
-
     if ( state->pixPrimarySortKey != primarySortKey )
     {
         R_EndPixMaterialInternal(state);
         state->pixPrimarySortKey = primarySortKey;
-        v2 = va("key: %d", state->pixPrimarySortKey);
-        //PIXSetMarker(-1, v2);
     }
 }
 
@@ -501,18 +497,26 @@ void __cdecl R_DrawTessTechnique(GfxCmdBufContext context, const GfxDrawPrimArgs
     }
     R_CheckVertexDataOverflow(32 * tess.vertexCount);
     vertexOffset = R_SetVertexData(context.state, &tess, tess.vertexCount, 32);
+    const bool useBaseVertex = ((vertexOffset & 31u) == 0);
+    const int baseVertexIndex = useBaseVertex ? (int)(vertexOffset >> 5) : 0;
+    const unsigned int streamOffset = useBaseVertex ? 0u : vertexOffset;
     for ( passIndex = 0; passIndex < technique->passCount; ++passIndex )
     {
         R_SetupPass(context, passIndex);
         R_UpdateVertexDecl(context.state);
         R_SetupPassCriticalPixelShaderArgs(context);
         vb = gfxBuf.dynamicVertexBuffer->buffer;
+#ifndef NDEBUG
         if ( !vb && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\rb_shade.cpp", 279, 0, "%s", "vb") )
             __debugbreak();
-        R_SetStreamSource(&context.state->prim, vb, vertexOffset, 0x20u);
+#endif
+        R_SetStreamSource(&context.state->prim, vb, streamOffset, 0x20u);
         R_SetupPassPerObjectArgs(context);
         R_SetupPassPerPrimArgs(context);
-        R_DrawIndexedPrimitive(&context.state->prim, args);
+        if ( useBaseVertex )
+            R_DrawIndexedPrimitiveBaseVertex(&context.state->prim, args, baseVertexIndex);
+        else
+            R_DrawIndexedPrimitive(&context.state->prim, args);
     }
     if ( isPixelCostEnabled )
         R_PixelCost_EndSurface(context);

@@ -94,11 +94,8 @@ void __cdecl Sys_AddWorkerCmdInternal(jqWorkerCmd *name, unsigned __int8 *data, 
         batch.ConditionalValue = cond->value;
     }
 #ifdef KISAK_64BIT
-    // LP64: store the full pointer across ParamData[0..1]. The fence value
-    // written to ParamData[1] on x86 is never read back from the batch; keep
-    // the atomic increment only for its side effect on ppu_fence.
+    // LP64: store the full pointer across ParamData[0..1]. ppu_fence is never read back.
     memcpy(batch.ParamData, &name, sizeof(name));
-    _InterlockedExchangeAdd(&name->ppu_fence, 1u);
 #else
     batch.ParamData[0] = (unsigned int)name;
     batch.ParamData[1] = _InterlockedExchangeAdd(&name->ppu_fence, 1u);
@@ -120,12 +117,14 @@ jqBatch::jqBatch()
 
 void __cdecl Sys_WaitWorkerCmdInternal(jqWorkerCmd *name)
 {
-    unsigned __int64 startTime; // [esp+8h] [ebp-8h]
-
-    startTime = tlPcGetTick().QuadPart;
+#ifndef NDEBUG
+    unsigned __int64 startTime = tlPcGetTick().QuadPart;
     jqSafeFlush(&name->module->Group, 0);
     if ( Sys_IsMainThread() )
         gMainWaitWorker += tlPcGetTick().QuadPart - startTime;
+#else
+    jqSafeFlush(&name->module->Group, 0);
+#endif
 }
 
 void __cdecl Sys_AssistAndWaitWorkerCmdInternal(jqWorkerCmd *name)

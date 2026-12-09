@@ -86,48 +86,31 @@ int registeredFontCount;
 Font_s *registeredFont[16];
 
 
-const Glyph *__cdecl R_GetCharacterGlyph(Font_s *font, unsigned int letter)
+const Glyph *__cdecl R_GetCharacterGlyphSlow(Font_s *font, unsigned int letter)
 {
-    Glyph *glyph; // [esp+0h] [ebp-10h]
-    int top; // [esp+4h] [ebp-Ch]
-    int bottom; // [esp+8h] [ebp-8h]
-    int mid; // [esp+Ch] [ebp-4h]
+    int top;
+    int bottom;
+    int mid;
 
 #ifdef KISAK_NX
     if (letter >= 1 && letter <= 4)
         letter = ((letter - 1) ^ 1u) + 1;
 #endif
-    if ( letter < 0x20 || letter > 0x7F )
+    if ( letter >= 0x20u && letter <= 0x7Fu )
+        return &font->glyphs[letter - 32];
+    top = font->glyphCount - 1;
+    bottom = 96;
+    while ( bottom <= top )
     {
-        top = font->glyphCount - 1;
-        bottom = 96;
-        while ( bottom <= top )
-        {
-            mid = (bottom + top) / 2;
-            if ( font->glyphs[mid].letter == letter )
-                return &font->glyphs[mid];
-            if ( font->glyphs[mid].letter >= letter )
-                top = mid - 1;
-            else
-                bottom = mid + 1;
-        }
-        return font->glyphs + 14;
+        mid = (bottom + top) >> 1;
+        if ( font->glyphs[mid].letter == letter )
+            return &font->glyphs[mid];
+        if ( font->glyphs[mid].letter >= letter )
+            top = mid - 1;
+        else
+            bottom = mid + 1;
     }
-    else
-    {
-        glyph = &font->glyphs[letter - 32];
-        if ( glyph->letter != letter
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_font.cpp",
-                        48,
-                        0,
-                        "%s",
-                        "glyph->letter == letter") )
-        {
-            __debugbreak();
-        }
-        return glyph;
-    }
+    return font->glyphs + 14;
 }
 
 unsigned int __cdecl R_FontGetRandomLetter(Font_s *font, int seed)

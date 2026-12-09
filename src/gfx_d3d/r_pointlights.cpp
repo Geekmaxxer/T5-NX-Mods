@@ -49,47 +49,85 @@ void __cdecl GenerateLightGridBasisDirs()
     }
 }
 
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
+
 void __cdecl GatherIncidentEnergyInSpaceForLightFromDir(
                 const float *energy,
                 const float *lightFromDir,
                 float (*incidentEnergy)[3])
 {
-    float *v3; // [esp+0h] [ebp-14h]
-    float attenuation; // [esp+Ch] [ebp-8h]
-    int sampleIndex; // [esp+10h] [ebp-4h]
+#ifdef __aarch64__
+    const float32x4_t vLx = vdupq_n_f32(lightFromDir[0]);
+    const float32x4_t vLy = vdupq_n_f32(lightFromDir[1]);
+    const float32x4_t vLz = vdupq_n_f32(lightFromDir[2]);
+    const float32x4_t vEr = vdupq_n_f32(energy[0]);
+    const float32x4_t vEg = vdupq_n_f32(energy[1]);
+    const float32x4_t vEb = vdupq_n_f32(energy[2]);
+    const float32x4_t vZero = vdupq_n_f32(0.0f);
+    for ( int i = 0; i < 56; i += 4 )
+    {
+        const float32x4x3_t b = vld3q_f32(&gridBasisDirs[i][0]);
+        const float32x4_t dot = vfmaq_f32(vfmaq_f32(vmulq_f32(b.val[0], vLx), b.val[1], vLy), b.val[2], vLz);
+        const float32x4_t att = vmaxq_f32(dot, vZero);
+        float32x4x3_t inc = vld3q_f32(&(*incidentEnergy)[3 * i]);
+        inc.val[0] = vfmaq_f32(inc.val[0], att, vEr);
+        inc.val[1] = vfmaq_f32(inc.val[1], att, vEg);
+        inc.val[2] = vfmaq_f32(inc.val[2], att, vEb);
+        vst3q_f32(&(*incidentEnergy)[3 * i], inc);
+    }
+#else
+    float *v3;
+    float attenuation;
+    int sampleIndex;
 
     for ( sampleIndex = 0; sampleIndex < 56; ++sampleIndex )
     {
-        attenuation = (float)((float)(gridBasisDirs[sampleIndex][0] * *lightFromDir)
-                                                + (float)(gridBasisDirs[sampleIndex][1] * lightFromDir[1]))
-                                + (float)(gridBasisDirs[sampleIndex][2] * lightFromDir[2]);
-        if ( attenuation > 0.0 )
+        attenuation = gridBasisDirs[sampleIndex][0] * lightFromDir[0]
+                    + gridBasisDirs[sampleIndex][1] * lightFromDir[1]
+                    + gridBasisDirs[sampleIndex][2] * lightFromDir[2];
+        if ( attenuation > 0.0f )
         {
             v3 = &(*incidentEnergy)[3 * sampleIndex];
-            *v3 = (float)(attenuation * *energy) + *v3;
-            v3[1] = (float)(attenuation * energy[1]) + v3[1];
-            v3[2] = (float)(attenuation * energy[2]) + v3[2];
+            v3[0] += attenuation * energy[0];
+            v3[1] += attenuation * energy[1];
+            v3[2] += attenuation * energy[2];
         }
     }
+#endif
 }
 
 void __cdecl AddLightGridLightingForDir(float (*lightingForDir)[3], GfxDecodedLightGridColors *colors)
 {
-    float *src; // [esp+Ch] [ebp-Ch]
-    float *dest; // [esp+10h] [ebp-8h]
-    int sampleIndex; // [esp+14h] [ebp-4h]
-
-    for ( sampleIndex = 0; sampleIndex < 56; ++sampleIndex )
+#ifdef __aarch64__
+    for ( int i = 0; i < 56; i += 4 )
     {
-        src = &(*lightingForDir)[3 * sampleIndex];
-        *src = sqrtf(*src);
+        float32x4x3_t s = vld3q_f32(&(*lightingForDir)[3 * i]);
+        s.val[0] = vsqrtq_f32(s.val[0]);
+        s.val[1] = vsqrtq_f32(s.val[1]);
+        s.val[2] = vsqrtq_f32(s.val[2]);
+        vst3q_f32(&(*lightingForDir)[3 * i], s);
+
+        float32x4x4_t d = vld4q_f32(&colors->rgb[i][0]);
+        d.val[0] = vaddq_f32(d.val[0], s.val[0]);
+        d.val[1] = vaddq_f32(d.val[1], s.val[1]);
+        d.val[2] = vaddq_f32(d.val[2], s.val[2]);
+        vst4q_f32(&colors->rgb[i][0], d);
+    }
+#else
+    for ( int sampleIndex = 0; sampleIndex < 56; ++sampleIndex )
+    {
+        float *src = &(*lightingForDir)[3 * sampleIndex];
+        src[0] = sqrtf(src[0]);
         src[1] = sqrtf(src[1]);
         src[2] = sqrtf(src[2]);
-        dest = colors->rgb[sampleIndex];
-        *dest = *src + *dest;
-        dest[1] = src[1] + dest[1];
-        dest[2] = src[2] + dest[2];
+        float *dest = colors->rgb[sampleIndex];
+        dest[0] += src[0];
+        dest[1] += src[1];
+        dest[2] += src[2];
     }
+#endif
 }
 
 char __cdecl EvaluateHeroLightForGrid(
@@ -119,22 +157,22 @@ char __cdecl EvaluateHeroLightForGrid(
     if ( distSq > (float)(light->radius * light->radius) )
         return 0;
     dist = sqrtf(distSq);
-    if ( dist < 0.001 )
+    if ( dist < 0.001f )
         return 0;
-    *dirToLight = (float)(1.0 / dist) * delta;
-    dirToLight[1] = (float)(1.0 / dist) * delta_4;
-    dirToLight[2] = (float)(1.0 / dist) * delta_8;
+    const float invDist = 1.0f / dist;
+    dirToLight[0] = invDist * delta;
+    dirToLight[1] = invDist * delta_4;
+    dirToLight[2] = invDist * delta_8;
     spotFactor = 1.0f;
     if ( light->type == 2 )
     {
-        spotDot = (float)((float)(*dirToLight * light->dir[0]) + (float)(dirToLight[1] * light->dir[1]))
-                        + (float)(dirToLight[2] * light->dir[2]);
+        spotDot = dirToLight[0] * light->dir[0] + dirToLight[1] * light->dir[1] + dirToLight[2] * light->dir[2];
         if ( light->cosHalfFovOuter >= spotDot )
             return 0;
         if ( light->cosHalfFovInner > spotDot )
         {
-            spotScale = (float)(spotDot - light->cosHalfFovOuter) / (float)(light->cosHalfFovInner - light->cosHalfFovOuter);
-            if ( spotScale < 1.0 )
+            spotScale = (spotDot - light->cosHalfFovOuter) / (light->cosHalfFovInner - light->cosHalfFovOuter);
+            if ( spotScale < 1.0f )
             {
                 for ( exponent = 0; exponent < light->exponent; ++exponent )
                     spotFactor = spotFactor * spotScale;
@@ -142,15 +180,8 @@ char __cdecl EvaluateHeroLightForGrid(
         }
     }
     v7 = dist / light->radius;
-    if ( (float)(v7 - 1.0) < 0.0 )
-        v8 = dist / light->radius;
-    else
-        v8 = 1.0f;
-    if ( (float)(0.0 - v7) < 0.0 )
-        v5 = v8;
-    else
-        v5 = 0.0f;
-    v6 = (float)(1.0 - v5) * spotFactor;
+    v5 = v7 < 0.0f ? 0.0f : (v7 > 1.0f ? 1.0f : v7);
+    v6 = (1.0f - v5) * spotFactor;
     *attenuatedColor = v6 * light->color[0];
     attenuatedColor[1] = v6 * light->color[1];
     attenuatedColor[2] = v6 * light->color[2];

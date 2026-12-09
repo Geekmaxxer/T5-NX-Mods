@@ -676,7 +676,25 @@ void __cdecl XAnimCloneAnimTree_r(
                 XAnimTree_s *to,
                 unsigned int fromInfoIndex,
                 unsigned int toInfoParentIndex);
-XAnimInfo *__cdecl GetAnimInfo(int infoIndex);
+extern XAnimInfo g_xAnimInfo[4096];
+
+inline XAnimInfo *__cdecl GetAnimInfo(int infoIndex)
+{
+#ifndef NDEBUG
+    if ( (infoIndex <= 0 || infoIndex >= 4096)
+        && !Assert_MyHandler(
+                    "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim.cpp",
+                    5516,
+                    0,
+                    "%s\n\t(infoIndex) = %i",
+                    "(infoIndex > 0 && infoIndex < 4096)",
+                    infoIndex) )
+    {
+        __debugbreak();
+    }
+#endif
+    return &g_xAnimInfo[infoIndex];
+}
 char __cdecl XAnimGetParamValue(const XAnim_s *anims, unsigned int animIndex, const char *paramName, float *outValue);
 bool __cdecl XAnimGetParamValue(XAnimTree_s *tree, unsigned int animIndex, const char *paramName, float *outValue);
 bool __cdecl XAnimGetParamValueTree(
@@ -685,7 +703,12 @@ bool __cdecl XAnimGetParamValueTree(
                 const char *paramName,
                 float *outValue);
 //void __thiscall bitarray<160>::setBit(bitarray<160> *this, unsigned int pos);
-void __cdecl XAnim_SetTime(float time, int frameCount, XAnimTime *animTime);
+inline void __cdecl XAnim_SetTime(float time, int frameCount, XAnimTime *animTime)
+{
+    animTime->time = time;
+    animTime->frameFrac = (float)frameCount * time;
+    animTime->frameIndex = (int)animTime->frameFrac;
+}
 
 #ifdef KISAK_SP
 void __cdecl XAnimCloneAnimTree(const XAnimTree_s *from, DObj *toObj, float dtime);

@@ -34,4 +34,7 @@ void __cdecl R_InitWater();
 void __cdecl Load_PicmipWater(water_t **waterRef);
 
 
+void __cdecl R_FlushPendingWaterUploads();
+void __cdecl R_ReleaseWaterStaging(struct GfxImage *image);
+
 extern volatile unsigned int g_waterLock;

@@ -2,16 +2,118 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <zstd.h>
 
 namespace {
 constexpr size_t ReadSize = 256 * 1024;
 constexpr unsigned RuntimeBlock = 1;
+
+// Double-buffered background reader for KBZZ streams: overlaps SDMC fread()
+// with ZSTD_decompressStream() across two cores.
+struct AsyncPrefetchReader {
+    FILE *file = nullptr;
+    uint8_t *buf[2] = { nullptr, nullptr };
+    size_t len[2] = { 0, 0 };
+    bool ready[2] = { false, false };
+    bool eof = false;
+    bool err = false;
+    bool stop = false;
+    int readIdx = 0;
+    std::mutex mtx;
+    std::condition_variable cv;
+    std::thread worker;
+
+    bool start(FILE *f) {
+        file = f;
+        buf[0] = static_cast<uint8_t *>(malloc(ReadSize));
+        buf[1] = static_cast<uint8_t *>(malloc(ReadSize));
+        if (!buf[0] || !buf[1]) {
+            free(buf[0]); free(buf[1]);
+            buf[0] = buf[1] = nullptr;
+            return false;
+        }
+        try {
+            worker = std::thread([this] { run(); });
+        } catch (...) {
+            free(buf[0]); free(buf[1]);
+            buf[0] = buf[1] = nullptr;
+            return false;
+        }
+        return true;
+    }
+
+    void run() {
+        int writeIdx = 0;
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> lock(mtx);
+                cv.wait(lock, [&] { return stop || !ready[writeIdx]; });
+                if (stop)
+                    return;
+            }
+            const size_t n = fread(buf[writeIdx], 1, ReadSize, file);
+            const bool fileErr = (n < ReadSize) && ferror(file);
+            {
+                std::lock_guard<std::mutex> lock(mtx);
+                len[writeIdx] = n;
+                ready[writeIdx] = true;
+                if (fileErr) err = true;
+                if (n < ReadSize) eof = true;
+            }
+            cv.notify_one();
+            if (fileErr || n < ReadSize)
+                return;
+            writeIdx ^= 1;
+        }
+    }
+
+    bool nextChunk(const uint8_t *&outPtr, size_t &outLen, bool &ioError) {
+        std::unique_lock<std::mutex> lock(mtx);
+        cv.wait(lock, [&] { return ready[readIdx] || eof || err; });
+        if (!ready[readIdx]) {
+            ioError = err;
+            outPtr = nullptr;
+            outLen = 0;
+            return false;
+        }
+        outPtr = buf[readIdx];
+        outLen = len[readIdx];
+        ioError = (outLen == 0 && err);
+        return true;
+    }
+
+    void releaseChunk() {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            ready[readIdx] = false;
+            readIdx ^= 1;
+        }
+        cv.notify_one();
+    }
+
+    void shutdown() {
+        if (worker.joinable()) {
+            {
+                std::lock_guard<std::mutex> lock(mtx);
+                stop = true;
+            }
+            cv.notify_one();
+            worker.join();
+        }
+        free(buf[0]); free(buf[1]);
+        buf[0] = buf[1] = nullptr;
+    }
+
+    ~AsyncPrefetchReader() { shutdown(); }
+};
 
 struct Reader {
     FILE *file;
@@ -19,14 +121,33 @@ struct Reader {
     KbzProgress progress;
     ZSTD_DStream *stream = nullptr;
     uint8_t *buffer = nullptr;
+    AsyncPrefetchReader *prefetch = nullptr;
+    bool chunkHeld = false;
     ZSTD_inBuffer input{};
     bool frameEnded = false;
 
     bool decompress(void *destination, size_t size, size_t &written) {
         if (frameEnded) return false;
         if (input.pos == input.size) {
-            input = {buffer, fread(buffer, 1, ReadSize, file), 0};
-            if (!input.size && ferror(file)) return false;
+            if (prefetch) {
+                if (chunkHeld) {
+                    prefetch->releaseChunk();
+                    chunkHeld = false;
+                }
+                const uint8_t *ptr = nullptr;
+                size_t n = 0;
+                bool ioErr = false;
+                if (prefetch->nextChunk(ptr, n, ioErr)) {
+                    chunkHeld = true;
+                    input = {ptr, n, 0};
+                } else {
+                    input = {nullptr, 0, 0};
+                }
+                if (!input.size && ioErr) return false;
+            } else {
+                input = {buffer, fread(buffer, 1, ReadSize, file), 0};
+                if (!input.size && ferror(file)) return false;
+            }
         }
         ZSTD_outBuffer output{destination, size, 0};
         const size_t before = input.pos;
@@ -44,6 +165,14 @@ struct Reader {
         while (!frameEnded) {
             size_t written;
             if (!decompress(&extra, 1, written) || written) return false;
+        }
+        if (prefetch) {
+            if (input.pos != input.size) return false;
+            if (chunkHeld) { prefetch->releaseChunk(); chunkHeld = false; }
+            const uint8_t *ptr = nullptr; size_t n = 0; bool ioErr = false;
+            const bool more = prefetch->nextChunk(ptr, n, ioErr);
+            if (more) prefetch->releaseChunk();
+            return !ioErr && (!more || n == 0);
         }
         return input.pos == input.size && fgetc(file) == EOF && !ferror(file);
     }
@@ -178,6 +307,7 @@ int DB_ReadKbz(const char *path, KbzStorage **storage, KbzProgress progress) {
     Reader reader{file, size_t(length), 0, progress};
     std::unique_ptr<ZSTD_DStream, decltype(&ZSTD_freeDStream)> stream(nullptr, ZSTD_freeDStream);
     std::unique_ptr<uint8_t, decltype(&free)> buffer(nullptr, free);
+    AsyncPrefetchReader prefetch;
     char magic[4];
     bool ready = fread(magic, 1, sizeof(magic), file) == sizeof(magic);
     if (ready && memcmp(magic, "KBZZ", 4) == 0) {
@@ -190,11 +320,18 @@ int DB_ReadKbz(const char *path, KbzStorage **storage, KbzProgress progress) {
             ready = uncompressedLength >= 20 && uncompressedLength <= std::numeric_limits<size_t>::max();
             if (ready) {
                 stream.reset(ZSTD_createDStream());
-                buffer.reset(static_cast<uint8_t *>(malloc(ReadSize)));
-                ready = stream && buffer && !ZSTD_isError(ZSTD_initDStream(stream.get()));
-                reader.total = size_t(uncompressedLength);
-                reader.stream = stream.get();
-                reader.buffer = buffer.get();
+                ready = stream && !ZSTD_isError(ZSTD_initDStream(stream.get()));
+                if (ready) {
+                    if (prefetch.start(file)) {
+                        reader.prefetch = &prefetch;
+                    } else {
+                        buffer.reset(static_cast<uint8_t *>(malloc(ReadSize)));
+                        ready = buffer != nullptr;
+                        reader.buffer = buffer.get();
+                    }
+                    reader.total = size_t(uncompressedLength);
+                    reader.stream = stream.get();
+                }
             }
         }
     } else if (ready) {
@@ -202,6 +339,7 @@ int DB_ReadKbz(const char *path, KbzStorage **storage, KbzProgress progress) {
     }
     if (ready && progress) progress(0, reader.total);
     const bool ok = ready && result && readStorage(reader, *result);
+    prefetch.shutdown();
     fclose(file);
     if (!ok) {
         DB_FreeKbzStorage(result);

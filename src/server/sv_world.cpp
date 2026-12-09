@@ -145,6 +145,7 @@ void    SV_LinkEntity(gentity_s *gEnt)
     }
     currentAngles = gEnt->r.currentAngles;
     currentOrigin = gEnt->r.currentOrigin;
+#ifndef NDEBUG
     angles = (float *)LODWORD(gEnt->r.currentAngles[0]);
     if (((unsigned int)angles & 0x7F800000) == 0x7F800000
         || (v55 = *((_DWORD *)currentAngles + 1), (v55 & 0x7F800000) == 0x7F800000)
@@ -171,6 +172,7 @@ void    SV_LinkEntity(gentity_s *gEnt)
             "!IS_NAN((origin)[0]) && !IS_NAN((origin)[1]) && !IS_NAN((origin)[2])"))
             __debugbreak();
     }
+#endif
     SnapAngles(currentAngles);
     if (gEnt->r.bmodel)
     {

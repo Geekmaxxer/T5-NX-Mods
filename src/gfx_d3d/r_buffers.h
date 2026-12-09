@@ -118,6 +118,13 @@ void *__cdecl R_AllocStaticVertexBuffer(IDirect3DVertexBuffer9 **vb, int sizeInB
 void __cdecl R_FinishStaticVertexBuffer(IDirect3DVertexBuffer9 *vb);
 void __cdecl R_FreeStaticVertexBuffer(IDirect3DVertexBuffer9 *vb);
 void *__cdecl R_AllocDynamicIndexBuffer(IDirect3DIndexBuffer9 **ib, unsigned int sizeInBytes);
+
+extern IDirect3DIndexBuffer9 *g_codeMeshIb;
+extern unsigned int g_codeMeshIbCount;
+extern IDirect3DIndexBuffer9 *g_markMeshIb;
+extern unsigned int g_markMeshIbCount;
+IDirect3DIndexBuffer9 *R_GetWorldStaticIndexBuffer();
+void R_ReleaseWorldStaticIndexBuffer();
 void *__cdecl R_AllocStaticIndexBuffer(IDirect3DIndexBuffer9 **ib, int sizeInBytes);
 void __cdecl R_FinishStaticIndexBuffer(IDirect3DIndexBuffer9 *ib);
 void __cdecl R_FreeStaticIndexBuffer(IDirect3DIndexBuffer9 *ib);

@@ -629,17 +629,21 @@ void __cdecl    SV_SpawnServer(int controllerIndex, char *server, int mapIsPrelo
         savepersist = G_GetSavePersist();
         i = 0;
         client = svs.clients;
+        bool notifiedRemoteClient = false;
         while ( i < com_maxclients->current.integer )
         {
             if ( client->header.state >= CS_CLIENTLOADING )
             {
                 Com_sprintf(filename, 64, "loadingnewmap\n%s\n%s", server, sv_gametype->current.string);
                 NET_OutOfBandPrint(NS_SERVER, client->header.netchan.remoteAddress, filename);
+                if ( client->header.netchan.remoteAddress.type != NA_LOOPBACK )
+                    notifiedRemoteClient = true;
             }
             ++i;
             ++client;
         }
-        NET_Sleep(250);
+        if ( notifiedRemoteClient )
+            NET_Sleep(250);
     }
     else
     {
@@ -1106,7 +1110,8 @@ void __cdecl SV_AllocateClientMemory(HunkUser *hunk, int maxLocalClients, int ma
     svs.archivedSnapshotFrames = (archivedSnapshot_s *)Hunk_UserAlloc(hunk, 1200 * sizeof(archivedSnapshot_s), 4, "svs.archivedSnapshotFrames");
     memset(svs.archivedSnapshotFrames, 0, 1200 * sizeof(archivedSnapshot_s));   // nx-port: sizes above were x86 literals
     svs.archivedSnapshotBuffer = (unsigned __int8 *)Hunk_UserAlloc(hunk, 0x1000000, 4, "svs.archivedSnapshotBuffer");
-    memset(svs.archivedSnapshotBuffer, 0, 0x1000000);
+    // Readers only ever access [frame->start .. frame->start + frame->size) after SV_ArchiveSnapshot writes it;
+    // skipping the 16 MiB zero-fill shaves measurable time off every map load.
 #ifdef KISAK_SP
     SV_AllocateAnimCommandSnapshotMemory_SP(hunk, maxClients);
 #endif

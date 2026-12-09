@@ -240,10 +240,7 @@ bool __cdecl I_isforfilename(int c)
 
 void __cdecl I_strncpyz(char *dest, const char *src, int destsize)
 {
-    unsigned __int8 *q; // [esp+0h] [ebp-Ch]
-    int n; // [esp+4h] [ebp-8h]
-    const unsigned __int8 *p; // [esp+8h] [ebp-4h]
-
+#ifndef NDEBUG
     if ( !src && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\q_shared.cpp", 586, 0, "%s", "src") )
         __debugbreak();
     if ( !dest && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\q_shared.cpp", 587, 0, "%s", "dest") )
@@ -259,21 +256,18 @@ void __cdecl I_strncpyz(char *dest, const char *src, int destsize)
     {
         __debugbreak();
     }
+#endif
+    if ( destsize < 1 )
+        return;
     if ( dest )
     {
         if ( src )
         {
-            p = (const unsigned __int8 *)(src - 1);
-            q = (unsigned __int8 *)(dest - 1);
-            n = destsize + 1;
-            do
-            {
-                if ( !--n )
-                    break;
-                *++q = *++p;
-            }
-            while ( *q );
-            dest[destsize - 1] = 0;
+            const size_t maxCopy = static_cast<size_t>(destsize - 1);
+            const char *end = static_cast<const char *>(memchr(src, '\0', maxCopy));
+            const size_t len = end ? static_cast<size_t>(end - src) : maxCopy;
+            memmove(dest, src, len);
+            dest[len] = '\0';
         }
         else
         {
@@ -284,59 +278,47 @@ void __cdecl I_strncpyz(char *dest, const char *src, int destsize)
 
 int __cdecl I_strnicmp(const char *s0, const char *s1, int n)
 {
-    int c1; // [esp+0h] [ebp-8h]
-    int c0; // [esp+4h] [ebp-4h]
-
+#ifndef NDEBUG
     if ( !s0 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\q_shared.cpp", 653, 0, "%s", "s0") )
         __debugbreak();
     if ( !s1 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\q_shared.cpp", 654, 0, "%s", "s1") )
         __debugbreak();
+#endif
     if ( !s0 || !s1 )
-        return s1 - s0;
-    do
+        return (s0 == s1) ? 0 : (s0 ? -1 : 1);
+    const unsigned char *p0 = reinterpret_cast<const unsigned char *>(s0);
+    const unsigned char *p1 = reinterpret_cast<const unsigned char *>(s1);
+    while ( n-- > 0 )
     {
-        c0 = *(unsigned __int8 *)s0;
-        c1 = *(unsigned __int8 *)s1;
-        ++s0;
-        ++s1;
-        if ( !n-- )
-            return 0;
+        unsigned int c0 = *p0++;
+        unsigned int c1 = *p1++;
         if ( c0 != c1 )
         {
-            if ( I_isupper(c0) )
-                c0 += 32;
-            if ( I_isupper(c1) )
-                c1 += 32;
+            if ( c0 - 'A' <= ('Z' - 'A') ) c0 |= 0x20u;
+            if ( c1 - 'A' <= ('Z' - 'A') ) c1 |= 0x20u;
             if ( c0 != c1 )
-                return 2 * (c0 >= c1) - 1;
+                return (c0 < c1) ? -1 : 1;
         }
+        if ( !c0 )
+            return 0;
     }
-    while ( c0 );
     return 0;
 }
 
 int __cdecl I_strncmp(const char *s0, const char *s1, int n)
 {
-    int c1; // [esp+0h] [ebp-8h]
-    int c0; // [esp+4h] [ebp-4h]
-
+#ifndef NDEBUG
     if ( !s0 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\q_shared.cpp", 691, 0, "%s", "s0") )
         __debugbreak();
     if ( !s1 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\q_shared.cpp", 692, 0, "%s", "s1") )
         __debugbreak();
+#endif
     if ( !s0 || !s1 )
-        return s1 - s0;
-    do
-    {
-        c0 = *s0++;
-        c1 = *s1++;
-        if ( !n-- )
-            return 0;
-        if ( c0 != c1 )
-            return 2 * (c0 >= c1) - 1;
-    }
-    while ( c0 );
-    return 0;
+        return (s0 == s1) ? 0 : (s0 ? -1 : 1);
+    if ( n <= 0 )
+        return 0;
+    int r = strncmp(s0, s1, static_cast<size_t>(n));
+    return r ? ((r < 0) ? -1 : 1) : 0;
 }
 
 const char *__cdecl I_stristr(const char *s0, const char *substr)
@@ -370,20 +352,44 @@ const char *__cdecl I_stristr(const char *s0, const char *substr)
 
 int __cdecl I_stricmp(const char *s0, const char *s1)
 {
+#ifndef NDEBUG
     if ( !s0 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\q_shared.cpp", 747, 0, "%s", "s0") )
         __debugbreak();
     if ( !s1 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\q_shared.cpp", 748, 0, "%s", "s1") )
         __debugbreak();
-    return I_strnicmp(s0, s1, 0x7FFFFFFF);
+#endif
+    if ( !s0 || !s1 )
+        return (s0 == s1) ? 0 : (s0 ? -1 : 1);
+    const unsigned char *p0 = reinterpret_cast<const unsigned char *>(s0);
+    const unsigned char *p1 = reinterpret_cast<const unsigned char *>(s1);
+    for (;;)
+    {
+        unsigned int c0 = *p0++;
+        unsigned int c1 = *p1++;
+        if ( c0 != c1 )
+        {
+            if ( c0 - 'A' <= ('Z' - 'A') ) c0 |= 0x20u;
+            if ( c1 - 'A' <= ('Z' - 'A') ) c1 |= 0x20u;
+            if ( c0 != c1 )
+                return (c0 < c1) ? -1 : 1;
+        }
+        if ( !c0 )
+            return 0;
+    }
 }
 
 int __cdecl I_strcmp(const char *s0, const char *s1)
 {
+#ifndef NDEBUG
     if ( !s0 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\q_shared.cpp", 756, 0, "%s", "s0") )
         __debugbreak();
     if ( !s1 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\universal\\q_shared.cpp", 757, 0, "%s", "s1") )
         __debugbreak();
-    return I_strncmp(s0, s1, 0x7FFFFFFF);
+#endif
+    if ( !s0 || !s1 )
+        return (s0 == s1) ? 0 : (s0 ? -1 : 1);
+    int r = strcmp(s0, s1);
+    return r ? ((r < 0) ? -1 : 1) : 0;
 }
 
 int __cdecl I_stricmpwild(const char *wild, const char *s)

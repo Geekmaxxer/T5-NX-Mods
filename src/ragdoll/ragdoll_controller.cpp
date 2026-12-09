@@ -59,14 +59,14 @@ void __cdecl Ragdoll_DoControllers(const cpose_t *pose, const DObj *obj, int *pa
                         boneMat->quat[2] = boneOrientation->orientation[2];
                         boneMat->quat[3] = boneOrientation->orientation[3];
                         v5 = Vec4LengthSq(boneMat->quat);
-                        if ( v5 == 0.0 )
+                        if ( v5 == 0.0f )
                         {
                             boneMat->quat[3] = 1.0f;
                             boneMat->transWeight = 2.0f;
                         }
                         else
                         {
-                            boneMat->transWeight = 2.0 / v5;
+                            boneMat->transWeight = 2.0f / v5;
                         }
                     }
                     ++bone;
@@ -87,14 +87,14 @@ void __cdecl Ragdoll_DoControllers(const cpose_t *pose, const DObj *obj, int *pa
                         boneMat->quat[2] = boneOrientation->orientation[2];
                         boneMat->quat[3] = boneOrientation->orientation[3];
                         v4 = Vec4LengthSq(boneMat->quat);
-                        if ( v4 == 0.0 )
+                        if ( v4 == 0.0f )
                         {
                             boneMat->quat[3] = 1.0f;
                             boneMat->transWeight = 2.0f;
                         }
                         else
                         {
-                            boneMat->transWeight = 2.0 / v4;
+                            boneMat->transWeight = 2.0f / v4;
                         }
                     }
                     ++lerpBone;

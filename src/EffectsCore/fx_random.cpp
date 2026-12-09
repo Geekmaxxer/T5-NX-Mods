@@ -110,30 +110,58 @@ const float fx_randomTable[] = { // idb
 // LWSS END
 };
 
+namespace {
+constexpr int kFxRandomLutSize = 498; // covers all valid seeds [0..497] indexing [seed + 9] and [seed + 10] <= 507
+struct FxRandomTrigLuts {
+    float dir[kFxRandomLutSize][3];
+    float cosSin[kFxRandomLutSize][2];
+    FxRandomTrigLuts() {
+        for (int s = 0; s < kFxRandomLutSize; ++s) {
+            const float h = fx_randomTable[s + 10] + fx_randomTable[s + 10] - 1.0f;
+            const float r = sqrtf(1.0f - h * h);
+            const float yaw = fx_randomTable[s + 9] * 6.283185482025146f;
+            const float c = cosf(yaw);
+            const float sn = sinf(yaw);
+            cosSin[s][0] = c;
+            cosSin[s][1] = sn;
+            dir[s][0] = r * c;
+            dir[s][1] = r * sn;
+            dir[s][2] = h;
+        }
+    }
+};
+const FxRandomTrigLuts g_fxRandomTrigLuts;
+} // namespace
+
+void __cdecl FX_RandomCosSin(int seed, float *outCos, float *outSin)
+{
+    if ((unsigned int)seed < (unsigned int)kFxRandomLutSize)
+    {
+        *outCos = g_fxRandomTrigLuts.cosSin[seed][0];
+        *outSin = g_fxRandomTrigLuts.cosSin[seed][1];
+        return;
+    }
+    const float yaw = fx_randomTable[seed + 9] * 6.283185482025146f;
+    *outCos = cosf(yaw);
+    *outSin = sinf(yaw);
+}
+
 void __cdecl FX_RandomDir(int seed, float *dir)
 {
-    const char *v2; // eax
-    double v3; // [esp+18h] [ebp-3Ch]
-    float v4; // [esp+20h] [ebp-34h]
-    float v5; // [esp+24h] [ebp-30h]
-    float height; // [esp+40h] [ebp-14h]
-    float yaw; // [esp+44h] [ebp-10h]
-    float sinYaw; // [esp+48h] [ebp-Ch]
-    float cosYaw; // [esp+4Ch] [ebp-8h]
-
-    height = fx_randomTable[seed + 10] + fx_randomTable[seed + 10] - 1.0;
+    if ((unsigned int)seed < (unsigned int)kFxRandomLutSize)
+    {
+        dir[0] = g_fxRandomTrigLuts.dir[seed][0];
+        dir[1] = g_fxRandomTrigLuts.dir[seed][1];
+        dir[2] = g_fxRandomTrigLuts.dir[seed][2];
+        return;
+    }
+    const float height = fx_randomTable[seed + 10] + fx_randomTable[seed + 10] - 1.0f;
     iassert(height >= -1.0f && height <= 1.0f);
-
-    v5 = 1.0 - height * height;
-    v4 = sqrt(v5);
-    yaw = fx_randomTable[seed + 9] * 6.283185482025146;
-    cosYaw = cos(yaw);
-    sinYaw = sin(yaw);
-
-    dir[0] = v4 * cosYaw;
-    dir[1] = v4 * sinYaw;
+    const float r = sqrtf(1.0f - height * height);
+    const float yaw = fx_randomTable[seed + 9] * 6.283185482025146f;
+    dir[0] = r * cosf(yaw);
+    dir[1] = r * sinf(yaw);
     dir[2] = height;
-
     iassert(Vec3IsNormalized(dir));
 }
 

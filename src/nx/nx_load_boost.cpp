@@ -15,7 +15,7 @@ std::atomic<bool> s_retryPending{false};
 bool s_initialized, s_supported, s_stopping, s_hooked;
 unsigned s_phases;
 u64 s_retryAfter;
-bool s_bootEndPending = false;
+std::atomic<bool> s_bootEndPending{false};
 u64 s_bootEndBy;
 AppletHookCookie s_hook;
 
@@ -166,14 +166,16 @@ bool NX_LoadBoostBackgroundLoading()
 
 void NX_LoadBoostUpdate()
 {
+    if (!s_bootEndPending.load(std::memory_order_relaxed) && !s_retryPending.load(std::memory_order_relaxed))
+        return;
     std::lock_guard<std::mutex> lock(s_mutex);
-    if (s_bootEndPending
+    if (s_bootEndPending.load(std::memory_order_relaxed)
         && (DB_FinishedLoadingAssets() || armTicksToNs(armGetSystemTick()) >= s_bootEndBy)) {
-        s_bootEndPending = false;
+        s_bootEndPending.store(false, std::memory_order_relaxed);
         s_phases &= ~unsigned(NxLoadPhase::Boot);
         applyBoost("boot");
     }
-    if (s_retryPending.load() && armTicksToNs(armGetSystemTick()) >= s_retryAfter)
+    if (s_retryPending.load(std::memory_order_relaxed) && armTicksToNs(armGetSystemTick()) >= s_retryAfter)
         applyBoost("restore retry");
 }
 

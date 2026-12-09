@@ -30,6 +30,61 @@
 #include <bgame/bg_wind.h>
 #include <cgame_mp/cg_local_mp.h>
 
+struct FxUpdateOrientCache {
+    const FxEffect *effect = nullptr;
+    bool hasSpawn = false;
+    bool hasNow = false;
+    orientation_t spawnOrient;
+    orientation_t nowOrient;
+};
+static thread_local FxUpdateOrientCache t_fxUpdateOrientCache;
+
+static inline void FX_UpdateGetOrientation(
+    const FxEffect *effect,
+    const FxElemDef *elemDef,
+    int randomSeed,
+    orientation_t *outOrient)
+{
+    const int runFlags = elemDef->flags & 0xC0;
+    if (runFlags == 0)
+    {
+        outOrient->origin[0] = 0.0f;
+        outOrient->origin[1] = 0.0f;
+        outOrient->origin[2] = 0.0f;
+        outOrient->axis[0][0] = 1.0f;
+        outOrient->axis[0][1] = 0.0f;
+        outOrient->axis[0][2] = 0.0f;
+        outOrient->axis[1][0] = 0.0f;
+        outOrient->axis[1][1] = 1.0f;
+        outOrient->axis[1][2] = 0.0f;
+        outOrient->axis[2][0] = 0.0f;
+        outOrient->axis[2][1] = 0.0f;
+        outOrient->axis[2][2] = 1.0f;
+        return;
+    }
+    if (runFlags == 64 && t_fxUpdateOrientCache.effect == effect)
+    {
+        if (!t_fxUpdateOrientCache.hasSpawn)
+        {
+            FX_SpatialFrameToOrientation(&effect->frameAtSpawn, &t_fxUpdateOrientCache.spawnOrient);
+            t_fxUpdateOrientCache.hasSpawn = true;
+        }
+        *outOrient = t_fxUpdateOrientCache.spawnOrient;
+        return;
+    }
+    if (runFlags == 128 && t_fxUpdateOrientCache.effect == effect)
+    {
+        if (!t_fxUpdateOrientCache.hasNow)
+        {
+            FX_SpatialFrameToOrientation(&effect->frameNow, &t_fxUpdateOrientCache.nowOrient);
+            t_fxUpdateOrientCache.hasNow = true;
+        }
+        *outOrient = t_fxUpdateOrientCache.nowOrient;
+        return;
+    }
+    FX_GetOrientation(elemDef, &effect->frameAtSpawn, &effect->frameNow, randomSeed, outOrient);
+}
+
 
 bool __cdecl FX_IsDemoPlaying()
 {
@@ -747,6 +802,7 @@ char __cdecl FX_GetBoneOrientation(int localClientNum, unsigned int dobjHandle, 
 #endif
     {
         CG_GetDObjOrientation(localClientNum, dobjHandle, orient->axis, orient->origin);
+#ifndef NDEBUG
         if ( ((LODWORD(orient->axis[0][0]) & 0x7F800000) == 0x7F800000
              || (LODWORD(orient->axis[0][1]) & 0x7F800000) == 0x7F800000
              || (LODWORD(orient->axis[0][2]) & 0x7F800000) == 0x7F800000)
@@ -795,6 +851,7 @@ char __cdecl FX_GetBoneOrientation(int localClientNum, unsigned int dobjHandle, 
         {
             __debugbreak();
         }
+#endif
         return 1;
     }
     else
@@ -807,6 +864,7 @@ char __cdecl FX_GetBoneOrientation(int localClientNum, unsigned int dobjHandle, 
                 pose = CG_GetPose(localClientNum, dobjHandle);
                 if ( CG_DObjGetWorldBoneMatrix(pose, remoteObj, boneIndex, orient->axis, orient->origin) )
                 {
+#ifndef NDEBUG
                     if ( ((LODWORD(orient->origin[0]) & 0x7F800000) == 0x7F800000
                          || (LODWORD(orient->origin[1]) & 0x7F800000) == 0x7F800000
                          || (LODWORD(orient->origin[2]) & 0x7F800000) == 0x7F800000)
@@ -855,6 +913,7 @@ char __cdecl FX_GetBoneOrientation(int localClientNum, unsigned int dobjHandle, 
                     {
                         __debugbreak();
                     }
+#endif
                     return 1;
                 }
                 else
@@ -939,6 +998,10 @@ void __cdecl FX_UpdateEffectPartial(
         if ( msecUpdateEnd - effect->msecBegin > def->msecLoopingLife )
             FX_StopEffect(system, remoteEffect);
     }
+    const FxUpdateOrientCache savedOrientCache = t_fxUpdateOrientCache;
+    t_fxUpdateOrientCache.effect = effect;
+    t_fxUpdateOrientCache.hasSpawn = false;
+    t_fxUpdateOrientCache.hasNow = false;
     for ( elemClass = 0; elemClass < 3; ++elemClass )
         FX_UpdateEffectPartialForClass(
             system,
@@ -971,6 +1034,7 @@ void __cdecl FX_UpdateEffectPartial(
             &effect->frameNow);
         ++trailIter;
     }
+    t_fxUpdateOrientCache = savedOrientCache;
     effect->msecLastUpdate = msecUpdateEnd;
 }
 
@@ -1178,7 +1242,7 @@ FxUpdateResult __cdecl FX_UpdateElement(
                  elem->msecBegin,
                  elem->sequence,
                  elem->origin,
-                 (float)elem->windInterp / 65535.0,
+                 (elem->windInterp != 0) ? ((float)elem->windInterp * (1.0f / 65535.0f)) : 0.0f,
                  &update) )
     {
         FX_UpdateElement_TruncateToElemEnd(&update, &updateResult);
@@ -1323,6 +1387,7 @@ void __cdecl FX_NextElementPosition(FxUpdateElem *update, int msecUpdateBegin, i
     float posLocal[3]; // [esp+24h] [ebp-10h] BYREF
     float deltaVelFromGravity; // [esp+30h] [ebp-4h]
 
+#ifndef NDEBUG
     if (msecUpdateEnd - msecUpdateBegin <= 0)
     {
         v4 = va("[%d, %d]", msecUpdateBegin, msecUpdateEnd);
@@ -1335,23 +1400,24 @@ void __cdecl FX_NextElementPosition(FxUpdateElem *update, int msecUpdateBegin, i
             v4))
             __debugbreak();
     }
+#endif
     elemOrigin = update->elemOrigin;
     posLocal[0] = *elemOrigin;
     posLocal[1] = elemOrigin[1];
     posLocal[2] = elemOrigin[2];
     FX_NextElementPosition_NoExternalForces(update, msecUpdateBegin, msecUpdateEnd, posLocal, update->posWorld);
-    secDuration = (float)(msecUpdateEnd - msecUpdateBegin) * 0.001;
+    secDuration = (float)(msecUpdateEnd - msecUpdateBegin) * 0.001f;
     elemBaseVel = update->elemBaseVel;
-    update->posWorld[0] = (float)(secDuration * *elemBaseVel) + update->posWorld[0];
-    update->posWorld[1] = (float)(secDuration * elemBaseVel[1]) + update->posWorld[1];
-    update->posWorld[2] = (float)(secDuration * elemBaseVel[2]) + update->posWorld[2];
+    update->posWorld[0] = (secDuration * elemBaseVel[0]) + update->posWorld[0];
+    update->posWorld[1] = (secDuration * elemBaseVel[1]) + update->posWorld[1];
+    update->posWorld[2] = (secDuration * elemBaseVel[2]) + update->posWorld[2];
     elemDef = FX_GetUpdateElemDef(update);
-    deltaVelFromGravity = (float)((float)((float)(fx_randomTable[update->randomSeed + 15] * elemDef->gravity.amplitude)
+    deltaVelFromGravity = ((fx_randomTable[update->randomSeed + 15] * elemDef->gravity.amplitude)
         + elemDef->gravity.base)
-        * 800.0)
+        * 800.0f
         * secDuration;
     update->elemBaseVel[2] = update->elemBaseVel[2] - deltaVelFromGravity;
-    update->posWorld[2] = update->posWorld[2] - (float)((float)(deltaVelFromGravity * secDuration) * 0.5);
+    update->posWorld[2] = update->posWorld[2] - (deltaVelFromGravity * secDuration * 0.5f);
 }
 
 void __cdecl FX_NextElementPosition_NoExternalForces(
@@ -1361,11 +1427,10 @@ void __cdecl FX_NextElementPosition_NoExternalForces(
                 float *posLocal,
                 float *posWorld)
 {
-    const char *v5; // eax
-
+#ifndef NDEBUG
     if ( msecUpdateEnd - msecUpdateBegin <= 0 )
     {
-        v5 = va("[%d, %d]", msecUpdateBegin, msecUpdateEnd);
+        const char *v5 = va("[%d, %d]", msecUpdateBegin, msecUpdateEnd);
         if ( !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp",
                         869,
@@ -1380,41 +1445,39 @@ void __cdecl FX_NextElementPosition_NoExternalForces(
     {
         __debugbreak();
     }
+#endif
+    const float invLifeSpan = 1.0f / update->msecLifeSpan;
     FX_IntegrateVelocity(
         update,
-        (float)(msecUpdateBegin - update->msecElemBegin) / update->msecLifeSpan,
-        (float)(msecUpdateEnd - update->msecElemBegin) / update->msecLifeSpan,
+        (float)(msecUpdateBegin - update->msecElemBegin) * invLifeSpan,
+        (float)(msecUpdateEnd - update->msecElemBegin) * invLifeSpan,
         posLocal,
         posWorld);
 }
 
 void __cdecl FX_IntegrateVelocity(const FxUpdateElem *update, float t0, float t1, float *posLocal, float *posWorld)
 {
-    char *v6; // eax
-    char *v7; // eax
-    char *v8; // eax
-    char *v9; // eax
-    double v10; // [esp+18h] [ebp-80h]
-    int v11; // [esp+20h] [ebp-78h]
-    int v12; // [esp+24h] [ebp-74h]
-    float integralScale; // [esp+64h] [ebp-34h]
-    float startPoint; // [esp+68h] [ebp-30h]
-    float endPoint; // [esp+6Ch] [ebp-2Ch]
-    const FxElemDef *elemDef; // [esp+70h] [ebp-28h]
-    float startLerp; // [esp+74h] [ebp-24h]
-    int startIndex; // [esp+78h] [ebp-20h]
-    const FxElemVelStateSample *samples; // [esp+7Ch] [ebp-1Ch]
-    int intervalCount; // [esp+80h] [ebp-18h]
-    int endIndex; // [esp+84h] [ebp-14h]
-    float rangeLerp[3]; // [esp+88h] [ebp-10h] BYREF
-    float endLerp; // [esp+94h] [ebp-4h]
+    float integralScale;
+    float startPoint;
+    float endPoint;
+    const FxElemDef *elemDef;
+    float startLerp;
+    int startIndex;
+    const FxElemVelStateSample *samples;
+    int intervalCount;
+    int endIndex;
+    float rangeLerp[3];
+    float endLerp;
 
+#ifndef NDEBUG
     if (!update
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp", 824, 0, "%s", "update"))
     {
         __debugbreak();
     }
+#endif
     elemDef = FX_GetUpdateElemDef(update);
+#ifndef NDEBUG
     if (!elemDef
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp", 827, 0, "%s", "elemDef"))
     {
@@ -1441,9 +1504,9 @@ void __cdecl FX_IntegrateVelocity(const FxUpdateElem *update, float t0, float t1
     {
         __debugbreak();
     }
-    if (t0 < 0.0 || t1 <= t0 || t1 > 1.0)
+    if (t0 < 0.0f || t1 <= t0 || t1 > 1.0f)
     {
-        v6 = va("%g, %g", t0, t1);
+        char *v6 = va("%g, %g", t0, t1);
         if (!Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp",
             830,
@@ -1453,6 +1516,7 @@ void __cdecl FX_IntegrateVelocity(const FxUpdateElem *update, float t0, float t1
             v6))
             __debugbreak();
     }
+#endif
     rangeLerp[0] = fx_randomTable[update->randomSeed];
     rangeLerp[1] = fx_randomTable[update->randomSeed + 1];
     rangeLerp[2] = fx_randomTable[update->randomSeed + 2];
@@ -1475,61 +1539,15 @@ void __cdecl FX_IntegrateVelocity(const FxUpdateElem *update, float t0, float t1
     else
     {
         startPoint = (float)intervalCount * t0;
-        *((float *)&v10 + 1) = floor(startPoint);
-        startIndex = (int)*((float *)&v10 + 1);
+        startIndex = (int)floorf(startPoint);
         startLerp = startPoint - (float)startIndex;
         endPoint = (float)intervalCount * t1;
-        *(float *)&v10 = ceil(endPoint);
-        endIndex = (int)*(float *)&v10 - 1;
+        endIndex = (int)ceilf(endPoint) - 1;
         endLerp = endPoint - (float)endIndex;
 
         iassert(startIndex <= endIndex);
-        //if (startIndex > endIndex)
-        //{
-        //    v7 = va("%i > %i for %g to %g on %i intervals", startIndex, endIndex, t0, t1, intervalCount);
-        //    if (!Assert_MyHandler(
-        //        "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp",
-        //        853,
-        //        1,
-        //        "%s\n\t%s",
-        //        "startIndex <= endIndex",
-        //        v7))
-        //        __debugbreak();
-        //}
-
         iassert(startIndex >= 0 && startIndex < intervalCount);
-        //if (startIndex < 0 || startIndex >= intervalCount)
-        //{
-        //    v8 = va("%i for %g on %i intervals", startIndex, t0, intervalCount);
-        //    if (!Assert_MyHandler(
-        //        "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp",
-        //        854,
-        //        1,
-        //        "%s\n\t(va( \"%i for %g on %i intervals\", startIndex, t0, intervalCount )) = %i",
-        //        "(startIndex >= 0 && startIndex < intervalCount)",
-        //        v8,
-        //        v10,
-        //        v11,
-        //        v12))
-        //        __debugbreak();
-        //}
-
         iassert(endIndex >= 0 && endIndex < intervalCount);
-        //if (endIndex < 0 || endIndex >= intervalCount)
-        //{
-        //    v9 = va("%i for %g on %i intervals", endIndex, t1, intervalCount);
-        //    if (!Assert_MyHandler(
-        //        "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp",
-        //        855,
-        //        1,
-        //        "%s\n\t(va( \"%i for %g on %i intervals\", endIndex, t1, intervalCount )) = %i",
-        //        "(endIndex >= 0 && endIndex < intervalCount)",
-        //        v9,
-        //        v10,
-        //        v11,
-        //        v12))
-        //        __debugbreak();
-        //}
         if (startIndex == endIndex)
             FX_IntegrateVelocityInSegment(
                 elemDef->flags,
@@ -1568,13 +1586,14 @@ void __cdecl FX_IntegrateVelocityAcrossSegments(
                 float *posLocal,
                 float *posWorld)
 {
-    float w0[2]; // [esp+20h] [ebp-18h] BYREF
-    const FxElemVelStateSample *localVelState0; // [esp+28h] [ebp-10h]
-    float w1[2]; // [esp+2Ch] [ebp-Ch] BYREF
-    float t0ScaledByIntegral; // [esp+34h] [ebp-4h]
+    float w0[2];
+    const FxElemVelStateSample *localVelState0;
+    float w1[2];
+    float t0ScaledByIntegral;
 
     localVelState0 = velState0;
-    if ( (t0 < 0.0 || t0 > 1.0)
+#ifndef NDEBUG
+    if ( (t0 < 0.0f || t0 > 1.0f)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp",
                     737,
@@ -1586,7 +1605,7 @@ void __cdecl FX_IntegrateVelocityAcrossSegments(
     {
         __debugbreak();
     }
-    if ( (t1 < 0.0 || t1 > 1.0)
+    if ( (t1 < 0.0f || t1 > 1.0f)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp",
                     738,
@@ -1598,11 +1617,13 @@ void __cdecl FX_IntegrateVelocityAcrossSegments(
     {
         __debugbreak();
     }
-    t0ScaledByIntegral = (-(integralScale)) * t0;
-    w0[1] = (float)(0.5 * t0) * t0ScaledByIntegral;
+#endif
+    t0ScaledByIntegral = (-integralScale) * t0;
+    w0[1] = (0.5f * t0) * t0ScaledByIntegral;
     w0[0] = t0ScaledByIntegral - w0[1];
-    w1[1] = (float)(0.5 * t1) * (float)(t1 * integralScale);
-    w1[0] = (float)(t1 * integralScale) - w1[1];
+    const float t1ScaledByIntegral = t1 * integralScale;
+    w1[1] = (0.5f * t1) * t1ScaledByIntegral;
+    w1[0] = t1ScaledByIntegral - w1[1];
     if ((elemDefFlags & 0x1000000) != 0)
     {
         FX_IntegrateVelocityFromZeroInSegment(
@@ -1617,10 +1638,19 @@ void __cdecl FX_IntegrateVelocityAcrossSegments(
             &localVelState0[1].local,
             w0,
             amplitudeScale,
-            (-(integralScale)),
+            -integralScale,
             posLocal);
     }
-    FX_OrientationPosToWorldPos(orient, posLocal, posWorld);
+    if ((elemDefFlags & 0xC0) == 0)
+    {
+        posWorld[0] = posLocal[0];
+        posWorld[1] = posLocal[1];
+        posWorld[2] = posLocal[2];
+    }
+    else
+    {
+        FX_OrientationPosToWorldPos(orient, posLocal, posWorld);
+    }
     if ((elemDefFlags & 0x2000000) != 0)
     {
         FX_IntegrateVelocityFromZeroInSegment(
@@ -1635,7 +1665,7 @@ void __cdecl FX_IntegrateVelocityAcrossSegments(
             &localVelState0[1].world,
             w0,
             amplitudeScale,
-            (-(integralScale)),
+            -integralScale,
             posWorld);
     }
 }
@@ -1690,9 +1720,10 @@ void __cdecl FX_IntegrateVelocityInSegment(
                 float *posLocal,
                 float *posWorld)
 {
-    float weight[2]; // [esp+Ch] [ebp-8h] BYREF
+    float weight[2];
 
-    if ( (t0 < 0.0 || t0 > 1.0)
+#ifndef NDEBUG
+    if ( (t0 < 0.0f || t0 > 1.0f)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp",
                     791,
@@ -1703,7 +1734,7 @@ void __cdecl FX_IntegrateVelocityInSegment(
     {
         __debugbreak();
     }
-    if ( (t1 < 0.0 || t1 > 1.0)
+    if ( (t1 < 0.0f || t1 > 1.0f)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp",
                     792,
@@ -1714,8 +1745,9 @@ void __cdecl FX_IntegrateVelocityInSegment(
     {
         __debugbreak();
     }
-    weight[1] = (float)(integralScale * 0.5) * (float)((float)(t1 * t1) - (float)(t0 * t0));
-    weight[0] = (float)((float)(t1 - t0) * integralScale) - weight[1];
+#endif
+    weight[1] = (integralScale * 0.5f) * ((t1 * t1) - (t0 * t0));
+    weight[0] = ((t1 - t0) * integralScale) - weight[1];
     if ((elemDefFlags & 0x1000000) != 0)
         FX_IntegrateVelocityInSegmentInFrame(
             &velState->local,
@@ -1724,7 +1756,16 @@ void __cdecl FX_IntegrateVelocityInSegment(
             amplitudeScale,
             integralScale,
             posLocal);
-    FX_OrientationPosToWorldPos(orient, posLocal, posWorld);
+    if ((elemDefFlags & 0xC0) == 0)
+    {
+        posWorld[0] = posLocal[0];
+        posWorld[1] = posLocal[1];
+        posWorld[2] = posLocal[2];
+    }
+    else
+    {
+        FX_OrientationPosToWorldPos(orient, posLocal, posWorld);
+    }
     if ((elemDefFlags & 0x2000000) != 0)
         FX_IntegrateVelocityInSegmentInFrame(
             &velState->world,
@@ -1996,13 +2037,11 @@ int __cdecl FX_UpdateElementPosition_NonColliding(FxUpdateElem *update)
 
 int __cdecl FX_UpdateElementPosition_Local(FxUpdateElem *update)
 {
-    const char *v1; // eax
-    float *elemBaseVel; // [esp+1Ch] [ebp-4h]
-
-    elemBaseVel = update->elemBaseVel;
-    if ( *elemBaseVel != 0.0 || elemBaseVel[1] != 0.0 || elemBaseVel[2] != 0.0 )
+#ifndef NDEBUG
+    float *elemBaseVel = update->elemBaseVel;
+    if ( *elemBaseVel != 0.0f || elemBaseVel[1] != 0.0f || elemBaseVel[2] != 0.0f )
     {
-        v1 = va(
+        const char *v1 = va(
                      "effect %s def %i baseVel %g %g %g",
                      update->effect->def->name,
                      update->elemIndex,
@@ -2017,6 +2056,22 @@ int __cdecl FX_UpdateElementPosition_Local(FxUpdateElem *update)
                         "Vec3Compare( update->elemBaseVel, vec3_origin )",
                         v1) )
             __debugbreak();
+    }
+#endif
+    const FxElemDef *elemDef = FX_GetUpdateElemDef(update);
+    if ( (elemDef->flags & 0x3000000) == 0 )
+    {
+        if ( (elemDef->flags & 0xC0) == 0 )
+        {
+            update->posWorld[0] = update->elemOrigin[0];
+            update->posWorld[1] = update->elemOrigin[1];
+            update->posWorld[2] = update->elemOrigin[2];
+        }
+        else
+        {
+            FX_OrientationPosToWorldPos(&update->orient, update->elemOrigin, update->posWorld);
+        }
+        return 1;
     }
     FX_NextElementPosition_NoExternalForces(
         update,
@@ -2074,7 +2129,9 @@ char __cdecl FX_UpdateElement_SetupUpdate(
     int ElemLifeSpanMsec; // eax
     const FxElemDef *elemDef; // [esp+10h] [ebp-4h]
 
+#ifdef _DEBUG
     memset(update, 0xD0u, sizeof(FxUpdateElem));
+#endif
     update->effect = effect;
     update->msecUpdateBegin = msecUpdateBegin;
     update->msecUpdateEnd = msecUpdateEnd;
@@ -2358,7 +2415,8 @@ char __cdecl FX_UpdateElement_TruncateToElemBegin(FxUpdateElem *update, FxUpdate
     else
     {
         elemDef = FX_GetUpdateElemDef(update);
-        if ( update->msecLifeSpan <= 0.0 )
+#ifndef NDEBUG
+        if ( update->msecLifeSpan <= 0.0f )
         {
             v3 = va("%i + [0,%i) = %g", elemDef->lifeSpanMsec.base, elemDef->lifeSpanMsec.amplitude, update->msecLifeSpan);
             if ( !Assert_MyHandler(
@@ -2370,9 +2428,11 @@ char __cdecl FX_UpdateElement_TruncateToElemBegin(FxUpdateElem *update, FxUpdate
                             v3) )
                 __debugbreak();
         }
+#endif
         update->msecElapsed = (float)(update->msecUpdateEnd - update->msecElemBegin);
         update->normTimeUpdateEnd = update->msecElapsed / update->msecLifeSpan;
-        if ( (update->normTimeUpdateEnd < 0.0 || update->normTimeUpdateEnd > 1.0)
+#ifndef NDEBUG
+        if ( (update->normTimeUpdateEnd < 0.0f || update->normTimeUpdateEnd > 1.0f)
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\EffectsCore\\fx_update.cpp",
                         1383,
@@ -2383,11 +2443,8 @@ char __cdecl FX_UpdateElement_TruncateToElemBegin(FxUpdateElem *update, FxUpdate
         {
             __debugbreak();
         }
-        randomSeed = update->randomSeed;
-        p_frameNow = &update->effect->frameNow;
-        p_frameAtSpawn = &update->effect->frameAtSpawn;
-        UpdateElemDef = FX_GetUpdateElemDef(update);
-        FX_GetOrientation(UpdateElemDef, p_frameAtSpawn, p_frameNow, randomSeed, &update->orient);
+#endif
+        FX_UpdateGetOrientation(update->effect, elemDef, update->randomSeed, &update->orient);
         return 1;
     }
 }
@@ -2508,7 +2565,7 @@ FxUpdateResult __cdecl FX_UpdateTrailElement(
         {
             if ( !FX_UpdateElement_TruncateToElemBegin(&update, &updateResult) )
                 return updateResult;
-            v9 = (float)trailElem->baseVelZ * 0.001;
+            v9 = (float)trailElem->baseVelZ * 0.001f;
             baseVel[0] = 0.0f;
             baseVel[1] = 0.0f;
             baseVel[2] = v9;
@@ -2516,19 +2573,14 @@ FxUpdateResult __cdecl FX_UpdateTrailElement(
             update.physObjId = 0;
             update.onGround = 0;
             updateResult = (FxUpdateResult)FX_UpdateElementPosition(system, &update);
-            v8 = (int)(float)(baseVel[2] / 0.001);
-            if ( v8 >= -32768 )
-            {
-                if ( v8 <= 0x7FFF )
-                    v7 = (int)(float)(baseVel[2] / 0.001);
-                else
-                    LOWORD_NAMEHACK(v7) = 0x7FFF;
-            }
+            v8 = (int)(baseVel[2] * 1000.0f);
+            if ( v8 < -32768 )
+                v7 = -32768;
+            else if ( v8 > 0x7FFF )
+                v7 = 0x7FFF;
             else
-            {
-                LOWORD_NAMEHACK(v7) = 0x8000;
-            }
-            trailElem->baseVelZ = v7;
+                v7 = v8;
+            trailElem->baseVelZ = (__int16)v7;
         }
     }
     return updateResult;
@@ -2577,6 +2629,9 @@ char __cdecl FX_AcquireEffectLock_IsLiveEffect(FxEffect *effect)
         _InterlockedExchangeAdd((volatile unsigned __int32 *)&effect[1], 0xE0000000);
         if ( ((int)effect[1].def & 0x3FFF) == 0 )
             return 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+        __asm__ volatile("yield");
+#endif
     }
     return 1;
 }
@@ -2590,7 +2645,16 @@ void __cdecl FX_UpdateEffect(FxSystem *system, FxEffect *effect, FxEffectContain
     if ( (remoteEffect->atomics.status & 0x3FFF) != 0 && effect->msecLastUpdate <= system->msecNow )
     {
         FX_UpdateEffectBolt(system, effect, remoteEffect);
-        newDistanceTraveled = Vec3Distance(effect->framePrev.origin, effect->frameNow.origin) + effect->distanceTraveled;
+        if ( effect->framePrev.origin[0] != effect->frameNow.origin[0]
+            || effect->framePrev.origin[1] != effect->frameNow.origin[1]
+            || effect->framePrev.origin[2] != effect->frameNow.origin[2] )
+        {
+            newDistanceTraveled = Vec3Distance(effect->framePrev.origin, effect->frameNow.origin) + effect->distanceTraveled;
+        }
+        else
+        {
+            newDistanceTraveled = effect->distanceTraveled;
+        }
         for ( elemClass = 0; elemClass < 3; ++elemClass )
             lastElemHandle[elemClass] = -1;
         FX_UpdateEffectPartial(
@@ -3476,6 +3540,7 @@ camera->frustum[4][1] = (float)((float)(tanHalfFovY * cosHalfFova) * (float)(*vi
     camera->frustumPlaneCount = 5;
     for ( planeIndex = 0; planeIndex < camera->frustumPlaneCount; ++planeIndex )
     {
+#ifndef NDEBUG
         if ( !Vec3IsNormalized(camera->frustum[planeIndex]) )
         {
             v6 = Vec3Length(camera->frustum[planeIndex]);
@@ -3494,6 +3559,7 @@ camera->frustum[4][1] = (float)((float)(tanHalfFovY * cosHalfFova) * (float)(*vi
                             v7) )
                 __debugbreak();
         }
+#endif
         camera->frustum[planeIndex][3] = (float)((float)(camera->origin[0] * camera->frustum[planeIndex][0])
                                                                                      + (float)(camera->origin[1] * camera->frustum[planeIndex][1]))
                                                                      + (float)(camera->origin[2] * camera->frustum[planeIndex][2]);

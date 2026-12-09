@@ -393,26 +393,16 @@ void R_AddCellSceneEntSurfacesInFrustumCmd(GfxWorldDpvsPlanes *data)
     for (wordIndex = 0; wordIndex < wordCount; ++wordIndex)
     {
         bits = entCellBits[wordIndex];
-        while (1)
+        while (bits)
         {
-            v2 = !_BitScanReverse(&v3, bits);
-            if (v2)
-                v3 = 63;
+#if defined(__GNUC__) || defined(__clang__)
+            indexLow = (unsigned int)__builtin_clz(bits);
+#else
+            _BitScanReverse(&v3, bits);
             indexLow = v3 ^ 0x1F;
-            if ((v3 ^ 0x1Fu) >= 0x20)
-                break;
+#endif
             entnum = indexLow + 32 * wordIndex;
-            if (((0x80000000 >> indexLow) & bits) == 0
-                && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_dpvs_sceneent.cpp",
-                    278,
-                    0,
-                    "%s",
-                    "bits & bit"))
-            {
-                __debugbreak();
-            }
-            bits &= ~(0x80000000 >> indexLow);
+            bits &= ~(0x80000000u >> indexLow);
             if (!dpvsEntity.entVisData[entnum])
             {
                 sceneEntIndex = sceneDObjIndex[entnum];
@@ -434,30 +424,41 @@ void R_AddCellSceneEntSurfacesInFrustumCmd(GfxWorldDpvsPlanes *data)
                     sceneEnt = &scene.sceneDObj[sceneEntIndex];
                     if (!R_CullSphereDpvs(sceneEnt->placement.base.origin, entInfo[entnum].radius, innerPlanes, innerPlaneCount))
                     {
-                        if (sceneEnt->cull.state < 2)
-                            goto LABEL_36;
-                        v11 = 0;
-                        v10 = planes;
-                        while (v11 < planeCount)
+#if defined(__GNUC__) || defined(__clang__)
+                        const bool alreadyCulledBounds = (__atomic_load_n(&sceneEnt->cull.state, __ATOMIC_ACQUIRE) >= 2);
+#else
+                        const bool alreadyCulledBounds = (sceneEnt->cull.state >= 2);
+#endif
+                        if (alreadyCulledBounds)
                         {
-                            if (R_DpvsPlaneMaxSignedDistToBox(v10, sceneEnt->cull.mins) <= 0.0)
+                            v11 = 0;
+                            v10 = planes;
+                            v9 = 0;
+                            while (v11 < planeCount)
                             {
-                                v9 = 1;
-                                goto LABEL_35;
+                                if (R_DpvsPlaneMaxSignedDistToBox(v10, sceneEnt->cull.mins) <= 0.0f)
+                                {
+                                    v9 = 1;
+                                    break;
+                                }
+                                ++v11;
+                                ++v10;
                             }
-                            ++v11;
-                            ++v10;
+                            if (v9)
+                                continue;
                         }
-                        v9 = 0;
-                    LABEL_35:
-                        if (!v9)
+                        dpvsEntity.sceneEnt = &scene.sceneDObj[sceneEntIndex];
+                        if (!alreadyCulledBounds)
                         {
-                        LABEL_36:
-                            dpvsEntity.sceneEnt = &scene.sceneDObj[sceneEntIndex];
-                            if (sceneEnt->cull.state < 2)
-                                Sys_AddWorkerCmdInternal(&r_dpvs_entityWorkerCmd, (unsigned __int8 *)&dpvsEntity, 0);
-                            else
-                                R_AddEntitySurfacesInFrustumCmd((unsigned __int16 *)&dpvsEntity);
+                            dpvsEntity.planeCount = planeCount;
+                            Sys_AddWorkerCmdInternal(&r_dpvs_entityWorkerCmd, (unsigned __int8 *)&dpvsEntity, 0);
+                        }
+                        else
+                        {
+                            // Frustum test already passed above for cull.state >= 2; skip duplicate plane loop.
+                            dpvsEntity.planeCount = 0;
+                            R_AddEntitySurfacesInFrustumCmd((unsigned __int16 *)&dpvsEntity);
+                            dpvsEntity.planeCount = planeCount;
                         }
                     }
                 }
@@ -468,43 +469,32 @@ void R_AddCellSceneEntSurfacesInFrustumCmd(GfxWorldDpvsPlanes *data)
     for (wordIndexa = 0; wordIndexa < wordCount; ++wordIndexa)
     {
         bitsa = entCellBitsa[wordIndexa];
-        while (1)
+        while (bitsa)
         {
-            v2 = !_BitScanReverse(&v4, bitsa);
-            if (v2)
-                v4 = 63;
+#if defined(__GNUC__) || defined(__clang__)
+            indexLowa = (unsigned int)__builtin_clz(bitsa);
+#else
+            _BitScanReverse(&v4, bitsa);
             indexLowa = v4 ^ 0x1F;
-            if ((v4 ^ 0x1Fu) >= 0x20)
-                break;
+#endif
             entnuma = indexLowa + 32 * wordIndexa;
-            if (((0x80000000 >> indexLowa) & bitsa) == 0
-                && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_dpvs_sceneent.cpp",
-                    382,
-                    0,
-                    "%s",
-                    "bits & bit"))
-            {
-                __debugbreak();
-            }
-            bitsa &= ~(0x80000000 >> indexLowa);
+            bitsa &= ~(0x80000000u >> indexLowa);
             if (!dpvsEntity.entVisData[entnuma])
             {
                 mins = entInfo[entnuma].bmodel->writable.mins;
                 v7 = 0;
                 v6 = innerPlanes;
+                v5 = 0;
                 while (v7 < innerPlaneCount)
                 {
-                    if (R_DpvsPlaneMaxSignedDistToBox(v6, mins) <= 0.0)
+                    if (R_DpvsPlaneMaxSignedDistToBox(v6, mins) <= 0.0f)
                     {
                         v5 = 1;
-                        goto LABEL_56;
+                        break;
                     }
                     ++v7;
                     ++v6;
                 }
-                v5 = 0;
-            LABEL_56:
                 if (!v5)
                     dpvsEntity.entVisData[entnuma] = 1;
             }

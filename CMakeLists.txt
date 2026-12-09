@@ -18,6 +18,8 @@ target_sources(KisakBlack PRIVATE
     "${SRC_DIR}/clientscript/cscr_checkpoint_identity.cpp"
     "${SRC_DIR}/game_mp/checkpoint_archive.cpp"
     "${SRC_DIR}/game_mp/g_checkpoint_sp.cpp"
+    "${SRC_DIR}/game_mp/g_zmsaver_sp.cpp"
+    "${SRC_DIR}/game_mp/zmsaver_capture.cpp"
     "${SRC_DIR}/game_mp/g_checkpoint_records_sp.cpp"
     "${SRC_DIR}/game_mp/g_checkpoint_world_sp.cpp"
     "${SRC_DIR}/game_mp/g_checkpoint_stage_sp.cpp"
@@ -57,6 +59,11 @@ endif()
 
 include(cmake/direct-connect.cmake)
 include(cmake/splitscreen.cmake)
+
+option(NX_MENU_AUDIT "Enable opt-in frontend menu regression audit" OFF)
+if(NX_MENU_AUDIT)
+    add_compile_definitions(KISAK_NX_MENU_AUDIT)
+endif()
 
 if(NINTENDO_SWITCH)
     include(cmake/switch.cmake)

@@ -160,7 +160,7 @@ int __cdecl Item_IsVisible(int localClientNum, int contextIndex, itemDef_s *item
 #endif
     if ( !item->visibleExp.filename || IsExpressionTrue(localClientNum, item, &item->visibleExp) )
         return 1;
-#ifdef KISAK_NX
+#if defined(KISAK_NX) && !defined(NDEBUG)
     // Once per item with an action: hidden by its 'visible when'. Console-style
     // menus pair each button with a grey copy shown when the condition fails,
     // so a menu of grey options is a set of these; the calls say which check.
@@ -205,8 +205,10 @@ bool __cdecl Item_EnableShowViaDvar(const itemDef_s *item, int flag)
     char val[1024]; // [esp+4h] [ebp-408h] BYREF
     const char *p; // [esp+408h] [ebp-4h] BYREF
 
+#ifndef NDEBUG
     if ( !item && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\ui\\ui_utils.cpp", 226, 0, "%s", "item") )
         __debugbreak();
+#endif
     if ( !item->enableDvar || !*item->enableDvar || !item->dvarTest || !*item->dvarTest )
         return 1;
     testValue = Dvar_GetVariantString(item->dvarTest);
@@ -225,6 +227,10 @@ bool __cdecl Item_EnableShowViaDvar(const itemDef_s *item, int flag)
 // menu whose options all come up grey says which dvar did it.
 void Item_NxReportDvarGate(const itemDef_s *item, int flag)
 {
+#ifdef NDEBUG
+    (void)item;
+    (void)flag;
+#else
     static const itemDef_s *s_reported[512];
     static int s_reportedCount;
     for ( int i = 0; i < s_reportedCount; ++i )
@@ -240,11 +246,13 @@ void Item_NxReportDvarGate(const itemDef_s *item, int flag)
                item->window.name ? item->window.name : "<unnamed>",
                item->parent && item->parent->window.name ? item->parent->window.name : "?",
                item->dvarTest, Dvar_GetVariantString(item->dvarTest), item->enableDvar, item->dvarFlags);
+#endif
 }
 #endif
 
 void __cdecl Item_SetTextRect(int contextIndex, itemDef_s *item, const rectDef_s *textRect)
 {
+#ifndef NDEBUG
     if ( contextIndex
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\ui\\ui_utils.cpp",
@@ -258,6 +266,7 @@ void __cdecl Item_SetTextRect(int contextIndex, itemDef_s *item, const rectDef_s
     }
     if ( !item && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\ui\\ui_utils.cpp", 254, 0, "%s", "item") )
         __debugbreak();
+#endif
     if ( !textRect && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\ui\\ui_utils.cpp", 255, 0, "%s", "textRect") )
         __debugbreak();
     if ( textRect->horzAlign > 0xAu

@@ -14,6 +14,7 @@
 #include <qcommon/com_profilemapload.h>
 #include "r_texturemem.h"
 #include "r_init.h"
+#include "r_water.h"
 
 #include <algorithm>
 #include "rb_state.h"
@@ -180,6 +181,8 @@ void __cdecl Image_Release(GfxImage *image)
         return;
     }
 #endif
+    if ( image->category == 5 )
+        R_ReleaseWaterStaging(image);
     if ( image->texture.basemap )
     {
         // nx-port: Sys_CanCreateDeviceResourcesInline, non Sys_IsRenderThread.
@@ -936,7 +939,7 @@ GfxImage *__cdecl Image_FindExisting_FastFile(const char *name)
 
 GfxImage *__cdecl Image_Register(char *imageName, unsigned __int8 semantic, int imageTrack)
 {
-#ifdef KISAK_NX
+#if defined(KISAK_NX) && !defined(NDEBUG)
     // Probe: R_InitCodeImages registers ~20 system images in a row and any
     // assert inside the lookup reports only an asset type, not which one was
     // in flight. Printing the name here identifies the exact call.

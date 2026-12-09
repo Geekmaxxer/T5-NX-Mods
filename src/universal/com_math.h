@@ -357,11 +357,23 @@ along with Foobar; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
+
 inline float __cdecl Q_rsqrt(float number)
 {
+#ifndef NDEBUG
     iassert(number);
     iassert(!isnan(number));
-
+#endif
+#ifdef __aarch64__
+    if (__builtin_expect(number <= 0.0f, 0))
+        return 0.0f;
+    float est = vrsqrtes_f32(number);
+    est = est * vrsqrtss_f32(number * est, est);
+    return est;
+#else
     union standards_compliant_fp_bit_hack {
         int i;
         float f;
@@ -373,37 +385,35 @@ inline float __cdecl Q_rsqrt(float number)
 
     x2 = number * 0.5F;
     y = number;
-    v.f = y;						// evil floating point bit level hacking
-    v.i = 0x5f3759df - (v.i >> 1);               // what the fuck?
+    v.f = y;
+    v.i = 0x5f3759df - (v.i >> 1);
     y = v.f;
-    y = y * (threehalfs - (x2 * y * y));   // 1st iteration
-    //	y  = y * ( threehalfs - ( x2 * y * y ) );   // 2nd iteration, this can be removed
-
-    // TODO: use rsqrtss instead since it's not 1990 anymore
+    y = y * (threehalfs - (x2 * y * y));
     return y;
+#endif
 }
 
 inline float I_fmax(float x, float y)
 {
-    if ((x - y) < 0.0)
-        return y;
-    else
-        return x;
+    return x < y ? y : x;
 }
 
 inline float I_fmin(float x, float y)
 {
-    if ((y - x) < 0.0)
-        return y;
-    else
-        return x;
+    return y < x ? y : x;
 }
 
 #ifdef KISAK_SP
-float __cdecl I_sqrt(float value);
+inline float __cdecl I_sqrt(float value)
+{
+    return sqrtf(value);
+}
 #endif
 
-float Q_fabs(float f);
+inline float Q_fabs(float f)
+{
+    return fabsf(f);
+}
 
 #define I_rsqrt Q_rsqrt
 #define I_fabs Q_fabs

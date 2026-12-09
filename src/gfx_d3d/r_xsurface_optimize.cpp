@@ -22,7 +22,7 @@ void __cdecl XModelOptimize(XModel *model)
     {
         __debugbreak();
     }
-    if ( Sys_IsRenderThread() )
+    if ( Sys_CanCreateDeviceResourcesInline() )
     {
         _XModelOptimize(model);
     }
@@ -150,7 +150,7 @@ void __cdecl XModelUnoptimize(XModel *model)
     int lodCount; // [esp+Ch] [ebp-8h]
     XSurface *surfaces; // [esp+10h] [ebp-4h] BYREF
 
-    if ( Sys_IsRenderThread() )
+    if ( Sys_CanCreateDeviceResourcesInline() )
     {
         if ( XModelBad(model)
             && !Assert_MyHandler(

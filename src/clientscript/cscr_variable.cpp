@@ -713,6 +713,7 @@ unsigned int __cdecl Scr_GetNumScriptVarsChild(scriptInstance_t inst)
 
 unsigned int __cdecl GetVariableKeyObject(scriptInstance_t inst, unsigned int id)
 {
+#ifndef NDEBUG
     VariableValueInternal *v3; // [esp+0h] [ebp-4h]
 
     v3 = &gScrVarGlob[inst].variableList[id + 0x8000];
@@ -736,14 +737,18 @@ unsigned int __cdecl GetVariableKeyObject(scriptInstance_t inst, unsigned int id
     {
         __debugbreak();
     }
+#endif
     return (gScrVarGlob[inst].variableList[id + 0x8000].w.status >> 8) - 0x10000;
 }
 
 unsigned int __cdecl GetVariableIndexInternal(scriptInstance_t inst, unsigned int parentId, unsigned int name)
 {
+#ifndef NDEBUG
     VariableValueInternal *parentValue; // [esp+1Ch] [ebp-Ch]
+#endif
     unsigned int newIndex; // [esp+20h] [ebp-8h]
 
+#ifndef NDEBUG
     if ( !parentId
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_variable.cpp",
@@ -785,11 +790,13 @@ unsigned int __cdecl GetVariableIndexInternal(scriptInstance_t inst, unsigned in
     {
         __debugbreak();
     }
-    newIndex = FindVariableIndexInternal2(inst, name, (parentId + name) % 0x3FFFD + 1);
+#endif
+    const unsigned int hash = (parentId + name) % 0x3FFFDu + 1u;
+    newIndex = FindVariableIndexInternal2(inst, name, hash);
     if ( newIndex )
         return newIndex;
     else
-        return GetNewVariableIndexInternal2(inst, parentId, name, (parentId + name) % 0x3FFFD + 1);
+        return GetNewVariableIndexInternal2(inst, parentId, name, hash);
 }
 
 unsigned int __cdecl GetNewVariableIndexInternal2(
@@ -1224,6 +1231,7 @@ LABEL_66:
         ++gScrVarDebugPub[inst]->leakCount[entry->hash.id + 0x8000];
     }
     ++gScrVarPub[inst].numScriptValues;
+#ifndef NDEBUG
     if (!gScrVarPub[inst].varUsagePos
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_variable.cpp",
@@ -1234,6 +1242,7 @@ LABEL_66:
     {
         __debugbreak();
     }
+#endif
     if ( gScrVarDebugPub[inst] )
     {
         if ( gScrVarDebugPub[inst]->varUsage[entry->hash.id + 0x8000]
@@ -2309,6 +2318,7 @@ unsigned int __cdecl AllocValue(scriptInstance_t inst)
         ++gScrVarDebugPub[inst]->leakCount[entry->hash.id + 0x8000];
     }
     ++gScrVarPub[inst].numScriptValues;
+#ifndef NDEBUG
     if (!gScrVarPub[inst].varUsagePos
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_variable.cpp",
@@ -2319,6 +2329,7 @@ unsigned int __cdecl AllocValue(scriptInstance_t inst)
     {
         __debugbreak();
     }
+#endif
     if (gScrVarDebugPub[inst])
     {
         if (gScrVarDebugPub[inst]->varUsage[entry->hash.id + 0x8000]
@@ -2445,6 +2456,7 @@ unsigned int __cdecl AllocVariable(scriptInstance_t inst)
         ++gScrVarDebugPub[inst]->leakCount[entry->hash.id + 1];
     }
     ++gScrVarPub[inst].numScriptObjects;
+#ifndef NDEBUG
     if (!gScrVarPub[inst].varUsagePos
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_variable.cpp",
@@ -2455,6 +2467,7 @@ unsigned int __cdecl AllocVariable(scriptInstance_t inst)
     {
         __debugbreak();
     }
+#endif
     if (gScrVarDebugPub[inst])
     {
         if (gScrVarDebugPub[inst]->varUsage[entry->hash.id + 1]
@@ -3034,6 +3047,7 @@ int __cdecl Scr_GetRefCountToObject(scriptInstance_t inst, unsigned int id)
     VariableValueInternal *entryValue; // [esp+0h] [ebp-4h]
 
     entryValue = &gScrVarGlob[inst].variableList[id + 1];
+#ifndef NDEBUG
     if ( (entryValue->w.status & 0x60) != 0x60
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_variable.cpp",
@@ -3065,6 +3079,7 @@ int __cdecl Scr_GetRefCountToObject(scriptInstance_t inst, unsigned int id)
     {
         __debugbreak();
     }
+#endif
     return entryValue->u.o.refCount;
 }
 
@@ -3098,6 +3113,7 @@ bool __cdecl IsValidArrayIndex(scriptInstance_t inst, unsigned int unsignedValue
 
 unsigned int __cdecl GetInternalVariableIndex(scriptInstance_t inst, unsigned int unsignedValue)
 {
+#ifndef NDEBUG
     if (!IsValidArrayIndex(inst, unsignedValue)
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_variable.cpp",
@@ -3108,6 +3124,7 @@ unsigned int __cdecl GetInternalVariableIndex(scriptInstance_t inst, unsigned in
     {
         __debugbreak();
     }
+#endif
     return (unsignedValue + 0x800000) & 0xFFFFFF;
 }
 unsigned int __cdecl FindArrayVariable(scriptInstance_t inst, unsigned int parentId, unsigned int intValue)
@@ -3117,6 +3134,7 @@ unsigned int __cdecl FindArrayVariable(scriptInstance_t inst, unsigned int paren
 
 unsigned int __cdecl FindArrayVariableIndex(scriptInstance_t inst, unsigned int parentId, unsigned int unsignedValue)
 {
+#ifndef NDEBUG
     if (!IsValidArrayIndex(inst, unsignedValue)
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_variable.cpp",
@@ -3127,6 +3145,7 @@ unsigned int __cdecl FindArrayVariableIndex(scriptInstance_t inst, unsigned int 
     {
         __debugbreak();
     }
+#endif
     return FindVariableIndexInternal(inst, parentId, (unsignedValue + 0x800000) & 0xFFFFFF);
 }
 
@@ -3142,6 +3161,7 @@ unsigned int __cdecl FindObjectVariable(scriptInstance_t inst, unsigned int pare
 
 unsigned int __cdecl GetArrayVariableIndex(scriptInstance_t inst, unsigned int parentId, unsigned int unsignedValue)
 {
+#ifndef NDEBUG
     if (!IsValidArrayIndex(inst, unsignedValue)
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_variable.cpp",
@@ -3152,16 +3172,20 @@ unsigned int __cdecl GetArrayVariableIndex(scriptInstance_t inst, unsigned int p
     {
         __debugbreak();
     }
+#endif
     return GetVariableIndexInternal(inst, parentId, (unsignedValue + 0x800000) & 0xFFFFFF);
 }
 
 unsigned int __cdecl Scr_GetVariableFieldIndex(scriptInstance_t inst, unsigned int parentId, int name)
 {
     const char *v4; // eax
+#ifndef NDEBUG
     VariableValueInternal *v5; // [esp+20h] [ebp-10h]
+#endif
     unsigned int index; // [esp+28h] [ebp-8h]
     unsigned int type; // [esp+2Ch] [ebp-4h]
 
+#ifndef NDEBUG
     if (!parentId
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_variable.cpp",
@@ -3193,6 +3217,7 @@ unsigned int __cdecl Scr_GetVariableFieldIndex(scriptInstance_t inst, unsigned i
     {
         __debugbreak();
     }
+#endif
     type = gScrVarGlob[inst].variableList[parentId + 1].w.status & 0x1F;
     if (type <= 0x11)
         return GetVariableIndexInternal(inst, parentId, name);

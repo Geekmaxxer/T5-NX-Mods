@@ -11,8 +11,10 @@ int __cdecl MSG_ReadValueNoXor(msg_t *msg, int bits)
     int j; // [esp+4h] [ebp-Ch]
     int value; // [esp+Ch] [ebp-4h]
 
+#ifndef NDEBUG
     if ( bits < 0 && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg.cpp", 25, 0, "%s", "bits >= 0") )
         __debugbreak();
+#endif
     if ( (bits & 7) != 0 )
         v3 = MSG_ReadBits(msg, bits & 7);
     else
@@ -35,6 +37,7 @@ int __cdecl MSG_ReadValue(msg_t *msg, const int *fromF, int *toF, int bits, int 
     else
         v6 = bits;
     value = MSG_ReadValueNoXor(msg, v6);
+#ifndef NDEBUG
     if ( v6 > 32
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg.cpp",
@@ -46,6 +49,7 @@ int __cdecl MSG_ReadValue(msg_t *msg, const int *fromF, int *toF, int bits, int 
     {
         __debugbreak();
     }
+#endif
     if ( v6 == 32 )
         mask = -1;
     else
@@ -87,6 +91,7 @@ double __cdecl MSG_ReadDeltaAngle(msg_t *msg, float oldFloat)
             sign = -1;
         MinBitCountForNum = GetMinBitCountForNum(7u);
         index = MSG_ReadBits(msg, MinBitCountForNum);
+#ifndef NDEBUG
         if ( index >= 7
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg.cpp",
@@ -98,19 +103,24 @@ double __cdecl MSG_ReadDeltaAngle(msg_t *msg, float oldFloat)
         {
             __debugbreak();
         }
+#endif
         delta = g_commonAngleDeltas[index];
+#ifndef NDEBUG
         if ( !delta && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg.cpp", 84, 0, "%s", "delta") )
             __debugbreak();
-        return (float)((float)(__int16)(delta * sign + (int)(float)(oldFloat * 182.04445)) * 0.0054931641);
+#endif
+        return (float)((float)(__int16)(delta * sign + (int)(float)(oldFloat * 182.04445f)) * 0.0054931641f);
     }
     else if ( MSG_ReadBit(msg) )
     {
         if ( MSG_ReadBit(msg) )
             sign = -1;
         Bits = MSG_ReadBits(msg, 0xCu);
+#ifndef NDEBUG
         if ( !Bits && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg.cpp", 106, 0, "%s", "delta") )
             __debugbreak();
-        return (float)((float)(__int16)(Bits * sign + (int)(float)(oldFloat * 182.04445)) * 0.0054931641);
+#endif
+        return (float)((float)(__int16)(Bits * sign + (int)(float)(oldFloat * 182.04445f)) * 0.0054931641f);
     }
     else
     {
@@ -126,6 +136,7 @@ int __cdecl MSG_ReadLastChangedField(msg_t *msg, int totalFields)
 
     idealBits = GetMinBitCountForNum(totalFields);
     lastChanged = MSG_ReadBits(msg, idealBits);
+#ifndef NDEBUG
     if ( lastChanged > totalFields )
     {
         v2 = va("lastChanged was %i, totalFields is %i\n", lastChanged, totalFields);
@@ -138,6 +149,7 @@ int __cdecl MSG_ReadLastChangedField(msg_t *msg, int totalFields)
                         v2) )
             __debugbreak();
     }
+#endif
     return lastChanged;
 }
 
@@ -153,11 +165,13 @@ int __cdecl MSG_ReadNumFieldsSkipped(msg_t *msg, int skippedFieldBits, int maxVa
         do
             ++numSkipped;
         while ( !MSG_ReadBit(msg) );
+#ifndef NDEBUG
         if ( maxVal < numSkipped
             && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg.cpp", 170, 0, "%s", "maxVal >= numSkipped") )
         {
             __debugbreak();
         }
+#endif
     }
     else
     {
@@ -165,6 +179,7 @@ int __cdecl MSG_ReadNumFieldsSkipped(msg_t *msg, int skippedFieldBits, int maxVa
             return 1;
         numSkippeda = 1;
         bits = MSG_ReadBits(msg, skippedFieldBits);
+#ifndef NDEBUG
         if ( bits > (1 << skippedFieldBits) - 1
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg.cpp",
@@ -175,10 +190,12 @@ int __cdecl MSG_ReadNumFieldsSkipped(msg_t *msg, int skippedFieldBits, int maxVa
         {
             __debugbreak();
         }
+#endif
         while ( bits == (1 << skippedFieldBits) - 1 )
         {
             numSkippeda = numSkippeda + (1 << skippedFieldBits) - 1;
             bits = MSG_ReadBits(msg, skippedFieldBits);
+#ifndef NDEBUG
             if ( bits > (1 << skippedFieldBits) - 1
                 && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg.cpp",
@@ -189,6 +206,7 @@ int __cdecl MSG_ReadNumFieldsSkipped(msg_t *msg, int skippedFieldBits, int maxVa
             {
                 __debugbreak();
             }
+#endif
         }
         return bits + numSkippeda;
     }
@@ -249,6 +267,7 @@ void __cdecl MSG_ReadDeltaFields(
             {
                 NumFieldsSkipped = MSG_ReadNumFieldsSkipped(msg, skippedFieldBits, lc - lastChanged);
                 nextChanged = lastChanged + NumFieldsSkipped;
+#ifndef NDEBUG
                 if ( lastChanged + NumFieldsSkipped <= lastChanged )
                 {
                     v8 = va("lastChanged was %i, nextChanged is %i", lastChanged, nextChanged);
@@ -273,6 +292,7 @@ void __cdecl MSG_ReadDeltaFields(
                                     v9) )
                         __debugbreak();
                 }
+#endif
                 for ( i = lastChanged + 1; i < nextChanged; ++i )
                     MSG_CopyFieldOver(stateFields, from, to, i);
                 MSG_ReadDeltaField(msg, time, from, to, &stateFields[nextChanged], 0, 0);

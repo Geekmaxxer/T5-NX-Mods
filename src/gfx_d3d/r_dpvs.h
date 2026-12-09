@@ -326,7 +326,13 @@ void __cdecl R_FilterXModelIntoScene(
                 float lightToleranceSq);
 int __cdecl R_CullSphereDpvs(const float *origin, float radius, const DpvsPlane *planes, int planeCount);
 void __cdecl R_InitialEntityCulling();
-float __cdecl R_DpvsPlaneMaxSignedDistToBox(const DpvsPlane *plane, const float *minmax);
+inline float __cdecl R_DpvsPlaneMaxSignedDistToBox(const DpvsPlane *plane, const float *minmax)
+{
+    const float x = *(const float *)((const char *)minmax + plane->side[0]);
+    const float y = *(const float *)((const char *)minmax + plane->side[1]);
+    const float z = *(const float *)((const char *)minmax + plane->side[2]);
+    return x * plane->coeffs[0] + y * plane->coeffs[1] + z * plane->coeffs[2] + plane->coeffs[3];
+}
 void __cdecl R_GetStaticModels(const float *mins, float *maxs, int *models, int *models_count, int max_models);
 void __cdecl R_GetStaticModelsAabb(
                 const GfxAabbTree *tree,

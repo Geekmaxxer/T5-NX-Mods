@@ -7,6 +7,8 @@
 #include "cscr_compiler.h"
 #include <universal/q_shared.h>
 #include <string.h>
+#include <cstdint>
+#include <limits>
 #include "cscr_stringlist.h"
 #include "cscr_animtree.h"
 #include "cscr_parser.h"
@@ -125,6 +127,38 @@ int __cdecl Scr_GetFunctionHandle(scriptInstance_t inst, const char *filename, c
     }
     return result;
 }
+
+#if defined(KISAK_NX) && defined(KISAK_SP)
+int Scr_GetNextFunctionOffset(scriptInstance_t inst, int handle)
+{
+    const auto &compile = gScrCompilePub[inst];
+    const auto *program = gScrVarPub[inst].programBuffer;
+    if (!program || !compile.scriptsPos || handle <= 0 || static_cast<unsigned>(handle) >= compile.programLen
+        || compile.programLen > static_cast<unsigned>(std::numeric_limits<int>::max()))
+        return 0;
+    const auto base = reinterpret_cast<std::uintptr_t>(program);
+    auto next = base + compile.programLen;
+    const auto start = base + handle;
+    for (unsigned file = FindFirstSibling(inst, compile.scriptsPos); file; file = FindNextSibling(inst, file))
+    {
+        if (GetValueType(inst, file) != VAR_POINTER)
+            continue;
+        const auto functions = GetVariableValueAddress(inst, file)->u.pointerValue;
+        if (!functions)
+            continue;
+        for (unsigned label = FindFirstSibling(inst, functions); label; label = FindNextSibling(inst, label))
+        {
+            const auto type = GetValueType(inst, label);
+            if (type != VAR_CODEPOS && type != VAR_DEVELOPER_CODEPOS)
+                continue;
+            const auto pos = reinterpret_cast<std::uintptr_t>(GetVariableValueAddress(inst, label)->u.codePosValue);
+            if (pos > start && pos < next)
+                next = pos;
+        }
+    }
+    return static_cast<int>(next - base);
+}
+#endif
 
 unsigned int __cdecl SL_TransferToCanonicalString(scriptInstance_t inst, unsigned int stringValue)
 {

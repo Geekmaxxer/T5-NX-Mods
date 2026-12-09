@@ -15,8 +15,19 @@ struct OperandList // sizeof=0x54
 
 struct OperandStack // sizeof=0x13B4
 {
-    OperandList stack[60];
+    // Anonymous union prevents Operand's non-trivial default ctor from zeroing
+    // 600 Operands (~10 KiB) on every EvaluateExpression() call.
+    union {
+        OperandList stack[60];
+    };
     int numOperandLists;
+
+    OperandStack() : numOperandLists(0)
+    {
+        stack[0].operandCount = 0;
+        stack[0].operands[0].dataType = VAL_INT;
+        stack[0].operands[0].internals.string = nullptr;
+    }
 };
 
 bool __cdecl IsVisible(char flags);

@@ -5017,6 +5017,7 @@ void __cdecl XAnimCloneAnimTree_r(
     }
 }
 
+#if 0 // Inlined in xanim.h
 XAnimInfo *__cdecl GetAnimInfo(int infoIndex)
 {
     if ( (infoIndex <= 0 || infoIndex >= 4096)
@@ -5032,6 +5033,7 @@ XAnimInfo *__cdecl GetAnimInfo(int infoIndex)
     }
     return &g_xAnimInfo[infoIndex];
 }
+#endif
 
 char __cdecl XAnimGetParamValue(const XAnim_s *anims, unsigned int animIndex, const char *paramName, float *outValue)
 {
@@ -5109,12 +5111,14 @@ bool __cdecl XAnimGetParamValueTree(
 //    this->array[pos >> 5] |= 0x80000000 >> (pos & 0x1F);
 //}
 
+#if 0 // Inlined in xanim.h
 void __cdecl XAnim_SetTime(float time, int frameCount, XAnimTime *animTime)
 {
     animTime->time = time;
     animTime->frameFrac = (float)frameCount * time;
     animTime->frameIndex = (int)animTime->frameFrac;
 }
+#endif
 
 
 #ifdef KISAK_SP

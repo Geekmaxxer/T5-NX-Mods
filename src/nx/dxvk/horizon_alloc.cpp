@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <malloc.h>
+#include <pthread.h>
 #include <vulkan/vulkan_core.h>
 
 namespace {
@@ -37,7 +38,7 @@ static_assert(sizeof(Header) == kHeader, "header size");
 
 struct FreeNode { FreeNode *next; };
 
-struct SizeClass {
+struct alignas(64) SizeClass {
     Mutex lock;
     FreeNode *free;
     char *bump, *end;
@@ -49,6 +50,60 @@ u64 s_chunk_bytes;
 void lock(Mutex *l) { mutexLock(l); }
 
 void unlock(Mutex *l) { mutexUnlock(l); }
+
+constexpr int kMagClasses = 32; // up to 512 bytes (covers NVK descriptor sets & small Vulkan objects)
+constexpr int kMagCap = 32;
+constexpr int kMagBatch = 16;
+
+struct ThreadMagazine {
+    struct Bin {
+        FreeNode *head;
+        int count;
+    };
+    Bin bins[kMagClasses];
+};
+
+// POD static __thread avoids __cxa_guard / __cxa_thread_atexit on hot NVK
+// alloc/free calls, while a one-time pthread_key destructor returns cached
+// blocks to s_classes on thread exit (cold path only).
+static __thread ThreadMagazine s_threadMag;
+static __thread bool s_magRegistered = false;
+static pthread_key_t s_magKey;
+static pthread_once_t s_magKeyOnce = PTHREAD_ONCE_INIT;
+
+static void flushThreadMag(void *ptr) {
+    ThreadMagazine *mag = static_cast<ThreadMagazine *>(ptr);
+    if (!mag) return;
+    for (int i = 0; i < kMagClasses; ++i) {
+        FreeNode *head = mag->bins[i].head;
+        if (!head) continue;
+        FreeNode *tail = head;
+        while (tail->next) tail = tail->next;
+        SizeClass &c = s_classes[i];
+        lock(&c.lock);
+        tail->next = c.free;
+        c.free = head;
+        unlock(&c.lock);
+        mag->bins[i].head = nullptr;
+        mag->bins[i].count = 0;
+    }
+}
+
+static void initMagKey() {
+    pthread_key_create(&s_magKey, flushThreadMag);
+}
+
+static inline void ensureMagRegistered() {
+    if (__builtin_expect(!s_magRegistered, 0)) {
+        pthread_once(&s_magKeyOnce, initMagKey);
+        pthread_setspecific(s_magKey, &s_threadMag);
+        s_magRegistered = true;
+    }
+}
+
+static inline ThreadMagazine &threadMag() {
+    return s_threadMag;
+}
 
 void *large_alloc(size_t size, size_t align)
 {
@@ -68,8 +123,66 @@ void *alloc(void *, size_t size, size_t align, VkSystemAllocationScope)
     if (align > kGranule || size > kMaxSmall)
         return large_alloc(size, align);
     const int cls = size ? int((size + kGranule - 1) / kGranule) : 1;
-    SizeClass &c = s_classes[cls - 1];
     const size_t block = kHeader + size_t(cls) * kGranule;
+
+    if (cls <= kMagClasses) {
+        auto &bin = threadMag().bins[cls - 1];
+        if (bin.head) {
+            FreeNode *n = bin.head;
+            bin.head = n->next;
+            --bin.count;
+            reinterpret_cast<Header *>(n)->cls = u32(cls);
+            return reinterpret_cast<char *>(n) + kHeader;
+        }
+        SizeClass &c = s_classes[cls - 1];
+        ensureMagRegistered();
+        FreeNode *first = nullptr;
+        lock(&c.lock);
+        if (c.free) {
+            first = c.free;
+            FreeNode *cur = first->next;
+            int grabbed = 0;
+            FreeNode *magHead = nullptr;
+            while (cur && grabbed < kMagBatch - 1) {
+                FreeNode *next = cur->next;
+                cur->next = magHead;
+                magHead = cur;
+                cur = next;
+                ++grabbed;
+            }
+            c.free = cur;
+            unlock(&c.lock);
+            bin.head = magHead;
+            bin.count = grabbed;
+            reinterpret_cast<Header *>(first)->cls = u32(cls);
+            return reinterpret_cast<char *>(first) + kHeader;
+        }
+        if (!c.bump || size_t(c.end - c.bump) < block) {
+            char *chunk = static_cast<char *>(memalign(kGranule, kChunk));
+            if (!chunk) { unlock(&c.lock); return nullptr; }
+            __atomic_fetch_add(&s_chunk_bytes, kChunk, __ATOMIC_RELAXED);
+            c.bump = chunk;
+            c.end = chunk + kChunk;
+        }
+        char *p = c.bump;
+        c.bump += block;
+        int grabbed = 0;
+        FreeNode *magHead = nullptr;
+        while (grabbed < kMagBatch - 1 && size_t(c.end - c.bump) >= block) {
+            FreeNode *n = reinterpret_cast<FreeNode *>(c.bump);
+            c.bump += block;
+            n->next = magHead;
+            magHead = n;
+            ++grabbed;
+        }
+        unlock(&c.lock);
+        bin.head = magHead;
+        bin.count = grabbed;
+        reinterpret_cast<Header *>(p)->cls = u32(cls);
+        return p + kHeader;
+    }
+
+    SizeClass &c = s_classes[cls - 1];
     char *p;
     lock(&c.lock);
     if (c.free) {
@@ -96,12 +209,33 @@ void release(void *, void *memory)
     if (!memory) return;
     char *user = static_cast<char *>(memory);
     Header *h = reinterpret_cast<Header *>(user - kHeader);
-    if (h->cls == 0) {
+    const u32 cls = h->cls;
+    if (cls == 0) {
         free(h->raw);
         return;
     }
-    SizeClass &c = s_classes[h->cls - 1];
     FreeNode *n = reinterpret_cast<FreeNode *>(user - kHeader);
+    if (cls <= u32(kMagClasses)) {
+        ensureMagRegistered();
+        auto &bin = threadMag().bins[cls - 1];
+        n->next = bin.head;
+        bin.head = n;
+        if (++bin.count >= kMagCap) {
+            FreeNode *flushHead = bin.head;
+            FreeNode *flushTail = flushHead;
+            for (int i = 1; i < kMagBatch; ++i)
+                flushTail = flushTail->next;
+            bin.head = flushTail->next;
+            bin.count -= kMagBatch;
+            SizeClass &c = s_classes[cls - 1];
+            lock(&c.lock);
+            flushTail->next = c.free;
+            c.free = flushHead;
+            unlock(&c.lock);
+        }
+        return;
+    }
+    SizeClass &c = s_classes[cls - 1];
     lock(&c.lock);
     n->next = c.free;
     c.free = n;

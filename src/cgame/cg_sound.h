@@ -78,7 +78,8 @@ int __cdecl CG_PlaySoundWithHandle(
                 int fadeMs,
                 bool doNotify,
                 float volume,
-                unsigned int id);
+                unsigned int id,
+                int timeshiftMs = 0);
 int __cdecl CG_PlaySoundWithHandle(
                 int localClientNum,
                 int entitynum,
