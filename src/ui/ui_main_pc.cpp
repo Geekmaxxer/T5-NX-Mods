@@ -1279,7 +1279,7 @@ void __cdecl UI_DrawMapPreview(int contextIndex, const rectDef_s *rect, const fl
 
 bool __cdecl UI_LodMods_ShouldSkipMap(const char *dir)
 {
-    return I_strnicmp(dir, "mp_", 3) != 0;
+    return !dir || !dir[0] || dir[0] == '.';
 }
 
 char dirlist[8192];

@@ -367,21 +367,49 @@ void AddCustomMapsRow(menuDef_t *menu, std::list<Item> &owned, std::vector<itemD
     items.push_back(&row);
 }
 
+static int customPage = 0;
+static char customPageText[32] = "";
+static const size_t kCustomRowsPerPage = 9;
+
+bool IsModZoneFile(const std::string &lowerName)
+{
+    if (lowerName == "mod.ff" || lowerName == "mod.kbz")
+        return true;
+    for (int n = 1; n <= 7; ++n)
+    {
+        if (lowerName == ("mod" + std::to_string(n) + ".ff") || lowerName == ("mod" + std::to_string(n) + ".kbz"))
+            return true;
+    }
+    return false;
+}
+
 bool IsMapZone(std::string name)
 {
     for (auto &c : name) c = char(std::tolower((unsigned char)c));
-    if (name.size() < 4 || name.compare(name.size() - 3, 3, ".ff")) return false;
-    name.resize(name.size() - 3);
+    if (name.size() > 3 && !name.compare(name.size() - 3, 3, ".ff"))
+        name.resize(name.size() - 3);
+    else if (name.size() > 4 && !name.compare(name.size() - 4, 4, ".kbz"))
+        name.resize(name.size() - 4);
+    else
+        return false;
     if (name == "mod" || !name.compare(0, 3, "mp_") || !name.compare(0, 3, "en_") || name.find(' ') != std::string::npos)
         return false;
     if (name.size() > 5 && !name.compare(name.size() - 5, 5, "_load")) return false;
+    if (name.size() == 4 && !name.compare(0, 3, "mod") && name[3] >= '1' && name[3] <= '7') return false;
     // A zone that patches a stock map (Renaissance: zombie_theater_patch_override) is not a map.
     if (name.find("_patch") != std::string::npos || name.find("_override") != std::string::npos) return false;
     return bo1dir::Token(name, 31);
 }
-// Mods live in <home>/mods/<name>/ or <game>/mods/<name>/ (DB_BuildOSPath_FromSource
-// looks in both, home first). A mod counts when its folder has mod.ff; each other
-// zone that looks like a map is offered.
+bool CurrentMod(const std::string &mod)
+{
+    const char *game = Dvar_GetString("fs_game");
+    if (!game || !*game) return false;
+    const std::string wanted = "mods/" + mod;
+    return !I_stricmp(game, wanted.c_str()) || !I_stricmp(game, mod.c_str());
+}
+// Mods live in <home>/mods/<name>/ or <game>/mods/<name>/. Supports GameMod mods
+// (mod.{ff,kbz}, optional custom map .{ff,kbz}) and legacy patch/iwd mods
+// (zone/Common/*_patch.{ff,kbz}, main/*.iwd).
 void ScanCustomMaps()
 {
     customMaps.clear();
@@ -399,37 +427,99 @@ void ScanCustomMaps()
             bool known = false;
             for (const auto &name : seen) known = known || !I_stricmp(name.c_str(), mod.c_str());
             if (known) continue;
-            int fileCount = 0;
             const std::string modDir = modsDir + "\\" + mod;
-            const char **files = (const char **)Sys_ListFiles(const_cast<char *>(modDir.c_str()), const_cast<char *>("ff"), nullptr, &fileCount, 0);
             bool hasMod = false;
             std::vector<std::string> maps;
-            for (int j = 0; files && j < fileCount; ++j)
+            auto addUniqueMap = [&](const std::string &m) {
+                for (const auto &existing : maps)
+                    if (!I_stricmp(existing.c_str(), m.c_str()))
+                        return;
+                maps.push_back(m);
+            };
+            for (const char *ext : {"ff", "kbz"})
             {
-                if (!I_stricmp(files[j], "mod.ff")) hasMod = true;
-                else if (IsMapZone(files[j])) maps.emplace_back(files[j], std::strlen(files[j]) - 3);
+                int fileCount = 0;
+                const char **files = (const char **)Sys_ListFiles(const_cast<char *>(modDir.c_str()), const_cast<char *>(ext), nullptr, &fileCount, 0);
+                for (int j = 0; files && j < fileCount; ++j)
+                {
+                    std::string lower = files[j];
+                    for (auto &c : lower) c = char(std::tolower((unsigned char)c));
+                    if (IsModZoneFile(lower)) hasMod = true;
+                    else if (IsMapZone(files[j]))
+                    {
+                        size_t strip = (!std::strcmp(ext, "ff")) ? 3 : 4;
+                        addUniqueMap(std::string(files[j], std::strlen(files[j]) - strip));
+                    }
+                }
+                FS_FreeFileList(files);
             }
-            FS_FreeFileList(files);
+            if (!hasMod)
+            {
+                // Detect legacy zone/Common/*_patch.{ff,kbz} or main/*.iwd overhaul mods.
+                const std::string zoneCommon = modDir + "\\zone\\Common";
+                for (const char *ext : {"ff", "kbz"})
+                {
+                    int n = 0;
+                    const char **zf = (const char **)Sys_ListFiles(const_cast<char *>(zoneCommon.c_str()), const_cast<char *>(ext), nullptr, &n, 0);
+                    if (n > 0) hasMod = true;
+                    FS_FreeFileList(zf);
+                }
+                if (!hasMod)
+                {
+                    const std::string mainDir = modDir + "\\main";
+                    int n = 0;
+                    const char **iwds = (const char **)Sys_ListFiles(const_cast<char *>(mainDir.c_str()), const_cast<char *>("iwd"), nullptr, &n, 0);
+                    if (n > 0) hasMod = true;
+                    FS_FreeFileList(iwds);
+                }
+            }
             if (!hasMod) continue;
             seen.push_back(mod);
-            for (auto &map : maps)
-                customMaps.push_back({mod, map, mod + "  -  " + map});
+            if (!maps.empty())
+            {
+                for (auto &map : maps)
+                    customMaps.push_back({mod, map, mod + "  -  " + map});
+            }
+            else
+            {
+                const std::string tag = CurrentMod(mod) ? "  [Active]" : "  [Overhaul Mod]";
+                customMaps.push_back({mod, "", mod + tag});
+            }
         }
         FS_FreeFileList(mods);
     }
     std::sort(customMaps.begin(), customMaps.end(),
         [](const CustomMap &a, const CustomMap &b) { return I_stricmp(a.label.c_str(), b.label.c_str()) < 0; });
-    if (customMaps.size() > 9) customMaps.resize(9);   // rows that fit above BACK
-}
-bool CurrentMod(const std::string &mod)
-{
-    const char *game = Dvar_GetString("fs_game");
-    if (!game || !*game) return false;
-    const std::string wanted = "mods/" + mod;
-    return !I_stricmp(game, wanted.c_str()) || !I_stricmp(game, mod.c_str());
 }
 void LaunchCustomMap(UiContext *dc, const CustomMap &entry)
 {
+    if (entry.map == "__UNLOAD__")
+    {
+        Com_Printf(14, "Custom maps: unloading active mod back to vanilla\n");
+        Menus_CloseAll(0, dc);
+        Com_QueueModLaunch(nullptr);
+        if (useFastFile->current.enabled)
+            DB_SyncXAssets();
+        Dvar_SetStringByName("fs_game", "");
+        Cbuf_AddText(0, "vid_restart\n");
+        return;
+    }
+    if (entry.map.empty())
+    {
+        if (CurrentMod(entry.mod))
+        {
+            Back(dc, customMenuName);
+            return;
+        }
+        Com_Printf(14, "Custom maps: loading overhaul mod '%s'\n", entry.mod.c_str());
+        Menus_CloseAll(0, dc);
+        Com_QueueModLaunch(nullptr);
+        if (useFastFile->current.enabled)
+            DB_SyncXAssets();
+        Dvar_SetStringByName("fs_game", va("mods/%s", entry.mod.c_str()));
+        Cbuf_AddText(0, "vid_restart\n");
+        return;
+    }
     if (CurrentMod(entry.mod))
     {
         // As Solo does: a local, non-online Zombies game owned by this controller.
@@ -454,7 +544,7 @@ void LaunchCustomMap(UiContext *dc, const CustomMap &entry)
     Dvar_SetStringByName("fs_game", va("mods/%s", entry.mod.c_str()));
     Cbuf_AddText(0, "vid_restart\n");
 }
-void OpenCustomMaps(UiContext *dc)
+void OpenCustomMaps(UiContext *dc, bool rescan = true)
 {
     auto *source = Menus_FindByName(dc, "mods_menu");
     if (!source) return;
@@ -465,17 +555,38 @@ void OpenCustomMaps(UiContext *dc)
     // The UI reloads its menu list on vid_restart: register again when it is gone.
     const bool registered = Menus_FindByName(dc, customMenuName) == &customMenu.menu;
     if (!registered && dc->menuCount + 1 > int(sizeof(dc->Menus) / sizeof(dc->Menus[0]))) return;
-    ScanCustomMaps();
+    if (rescan)
+    {
+        ScanCustomMaps();
+        customPage = 0;
+    }
+    const int totalPages = std::max(1, int((customMaps.size() + kCustomRowsPerPage - 1) / kCustomRowsPerPage));
+    if (customPage >= totalPages) customPage = totalPages - 1;
+    if (customPage < 0) customPage = 0;
+    const size_t start = size_t(customPage) * kCustomRowsPerPage;
+    const size_t end = std::min(customMaps.size(), start + kCustomRowsPerPage);
+
     customMenu.owned.clear(); customMenu.items.clear(); customNames.clear();
     Panel(customMenu, source, customMenuName, "@OPENBLOPS_CUSTOM_MAPS");
     if (customMaps.empty())
         Control(customMenu, text, "custom_maps_notice", "@OPENBLOPS_CUSTOM_MAPS_NONE", 48, 96, 544, 56, 1)
             .item.window.staticFlags |= 0x800000;
-    for (size_t i = 0; i < customMaps.size(); ++i)
+    for (size_t i = start; i < end; ++i)
     {
-        customNames.push_back("custom_map_" + std::to_string(i));
-        Control(customMenu, text, customNames.back().c_str(), customMaps[i].label.c_str(), 48, 96 + float(i) * 34, 544, 28);
+        const size_t row = i - start;
+        customNames.push_back("custom_map_" + std::to_string(row));
+        Control(customMenu, text, customNames.back().c_str(), customMaps[i].label.c_str(), 48, 96 + float(row) * 34, 544, 28);
     }
+    if (totalPages > 1)
+    {
+        std::snprintf(customPageText, sizeof(customPageText), "Page %d / %d", customPage + 1, totalPages);
+        Control(customMenu, text, "custom_page_prev", "< Prev", 48, 434, 72, 28);
+        Control(customMenu, text, "custom_page_info", customPageText, 126, 434, 96, 28, 1);
+        Control(customMenu, text, "custom_page_next", "Next >", 226, 434, 72, 28);
+    }
+    const char *activeGame = Dvar_GetString("fs_game");
+    if (activeGame && *activeGame)
+        Control(customMenu, text, "custom_unload_mod", "Unload Mod", 316, 434, 168, 28);
     Control(customMenu, text, "directory_back", "@MENU_BACK", 500, 434, 108, 28);
     customMenu.open.action = customMaps.empty() ? "setFocus directory_back ;" : "setFocus custom_map_0 ;";
     Finish(customMenu);
@@ -628,11 +739,31 @@ bool Directory_HandleMenuEvent(int localClientNum, UiContext *dc, itemDef_s *ite
         OpenCustomMaps(dc);
         return true;
     }
-    if (Named(menu, customMenuName) && name && !std::strncmp(name, "custom_map_", 11))
+    if (Named(menu, customMenuName))
     {
-        const int index = std::atoi(name + 11);
-        if (index >= 0 && index < int(customMaps.size())) LaunchCustomMap(dc, customMaps[index]);
-        return true;
+        if (name && !std::strncmp(name, "custom_map_", 11))
+        {
+            const int row = std::atoi(name + 11);
+            const size_t index = size_t(customPage) * kCustomRowsPerPage + size_t(row);
+            if (row >= 0 && index < customMaps.size()) LaunchCustomMap(dc, customMaps[index]);
+            return true;
+        }
+        if (Named(name, "custom_page_prev"))
+        {
+            if (customPage > 0) { --customPage; OpenCustomMaps(dc, false); }
+            return true;
+        }
+        if (Named(name, "custom_page_next"))
+        {
+            const int totalPages = std::max(1, int((customMaps.size() + kCustomRowsPerPage - 1) / kCustomRowsPerPage));
+            if (customPage + 1 < totalPages) { ++customPage; OpenCustomMaps(dc, false); }
+            return true;
+        }
+        if (Named(name, "custom_unload_mod"))
+        {
+            LaunchCustomMap(dc, {"", "__UNLOAD__", ""});
+            return true;
+        }
     }
     if (Named(menu, "main_online")) CancelHostSelection();
     if (Named(menu, "main_online") && Named(name, "online_button1"))

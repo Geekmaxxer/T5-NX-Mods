@@ -50,7 +50,12 @@ code = r'''
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#ifdef _WIN32
+#define strcasecmp _stricmp
+#define strncasecmp _strnicmp
+#else
 #include <strings.h>
+#endif
 #include <list>
 #include <map>
 #include <string>
@@ -202,6 +207,8 @@ void Menus_CloseAll(int,UiContext*){
  vars["bo1_directory_name"]="callback-reset";
 }
 void Item_RunScript(int,UiContext*,itemDef_s*,const char *s){scripts.emplace_back(s);}
+std::string queuedLaunch;
+void Com_QueueModLaunch(const char *cmd){queuedLaunch = cmd ? cmd : "";}
 '''
 ui_source = (root / 'src/ui/ui_main.cpp').read_text()
 code += ui_source[ui_source.index('char *__cdecl UI_GetMapDisplayName('):
@@ -374,8 +381,27 @@ int main(){
   vars["onlinegame"]=vars["systemlink"]="1";press(find(custom,"custom_map_1"));
   assert(commands.back().find("devmap zombie_custom")!=std::string::npos&&vars["g_gametype"]=="zom"&&vars["onlinegame"]=="0"&&vars["systemlink"]=="0");
   press(row);custom=Menus_FindByName(dc,"openblops_custom_maps_menu");assert(dc->menuCount==menus+1);
-  press(find(custom,"custom_map_0"));assert(vars["fs_game"]=="mods/third"&&commands.back()==std::string("vid_restart")+char(10)&&syncs==1);
+  press(find(custom,"custom_map_0"));assert(vars["fs_game"]=="mods/third"&&commands.back()==std::string("vid_restart")+char(10)&&syncs==1&&queuedLaunch.find("devmap zombie_third")!=std::string::npos);
+  press(find(custom,"custom_unload_mod"));assert(vars["fs_game"].empty()&&commands.back()==std::string("vid_restart")+char(10)&&queuedLaunch.empty());
   press(find(custom,"directory_back"));assert(!focused);
+  // KBZ-only, legacy zone/Common overhaul mods, and multi-page (>9) pagination.
+  fsDirs.clear();
+  std::vector<std::string> pageMods={"kbz_overhaul/","legacy_mod/"};
+  for(int m=0;m<10;++m)pageMods.push_back("mapmod_"+std::to_string(m)+"/");
+  fsDirs[dir("H/mods")]=pageMods;
+  fsDirs[dir("H/mods/kbz_overhaul")]={"mod.kbz"};
+  fsDirs[dir("H/mods/legacy_mod/zone/Common")]={"zombie_pentagon_patch.kbz"};
+  for(int m=0;m<10;++m){
+   std::string mn="mapmod_"+std::to_string(m);
+   fsDirs[dir("H/mods/"+mn)]={"mod.kbz","zombie_m"+std::to_string(m)+".kbz"};
+  }
+  press(row);custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
+  assert(find(custom,"custom_page_next")&&find(custom,"custom_map_0"));
+  press(find(custom,"custom_page_next"));custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
+  assert(find(custom,"custom_map_0")&&find(custom,"custom_map_2"));
+  assert(find(custom,"custom_map_0")->typeData.textDef->text==std::string("mapmod_7  -  zombie_m7")||find(custom,"custom_map_2")->typeData.textDef->text==std::string("mapmod_9  -  zombie_m9"));
+  press(find(custom,"custom_page_prev"));custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
+  press(find(custom,"custom_map_0"));assert(vars["fs_game"]=="mods/kbz_overhaul"&&queuedLaunch.empty());
   // No mods: a notice and BACK; a reloaded menu list gets the menu again.
   fsDirs.clear();dc->menuCount=menus;press(row);custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
   assert(custom&&dc->menuCount==menus+1&&find(custom,"custom_maps_notice")&&strstr(custom->onEvent->eventScript->action,"setFocus directory_back"));

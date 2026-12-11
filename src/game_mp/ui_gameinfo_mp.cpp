@@ -158,29 +158,32 @@ char __cdecl UI_LoadModArenas()
 {
     int len; // [esp+0h] [ebp-2010h]
     unsigned __int8 buffer[8192]; // [esp+8h] [ebp-2008h] BYREF
-    int file; // [esp+200Ch] [ebp-4h] BYREF
+    int file = 0; // [esp+200Ch] [ebp-4h] BYREF
 
     len = FS_FOpenFileRead("mod.arena", &file);
     if ( file )
     {
-        if ( len )
+        if ( len > 0 )
         {
-            if ( len <= 0x2000 )
+            if ( len < (int)sizeof(buffer) )
             {
                 FS_Read(buffer, len, file);
                 FS_FCloseFile(file);
-                ui_numArenas = UI_ParseInfos((const char *)buffer, 128 - ui_numArenas, &ui_arenaInfos[ui_numArenas]);
+                buffer[len] = 0;
+                ui_numArenas += UI_ParseInfos((const char *)buffer, 128 - ui_numArenas, &ui_arenaInfos[ui_numArenas]);
                 return 1;
             }
             else
             {
-                Com_PrintWarning(13, "Customized arena file size is too big to load > %d: %s\n", 0x2000, "mod.arena");
+                FS_FCloseFile(file);
+                Com_PrintWarning(13, "Customized arena file size is too big to load >= %d: %s\n", (int)sizeof(buffer), "mod.arena");
                 return 0;
             }
         }
         else
         {
-            Com_PrintWarning(13, "Customized mod.arena file is empty\n", "mod.arena");
+            FS_FCloseFile(file);
+            Com_PrintWarning(13, "Customized mod.arena file is empty\n");
             return 0;
         }
     }
@@ -230,73 +233,77 @@ void __cdecl UI_LoadModsMap(FF_DIR source)
     else
         string = "usermaps";
     baseDir = string;
-    if ( isMod )
-        v5 = "ff";
-    else
-        v5 = "/";
-    filter = v5;
-    Com_sprintf(netpath, 0x100u, "%s/%s", basePath, baseDir);
-    sysFiles = (char **)Sys_ListFiles(netpath, (char *)filter, 0, &numSysFiles, 0);
-    for ( id = 0; id < numSysFiles && ui_numArenas < 128; ++id )
+    const char *exts[2] = { isMod ? "ff" : "/", isMod ? "kbz" : nullptr };
+    for ( int e = 0; e < 2 && exts[e]; ++e )
     {
-        name = sysFiles[id];
-        nameLength = strlen(name);
-        if ( nameLength <= 3 )
-            continue;
-        if ( isMod )
+        filter = exts[e];
+        Com_sprintf(netpath, 0x100u, "%s/%s", basePath, baseDir);
+        sysFiles = (char **)Sys_ListFiles(netpath, (char *)filter, 0, &numSysFiles, 0);
+        for ( id = 0; id < numSysFiles && ui_numArenas < 128; ++id )
         {
-            nameLength -= 3;
-            name[nameLength] = 0;
-        }
-        else if ( !DB_FileExists(name, source) )
-        {
-            continue;
-        }
-        if ( I_stricmp(name, "mod")
-            && I_stricmp(name, "common_mp")
-            && I_stricmp(name, "code_post_gfx_mp")
-            && I_stricmp(name, "ui_mp")
-            && !I_strnicmp(name, "mp_", 3)
-            && (nameLength < loadSuffixLength || I_stricmp(&name[nameLength - loadSuffixLength], loadSuffix))
-            && (nameLength < localizedPrefixLength || I_stricmp(&name[nameLength - localizedPrefixLength], localizedPrefix)) )
-        {
-            IsDupName = 0;
-            Com_sprintf(ainfo, 0x400u, "\\longname\\%s\\loadname\\", name);
-            for ( i = 0; i < ui_numArenas; ++i )
+            name = sysFiles[id];
+            nameLength = strlen(name);
+            int extLen = isMod ? (int)strlen(filter) + 1 : 0;
+            if ( nameLength <= extLen )
+                continue;
+            if ( isMod )
             {
-                if ( I_stristr(ui_arenaInfos[i], ainfo) )
+                nameLength -= extLen;
+                name[nameLength] = 0;
+            }
+            else if ( !DB_FileExists(name, source) )
+            {
+                continue;
+            }
+            if ( I_stricmp(name, "mod")
+                && I_strnicmp(name, "mod", 3)
+                && I_stricmp(name, "common_mp")
+                && I_stricmp(name, "common_zombie")
+                && I_stricmp(name, "code_post_gfx_mp")
+                && I_stricmp(name, "ui_mp")
+                && !I_stristr(name, "_patch")
+                && !I_stristr(name, "_override")
+                && (nameLength < loadSuffixLength || I_stricmp(&name[nameLength - loadSuffixLength], loadSuffix))
+                && (nameLength < localizedPrefixLength || I_stricmp(&name[nameLength - localizedPrefixLength], localizedPrefix)) )
+            {
+                IsDupName = 0;
+                Com_sprintf(ainfo, 0x400u, "\\loadname\\%s\\", name);
+                for ( i = 0; i < ui_numArenas; ++i )
                 {
-                    IsDupName = 1;
-                    break;
+                    if ( I_stristr(ui_arenaInfos[i], ainfo) )
+                    {
+                        IsDupName = 1;
+                        break;
+                    }
+                }
+                if ( !IsDupName )
+                {
+                    Com_sprintf(
+                        ainfo,
+                        0x400u,
+                        "map\\%s\\loadscreen\\loadscreen_mp_temp\\longname\\%s\\loadname\\%s\\gametype\\dm tdm sd sab dom koth twar war"
+                        " sur ctf vdm vtdm mini zom",
+                        name,
+                        name,
+                        name);
+                    v4 = strlen(va("%d", 128));
+                    ui_arenaInfos[ui_numArenas] = (char *)UI_Alloc(strlen(ainfo) + v4 + 6, 1);
+                    v3 = ainfo;
+                    v2 = ui_arenaInfos[ui_numArenas];
+                    do
+                    {
+                        v1 = *v3;
+                        *v2++ = *v3++;
+                    }
+                    while ( v1 );
+                    ++ui_numArenas;
                 }
             }
-            if ( !IsDupName )
-            {
-                Com_sprintf(
-                    ainfo,
-                    0x400u,
-                    "map\\%s\\loadscreen\\loadscreen_mp_temp\\longname\\%s\\loadname\\%s\\gametype\\dm tdm sd sab dom koth twar war"
-                    " sur ctf vdm vtdm mini",
-                    name,
-                    name,
-                    name);
-                v4 = strlen(va("%d", 128));
-                ui_arenaInfos[ui_numArenas] = (char *)UI_Alloc(strlen(ainfo) + v4 + 6, 1);
-                v3 = ainfo;
-                v2 = ui_arenaInfos[ui_numArenas];
-                do
-                {
-                    v1 = *v3;
-                    *v2++ = *v3++;
-                }
-                while ( v1 );
-                ++ui_numArenas;
-            }
         }
+        if ( ui_numArenas >= 128 )
+            Com_Printf(13, "Warning: Max number of arenas loaded: %d\n", 128);
+        FS_FreeFileList((const char **)sysFiles);
     }
-    if ( ui_numArenas >= 128 )
-        Com_Printf(13, "Warning: Max number of arenas loaded: %d\n", 128);
-    FS_FreeFileList((const char **)sysFiles);
 }
 
 int UI_LoadArenasFromFile()
