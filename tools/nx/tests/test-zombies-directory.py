@@ -44,7 +44,10 @@ code = r'''
 #include <openblops_directory/directory_protocol.h>
 #include <algorithm>
 #include <cassert>
+#include <cctype>
+#include <cmath>
 #include <cstdarg>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <strings.h>
@@ -122,6 +125,23 @@ void CL_SplitScreenResetSession(){++splitResets;}
 void Com_Printf(int,const char*,...){}
 char *va(const char *f,...){static char b[1024];va_list a;va_start(a,f);vsnprintf(b,sizeof(b),f,a);va_end(a);return b;}
 void Cbuf_AddText(int,const char *s){commands.emplace_back(s);}
+// Folders end in '/'. Lists are handed out like Sys_ListFiles' and must be freed.
+std::map<std::string,std::vector<std::string>> fsDirs;std::list<std::string> fsNames;int openLists=0,syncs=0;
+struct HunkUser;
+HunkUser **Sys_ListFiles(char *dir,char *ext,char *filter,int *n,int subs){
+ assert(!filter);*n=0;auto *list=new const char*[64]{};const size_t e=ext?strlen(ext):0;
+ for(auto &entry:fsDirs[dir]){
+  const bool folder=entry.back()=='/';if(folder!=bool(subs))continue;
+  const std::string name=folder?entry.substr(0,entry.size()-1):entry;
+  if(e&&(name.size()<=e+1||name[name.size()-e-1]!='.'||strcasecmp(name.c_str()+name.size()-e,ext)))continue;
+  fsNames.push_back(name);list[(*n)++]=fsNames.back().c_str();
+ }
+ if(!*n){delete[] list;return nullptr;}
+ ++openLists;return (HunkUser **)list;
+}
+void FS_FreeFileList(const char **list){if(!list)return;--openLists;delete[] list;}
+struct {struct {bool enabled=true;}current;}fastFile;auto *useFastFile=&fastFile;
+void DB_SyncXAssets(){++syncs;}
 const char *Directory_Status(){return "Ready to join";}
 void Directory_CancelJoin(){++cancelJoins;}
 void Directory_CancelRefresh(){++cancelRefreshes;}
@@ -321,16 +341,53 @@ int main(){
 #endif
  assert(Hosting());publication.current.enabled=false;assert(!Hosting());publication.current.enabled=true;
  menuDef_t rootMenu;rootMenu.window.name="main_online";
- itemDef_s onlineEntry=text,soloEntry=text;onlineEntry.window.name="online_button1";soloEntry.window.name="online_button2";
- onlineEntry.parent=soloEntry.parent=&rootMenu;itemDef_s *rootItems[]={&onlineEntry,&soloEntry};rootMenu.items=rootItems;rootMenu.itemCount=2;
- Directory_MenuOpening(0,dc,&rootMenu);assert(rootMenu.itemCount==2);
+ itemDef_s onlineEntry=text,soloEntry=text,soloBar,splitEntry;onlineEntry.window.name="online_button1";soloEntry.window.name="online_button2";
+ soloEntry.window.rect=soloEntry.window.rectClient={40,200,300,20,0,0};
+ soloBar.window.name="stock_bar";soloBar.window.style=1;soloBar.window.dynamicFlags[0]=0x10004;soloBar.window.rect=soloBar.window.rectClient={30,200,320,20,0,0};
+ // SPLIT SCREEN (ui_splitscreen.cpp) is already a copy of Solo one row down.
+ splitEntry=soloEntry;splitEntry.window.name="kisak_split_screen";splitEntry.window.rect.y=splitEntry.window.rectClient.y=220;
+ onlineEntry.parent=soloEntry.parent=soloBar.parent=splitEntry.parent=&rootMenu;itemDef_s *rootItems[]={&onlineEntry,&soloBar,&soloEntry,&splitEntry};rootMenu.items=rootItems;rootMenu.itemCount=4;
+ Directory_MenuOpening(0,dc,&rootMenu);assert(rootMenu.itemCount==6);
+ Directory_MenuOpening(0,dc,&rootMenu);assert(rootMenu.itemCount==6);
+ {
+  // CUSTOM MAPS sits under SPLIT SCREEN with its own copy of Solo's highlight bar.
+  auto *row=find(&rootMenu,"openblops_custom_maps"),*bar=find(&rootMenu,"openblops_custom_maps_hl");
+  assert(row->typeData.textDef->text==std::string("@OPENBLOPS_CUSTOM_MAPS")&&row->window.rect.y==240&&row->window.rect.x==40);
+  assert(bar->window.rect.y==240&&bar->window.style==1&&bar->window.dynamicFlags[0]==0x10000&&soloBar.window.rect.y==200);
+  assert(strstr(row->onEvent->next->eventScript->action,"show openblops_custom_maps_hl"));
+  // Mods are folders with mod.ff; home is searched before the game folder.
+  vars["fs_homepath"]="H";vars["fs_basepath"]="B";vars["fs_game"]="mods/zm_mod";
+  auto dir=[](std::string path){for(auto &c:path)if(c=='/')c=char(92);return path;}; // engine paths use backslashes
+  fsDirs[dir("H/mods")]={"zm_mod/","nomod/","notes.txt"};
+  fsDirs[dir("H/mods/zm_mod")]={"mod.ff","zombie_custom.ff","zombie_custom_load.ff","mp_x.ff","en_zombie_custom.ff","zombie_theater_patch_override.ff","readme.txt"};
+  fsDirs[dir("H/mods/nomod")]={"zombie_lost.ff"};
+  fsDirs[dir("B/mods")]={"zm_mod/","third/"};fsDirs[dir("B/mods/third")]={"MOD.FF","zombie_third.ff"};
+  fsDirs[dir("B/mods/zm_mod")]={"mod.ff","zombie_shadowed.ff"};
+  const int menus=dc->menuCount;
+  press(row);auto *custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
+  assert(custom&&focused==custom&&dc->menuCount==menus+1&&!openLists);
+  assert(find(custom,"custom_map_0")->typeData.textDef->text==std::string("third  -  zombie_third"));
+  assert(find(custom,"custom_map_1")->typeData.textDef->text==std::string("zm_mod  -  zombie_custom"));
+  for(int i=0;i<custom->itemCount;++i)assert(!custom->items[i]->window.name||strcmp(custom->items[i]->window.name,"custom_map_2"));
+  assert(strstr(custom->onEvent->eventScript->action,"setFocus custom_map_0"));
+  // The running mod's map starts like Solo; another mod is loaded first.
+  vars["onlinegame"]=vars["systemlink"]="1";press(find(custom,"custom_map_1"));
+  assert(commands.back().find("devmap zombie_custom")!=std::string::npos&&vars["g_gametype"]=="zom"&&vars["onlinegame"]=="0"&&vars["systemlink"]=="0");
+  press(row);custom=Menus_FindByName(dc,"openblops_custom_maps_menu");assert(dc->menuCount==menus+1);
+  press(find(custom,"custom_map_0"));assert(vars["fs_game"]=="mods/third"&&commands.back()==std::string("vid_restart")+char(10)&&syncs==1);
+  press(find(custom,"directory_back"));assert(!focused);
+  // No mods: a notice and BACK; a reloaded menu list gets the menu again.
+  fsDirs.clear();dc->menuCount=menus;press(row);custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
+  assert(custom&&dc->menuCount==menus+1&&find(custom,"custom_maps_notice")&&strstr(custom->onEvent->eventScript->action,"setFocus directory_back"));
+  lifecycle(custom,"onESC");assert(!focused);
+ }
  vars["bo1_directory_publish"]="1";startingHost=true;runningHostMap="zombie_theater";
  press(find(&rootMenu,"online_button1"));assert(vars["bo1_directory_publish"]=="0"&&!startingHost&&runningHostMap.empty());
  assert(scripts.back().find("next_menu_name menu_xboxlive")!=std::string::npos&&scripts.back().find("xsigninlive")==std::string::npos);
  vars["bo1_directory_publish"]="1";assert(!Directory_HandleMenuEvent(0,dc,&soloEntry,"action"));assert(vars["bo1_directory_publish"]=="0");
  // Frontend zone reload reinstalls independent controls and list state.
  dc->menuCount=1;assert(Directory_ZombiesPrepareMenus(dc));assert(dc->menuCount==4&&Menus_FindByName(dc,browserName)!=browser&&lb.special==9);
- puts("PASS: native Zombies browser/host captions, rows, sorting/join/refresh, password events, private UI state, map selection/cancel, validated co-op launch, capacity and publication lifecycle");
+ puts("PASS: native Zombies browser/host captions, CUSTOM MAPS row/scan/launch, rows, sorting/join/refresh, password events, private UI state, map selection/cancel, validated co-op launch, capacity and publication lifecycle");
 }
 '''
 for name, extra in [('pc-zombies', ['KISAK_EXPERIMENTAL_SPLITSCREEN']),

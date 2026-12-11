@@ -546,7 +546,9 @@ void CG_UpdateBModelWorldBounds(
     float modelMins[3], modelMaxs[3];
     const float *origin;
 
-    model = R_GetBrushModel((unsigned short)cent->nextState.index.brushmodel);
+    model = R_GetBrushModelIfValid((unsigned short)cent->nextState.index.brushmodel);
+    if (!model)
+        return;   // the map has no such brush model (R_GetBrushModelIfValid)
 
     // local-space bounds
     modelMins[0] = model->bounds[0][0];
@@ -2416,8 +2418,9 @@ void __cdecl CG_ScriptMover(int localClientNum, centity_s *cent)
     else if (cent->nextState.solid == 0xFFFFFF)
     {
         lightingOriginToleranceSq = s1->number;
-        BrushModel = R_GetBrushModel(cent->nextState.index.brushmodel);
-        R_AddBrushModelToSceneFromAngles(BrushModel, cent->pose.origin, cent->pose.angles, lightingOriginToleranceSq, 0);
+        BrushModel = R_GetBrushModelIfValid(cent->nextState.index.brushmodel);
+        if (BrushModel)
+            R_AddBrushModelToSceneFromAngles(BrushModel, cent->pose.origin, cent->pose.angles, lightingOriginToleranceSq, 0);
     }
     else
     {

@@ -68,8 +68,8 @@ FxImpactTable *__cdecl CG_RegisterImpactEffects_LoadObj(const char *mapname)
         Com_sprintf(mapdir, 0x40u, "fx/maps/%s", mapname);
         CG_RegisterImpactEffectsForDir(mapdir, &effectFile, listbuf);
     }
-    fx = (FxImpactTable *)Hunk_AllocAlign(8u, 4, "CG_RegisterImpactEffects", 8);
-    v1 = Hunk_AllocAlign(0xB7Cu, 4, "CG_RegisterImpactEffects", 8);
+    fx = (FxImpactTable *)Hunk_AllocAlign(sizeof(FxImpactTable), 8, "CG_RegisterImpactEffects", 8); // x86 size was 8
+    v1 = Hunk_AllocAlign(21 * sizeof(FxImpactEntry), 8, "CG_RegisterImpactEffects", 8); // x86 size was 0xB7C (21 entries)
     fx->table = (FxImpactEntry *)v1;
     iBadCount = 0;
     for ( i = 0; i < 0x15; ++i )

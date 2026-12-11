@@ -331,7 +331,8 @@ bool Directory_HandleControllerKey(int localClientNum, UiContext *dc, menuDef_t 
     // (MAX PLAYERS cycles its values).
     // Switch only; the PC keeps its mouse/native handling.
 #ifdef KISAK_NX
-    const bool zombieHost = !I_stricmp(name, "openblops_zombie_host");
+    // The CUSTOM MAPS list (directory_zombies.cpp) is built the same way.
+    const bool zombieHost = !I_stricmp(name, "openblops_zombie_host") || !I_stricmp(name, "openblops_custom_maps_menu");
 #else
     const bool zombieHost = false;
 #endif

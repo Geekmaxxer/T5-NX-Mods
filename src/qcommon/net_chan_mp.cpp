@@ -811,11 +811,11 @@ int __cdecl NET_GetLoopPacket_Real(netsrc_t sock, netadr_t *net_from, msg_t *net
     if (static_cast<unsigned int>(sock) >= NS_PACKET)
         return 0;
     loop = &loopbacks[sock];
-    if ( loop->send - loop->get > 16 )
-        loop->get = loop->send - 16;
+    if ( loop->send - loop->get > LOOPBACK_PACKETS )
+        loop->get = loop->send - LOOPBACK_PACKETS;
     if ( loop->get >= loop->send )
         return 0;
-    i = loop->get & 0xF;
+    i = loop->get & (LOOPBACK_PACKETS - 1);
     _InterlockedExchangeAdd(&loop->get, 1u);
     if (loop->msgs[i].datalen > net_message->maxsize)
         return 0;
@@ -847,7 +847,7 @@ void __cdecl NET_SendLoopPacket(netsrc_t sock, unsigned int length, unsigned __i
     if (fromServer && target >= NS_MAXCLIENTS)
         return;
     loopback_t *loop = &loopbacks[target];
-    const int i = loop->send & 0xF;
+    const int i = loop->send & (LOOPBACK_PACKETS - 1);
     memcpy(loop->msgs[i].data, data, length);
     loop->msgs[i].datalen = length;
     loop->msgs[i].port = fromServer ? NS_CLIENT1 : sock;

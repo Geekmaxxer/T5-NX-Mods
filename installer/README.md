@@ -19,6 +19,17 @@ selected installation, including installed DLC and localized zones. Check the
 conversion report for unsupported or damaged files. A reported failure can
 affect the map or mode that uses that zone.
 
+## Mods and custom maps
+
+Optionally choose a **mod folder** too: a PC mod or custom map folder that
+contains `mod.ff` (for example `mods/Nuketown`). It is installed to
+`switch/OpenBLOPS-NX/mods/<folder name>/` with a converted `.kbz` beside each
+of its zones, and it appears under **CUSTOM MAPS** in Zombies. Log files the PC
+game wrote into the folder are left out.
+
+Choose only a mod folder, without the Black Ops folder, to add it to an
+existing install: the ZIP or folder then holds just `mods/<folder name>/`.
+
 Hold **R** while opening an installed Switch game to enter the Homebrew Menu in
 application mode. Launch **OpenBLOPS-NX** for Campaign or Zombies or
 **OpenBLOPS-NX-MP** for Multiplayer.

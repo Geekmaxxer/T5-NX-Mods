@@ -338,21 +338,28 @@ static void flushImages(KbzBuildCtx &ctx)
         for (size_t i = 0; i < ctx.pendingFiles.size(); ++i) {
             KbzPendingFile &pending = ctx.pendingFiles[i];
             if (!pending.read && !Image_Kbz_ReadFile(pending.file.image, &pending.file)) {
-                for (size_t j = 0; j < ctx.pendingFiles.size(); ++j)
-                    Image_Kbz_FreeFileData(&ctx.pendingFiles[j].file);
-                GfxImage *image = pending.file.image;
-                ctx.pendingFiles.clear();
-                ctx.pendingImages.clear();
-                ctx.pendingFileBytes = 0;
-                Com_Error(ERR_DROP, "Couldn't load image '%s'\n", image->name);
-                return;
+                // A custom map can reference an image its files do not ship (a texture
+                // its author had locally). One missing texture used to end the map load
+                // ("Couldn't load image"); draw it with the default texture of its kind
+                // instead, as a missing streamed image is.
+                GfxImage *missing = pending.file.image;
+                Com_PrintWarning(8, "Image '%s' is missing, using a default texture\n", missing->name);
+                Image_Kbz_FreeFileData(&pending.file);
+                pending.file.image = nullptr;
+                Image_Kbz_LockImageLoad(true);
+                Sys_KbzHoldDeviceLock(true);
+                Image_AssignDefaultTexture(missing);
+                Sys_KbzHoldDeviceLock(false);
+                Image_Kbz_LockImageLoad(false);
+                continue;
             }
             DB_LoadedExternalData(pending.externalDataSize);
         }
         Image_Kbz_LockImageLoad(true);
         Sys_KbzHoldDeviceLock(true);
         for (size_t i = 0; i < ctx.pendingFiles.size(); ++i)
-            Image_Kbz_CreateFromFileData(&ctx.pendingFiles[i].file);
+            if (ctx.pendingFiles[i].file.image)
+                Image_Kbz_CreateFromFileData(&ctx.pendingFiles[i].file);
         Sys_KbzHoldDeviceLock(false);
         Image_Kbz_LockImageLoad(false);
         ctx.pendingFiles.clear();
@@ -741,7 +748,7 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
                path, assetCount, relocCount);
     return 1;
 }
-int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone)
+int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone, bool besideFirst)
 {
     char cand[2][512];
     int nCand = 0;
@@ -752,6 +759,12 @@ int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone)
         size_t len = strlen(dst);
         if (len >= 3 && !strcmp(dst + len - 3, ".ff")) { strcpy(dst + len - 3, ".kbz"); nCand++; }
         else if (len + 5 < 512)                        { strcat(dst, ".kbz"); nCand++; }
+    }
+    if (besideFirst && nCand == 2) {
+        char first[512];
+        memcpy(first, cand[0], sizeof(first));
+        memcpy(cand[0], cand[1], sizeof(first));
+        memcpy(cand[1], first, sizeof(first));
     }
 
     for (int i = 0; i < nCand; ++i) {

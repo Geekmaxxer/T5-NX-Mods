@@ -21,6 +21,7 @@
 #include <game/actor.h>
 #include <game/sentient.h>
 #include <game/g_scr_vehicle.h>
+#include <vehicle/nitrous_vehicle_constraint.h>
 #include <game/turret.h>
 #include <game/g_hudelem.h>
 #include <game/pathnode.h>
@@ -88,8 +89,8 @@ template<class V>void NodeFields(V& v,SavedNode& x){auto& c=x.value.constant;aut
 }
 void ReadBodyState(const PhysObjUserData& source,BodyState& state){
     if(!source.body)throw std::runtime_error("checkpoint body has no rigid body");
-    for(int i=0;i<3;++i){state.position[i]=source.savedPos[i];state.centerOfMassOffset[i]=source.centerOfMassOffset[i];state.buoyancyBoxMin[i]=source.buoyancyBoxMin[i];state.buoyancyBoxMax[i]=source.buoyancyBoxMax[i];
-        for(int j=0;j<3;++j)state.rotation[i][j]=source.savedRot[i][j];}
+    Phys_ObjGetPosition(reinterpret_cast<std::intptr_t>(&source),state.position,state.rotation);
+    for(int i=0;i<3;++i){state.centerOfMassOffset[i]=source.centerOfMassOffset[i];state.buoyancyBoxMin[i]=source.buoyancyBoxMin[i];state.buoyancyBoxMax[i]=source.buoyancyBoxMax[i];}
     state.velocity[0]=source.body->m_t_vel.x;state.velocity[1]=source.body->m_t_vel.y;state.velocity[2]=source.body->m_t_vel.z;
     state.angVelocity[0]=source.body->m_a_vel.x;state.angVelocity[1]=source.body->m_a_vel.y;state.angVelocity[2]=source.body->m_a_vel.z;
     state.mass=source.mass;state.friction=source.friction;state.bounce=source.bounce;state.timeLastAsleep=physGlob.timeLastUpdate;
@@ -308,7 +309,7 @@ void G_CheckpointRebuildVehicles_SP(const std::vector<checkpoint::NativeRecord>&
         if(saved.active)native->unpause_physics();
         std::vector<std::uint8_t> scalar;checkpoint::FieldWriter writer(scalar,refs);NitroFields(writer,saved.value);checkpoint::FieldReader nr(scalar,refs);NitroFields(nr,*native);nr.Finish();
         if(saved.active){float quat[4];AxisToQuat(saved.body.rotation,quat);auto id=reinterpret_cast<std::intptr_t>(native->m_phys_user_data);Phys_ObjSetOrientation(id,saved.body.position,quat);Phys_ObjSetVelocity(id,saved.body.velocity);Phys_ObjSetAngularVelocityRaw(id,saved.body.angVelocity);}
-        if(saved.path)native->start_path((saved.value.m_flags&0x100)?1:0);
+        if(saved.path){native->start_path((saved.value.m_flags&0x100)?1:0);if(native->m_vpc)path_constraint_update(native->m_vpc,&g_entities[vehicle.entNum]);}
     }
 }
 void G_CheckpointBindWorldHandles_SP(){

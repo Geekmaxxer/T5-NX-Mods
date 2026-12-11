@@ -34,6 +34,18 @@ void (__cdecl *__cdecl GetMethod(scriptInstance_t inst, const char **pName, int 
     return method;
 }
 
+// The name of the function LinkThread is linking, so its "unknown function" can
+// say which one (retail prints only a code offset).
+static unsigned int s_scrLinkName;
+const char *g_scrCompilingFile;   // set around ScriptCompile in cscr_main.cpp
+static const char *Scr_LinkNameString(scriptInstance_t inst)
+{
+    // The thread tables are keyed by the plain string value of the name (EmitFunction files
+    // calls under func.node[2].stringValue), not by its canonical index.
+    if (s_scrLinkName && s_scrLinkName < 0x10000)
+        return SL_ConvertToString(s_scrLinkName, inst);
+    return "?";
+}
 int __cdecl GetExpressionCount(sval_u exprlist)
 {
     sval_u *node; // [esp+0h] [ebp-8h]
@@ -191,6 +203,7 @@ void __cdecl ScriptCompile(
                 SetNewVariableValue(inst, toPosId, &pos);
                 Variable = GetVariable(inst, fileCountId, name);
                 toThreadCountId = GetObject(inst, Variable);
+                s_scrLinkName = name;
                 LinkThread(inst, toThreadCountId, &includePos, 0);
                 RemoveVariable(inst, fileCountId, name);
             }
@@ -272,6 +285,10 @@ void __cdecl LinkThread(scriptInstance_t inst, unsigned int threadCountId, Varia
             }
             if (!pos->type || !allowFarCall && (uintptr_t)Scr_ReadCodePosAt(value->u.codePosValue) == 1)
             {
+                Com_PrintError(23, "Script link in %s: '%s' %s\n", g_scrCompilingFile ? g_scrCompilingFile : "?",
+                               Scr_LinkNameString(inst),
+                               !pos->type ? "is called but not defined in any loaded script"
+                                          : "comes from an #include but is called with a file:: prefix");
                 CompileError2(inst, (char *)value->u.codePosValue, "unknown function");
                 return;
             }
@@ -293,6 +310,21 @@ void __cdecl LinkFile(scriptInstance_t inst, unsigned int filePosId, unsigned in
 
     emptyValue.type = 0;
     emptyValue.u.intValue = 0;
+    // The first unknown name stops the load: list every name this file calls but
+    // does not define first, so a custom map's missing builtins show up in one log
+    // instead of one per try. Only names with call sites count; LinkThread fails
+    // on exactly those.
+    for (unsigned int ptr = FindFirstSibling(inst, fileCountId); ptr; ptr = FindNextSibling(inst, ptr))
+    {
+        const unsigned int name = GetVariableName(inst, ptr);
+        if (!name || name >= 0x10000 || FindVariable(inst, filePosId, name))
+            continue;
+        const unsigned int calls = FindObject(inst, ptr);
+        const unsigned int callCount = calls ? FindVariable(inst, calls, 0) : 0;
+        if (callCount && Scr_EvalVariable(inst, callCount).u.intValue > 0)
+            Com_PrintError(23, "Script link in %s: '%s' is not defined (function or builtin missing)\n",
+                           g_scrCompilingFile ? g_scrCompilingFile : "?", SL_ConvertToString(name, inst));
+    }
     for ( threadCountPtr = FindFirstSibling(inst, fileCountId);
                 threadCountPtr;
                 threadCountPtr = FindNextSibling(inst, threadCountPtr) )
@@ -334,10 +366,12 @@ void __cdecl LinkFile(scriptInstance_t inst, unsigned int filePosId, unsigned in
             {
                 __debugbreak();
             }
+            s_scrLinkName = nameId;
             LinkThread(inst, threadCountId, &pos, 1);
         }
         else
         {
+            s_scrLinkName = nameId;
             LinkThread(inst, threadCountId, &emptyValue, 1);
         }
     }
@@ -2674,6 +2708,11 @@ void __cdecl EmitFunction(scriptInstance_t inst, sval_u func, sval_u sourcePos)
     }
     scope = FUNC_SCOPE_FAR;
     v3 = SL_ConvertToString(func.node[1].stringValue, inst);
+    char farFile[128];
+    I_strncpyz(farFile, v3 ? v3 : "?", sizeof(farFile));
+    const char *farName = func.node[2].stringValue ? SL_ConvertToString(func.node[2].stringValue, inst) : nullptr;
+    char farFunc[96];
+    I_strncpyz(farFunc, farName ? farName : "?", sizeof(farFunc));
     filename = Scr_CreateCanonicalFilename(inst, v3);
     Scr_CompileRemoveRefToString(inst, func.node[1].stringValue);
     v4 = FindVariable(inst, gScrCompilePub[inst].loadedscripts, filename);
@@ -2750,6 +2789,10 @@ void __cdecl EmitFunction(scriptInstance_t inst, sval_u func, sval_u sourcePos)
     }
     else
     {
+        // retail names only a code offset. A mod calling a function its copy of the
+        // script has but the one loaded does not (an older or stock version won) lands here.
+        Com_PrintError(23, "Script compile: %s::%s() is called but %s has no such function\n", farFile, farFunc,
+                       farFile);
         CompileError(inst, sourcePos.stringValue, "unknown function");
     }
 }

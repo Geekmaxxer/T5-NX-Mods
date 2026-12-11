@@ -2945,7 +2945,13 @@ void __cdecl Scr_ErrorInternal(scriptInstance_t inst)
     if (!gScrVarPub[inst].evaluate && !gScrCompilePub[inst].script_loading)
     {
 #ifdef KISAK_SP
-        if (gScrVarPub[inst].developer && gScrVmGlob[inst].loading)
+        // An error while the level loads ends the map only in developer mode
+        // (abort_on_error = developer). Script developer mode is also on whenever
+        // logfile is, and logfile is always on here, so without this check any
+        // script slip in a custom map (zombie_nuketown: an FX struct with no
+        // angles) dropped to the menu. Otherwise the error is logged and only
+        // its thread stops, as in the retail game.
+        if (gScrVarPub[inst].developer && gScrVmGlob[inst].loading && gScrVmPub[inst].abort_on_error)
             gScrVmPub[inst].terminal_error = true;
 #endif
         if (gScrVmPub[inst].function_count || gScrVmPub[inst].debugCode)

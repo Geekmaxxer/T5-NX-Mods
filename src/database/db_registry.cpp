@@ -49,16 +49,25 @@ extern bool g_minimumFastFileLoaded;                                        // d
 #include <client_mp/cl_scrn_mp.h>
 
 
-#define POOLSIZE_XMODELPIECES      64
-#define POOLSIZE_PHYSPRESET        64
-#define POOLSIZE_PHYSCONSTRAINTS   64
-#define POOLSIZE_DESTRUCTIBLEDEF   64
-#define POOLSIZE_XANIM             5100
-#define POOLSIZE_XMODEL            1000
+// Mods and custom maps (often built with LinkerMod, which raises these on PC) load
+// their assets on top of a stock map's and went past the retail limits ("Exceeded
+// limit of N '...' assets"): retail had xmodelpieces/physpreset/physconstraints/
+// destructibledef 64, xanim 5100, xmodel 1000, techset 2048, image 4608, lightdef 32,
+// menufile 164, menu 1024, localize 10240, fx 500, rawfile 1024, stringtable 576.
+// These assets are referred to by pointer, so a bigger pool only costs memory
+// (about 7.5 MB on Switch). Not raised: materials (the draw surface keeps a 12-bit
+// sorted index, so 4096 is a hard limit), sounds and weapons (other fixed tables
+// depend on them).
+#define POOLSIZE_XMODELPIECES      256
+#define POOLSIZE_PHYSPRESET        256
+#define POOLSIZE_PHYSCONSTRAINTS   256
+#define POOLSIZE_DESTRUCTIBLEDEF   256
+#define POOLSIZE_XANIM             16384
+#define POOLSIZE_XMODEL            4096
 #define POOLSIZE_MATERIAL          4096
-#define POOLSIZE_TECHSET           2048
+#define POOLSIZE_TECHSET           4096
 //#define POOLSIZE_IMAGE             4224
-#define POOLSIZE_IMAGE             4608
+#define POOLSIZE_IMAGE             9216
 #define POOLSIZE_SOUND             32
 #define POOLSIZE_SOUND_PATCH       16
 #define POOLSIZE_COL_MAP_SP        1
@@ -68,20 +77,20 @@ extern bool g_minimumFastFileLoaded;                                        // d
 #define POOLSIZE_GAME_MAP_MP       1
 #define POOLSIZE_MAP_ENTS          2
 #define POOLSIZE_GFX_MAP           1
-#define POOLSIZE_LIGHTDEF          32
+#define POOLSIZE_LIGHTDEF          128
 #define POOLSIZE_UI_MAP            0
 #define POOLSIZE_FONT              16
 //#define POOLSIZE_MENUFILE          128
-#define POOLSIZE_MENUFILE          164
+#define POOLSIZE_MENUFILE          512
 //#define POOLSIZE_MENU              850
-#define POOLSIZE_MENU              1024
-#define POOLSIZE_LOCALIZE          10240
+#define POOLSIZE_MENU              2048
+#define POOLSIZE_LOCALIZE          20480
 #define POOLSIZE_WEAPON            2048
 #define POOLSIZE_WEAPONDEF         0
 #define POOLSIZE_WEAPONVARIANT     0
 #define POOLSIZE_SNDDRIVERGLOBALS  1
 //#define POOLSIZE_FX                450
-#define POOLSIZE_FX                500
+#define POOLSIZE_FX                4096
 #define POOLSIZE_IMPACTFX          4
 #define POOLSIZE_AITYPE            0
 #define POOLSIZE_MPTYPE            0
@@ -89,9 +98,9 @@ extern bool g_minimumFastFileLoaded;                                        // d
 #define POOLSIZE_MPHEAD            0
 #define POOLSIZE_CHARACTER         0
 #define POOLSIZE_XMODELALIAS       0
-#define POOLSIZE_RAWFILE           1024
+#define POOLSIZE_RAWFILE           4096
 //#define POOLSIZE_STRINGTABLE       256
-#define POOLSIZE_STRINGTABLE       576
+#define POOLSIZE_STRINGTABLE       1024
 #define POOLSIZE_PACKINDEX         16
 #define POOLSIZE_XGLOBALS          1
 #define POOLSIZE_DDL               24
@@ -605,7 +614,11 @@ struct// $73C9AB3B505E60D629E435B147795978 // sizeof=0x8011C
 unsigned __int8 g_fileBuf[524288];
 
 unsigned __int16 db_hashTable[0x8000/*32768*/];
-XAssetEntryPoolEntry g_assetEntryPool[32768];
+// Asset entries are linked by 16-bit indices (XAssetEntry::nextHash, db_hashTable),
+// so 65536 is the ceiling; the bigger pools above can register more than the
+// retail 32768 when a mod is loaded on top of a map.
+#define DB_ASSET_ENTRY_COUNT 65536
+XAssetEntryPoolEntry g_assetEntryPool[DB_ASSET_ENTRY_COUNT];
 XZoneName g_zoneNames[33];
 
 XAssetEntry *g_copyInfo[3072];
@@ -1899,7 +1912,7 @@ XAssetEntryPoolEntry *__cdecl DB_FindXAssetEntry(XAssetType type, const char *na
     if (!s_nxDiag) {
         s_nxDiag = 1;
         int inuse = 0;
-        for (int i = 1; i < 32768; ++i)
+        for (int i = 1; i < DB_ASSET_ENTRY_COUNT; ++i)
             if (g_assetEntryPool[i].entry.inuse) ++inuse;
         printf("[nx-db] asset pool inuse=%d; looking up type=%d name='%s'\n", inuse, (int)type, name ? name : "(null)");
         for (unsigned int ai = db_hashTable[DB_HashForName(name, type) % 0x8000u]; ai; ) {
@@ -3753,13 +3766,13 @@ void DB_Init()
 
     g_freeAssetEntryHead = g_assetEntryPool + 16;
 
-    for (i = 1; i < 0x7FFF; ++i)
+    for (i = 1; i < DB_ASSET_ENTRY_COUNT - 1; ++i)
     {
         g_assetEntryPool[i].next = &g_assetEntryPool[i + 1];
         //g_assetEntryPool[i].entry.asset.type = g_assetEntryPool[i + 1].entry.asset.type;
     }
 
-    g_assetEntryPool[0x7FFF].next = NULL;
+    g_assetEntryPool[DB_ASSET_ENTRY_COUNT - 1].next = NULL;
     //g_assetEntryPool[0x7FFF].entry.asset.type = ASSET_TYPE_XMODELPIECES;
 }
 
@@ -4297,7 +4310,17 @@ int __cdecl DB_TryLoadXFileInternal(const char *zoneName, int zoneFlags)
         // loader on the raw .ff would corrupt pointers and crash, so we treat
         // the zone as an (empty) success and let assets be reported missing at
         // lookup -- which pinpoints the next asset type to add to the converter.
-        int nxKbz = DB_TryLoadKbz(g_zoneNames[g_zoneIndex].name, filename, zone);
+        // DB_ModXFileHandle opens a mod's zone (or a user map's) from its own folder,
+        // but filename still holds the base game's zone/<language>/ path. Point it at
+        // the folder the zone came from, and look for the .kbz there first: a mod's
+        // zone can share its name with a stock zone in kbz/.
+        const bool zoneFromModFolder = zoneDir == FFD_MOD_DIR || zoneDir == FFD_USER_MAP;
+        if ( zoneDir == FFD_MOD_DIR )
+            DB_BuildOSPath_FromSource(g_zoneNames[g_zoneIndex].name, zoneDir, 0x100u, filename);
+        else if ( zoneDir == FFD_USER_MAP && fs_usermapDir && *fs_usermapDir->current.string )
+            DB_BuildOSPath_ForUsermap(va("%s\\%s", fs_usermapDir->current.string, g_zoneNames[g_zoneIndex].name),
+                                      0x100u, filename);
+        int nxKbz = DB_TryLoadKbz(g_zoneNames[g_zoneIndex].name, filename, zone, zoneFromModFolder);
         CloseHandle(zoneFile); // DB_LoadXFile would have consumed+closed it
         if ( nxKbz == 0 )
             Com_PrintWarning(10, "nx: no .kbz for zone '%s'; skipping raw .ff load\n",
@@ -4553,6 +4576,18 @@ void __cdecl DB_ModXFileHandle(const char *zoneName, void **zoneFile, FF_DIR *zo
     char filename[260]; // [esp+8h] [ebp-108h] BYREF
 
     v6 = fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string;
+    // a mod's other zones (a custom map such as mods/Kowloon/zombie_kow.ff) load from the mod's
+    // folder too, as with LinkerMod on PC; the retail game only took mod.ff from there
+    if ( v6 && I_stricmp(zoneName, "mod") && DB_FileExists(zoneName, FFD_MOD_DIR) )
+    {
+        DB_BuildOSPath_FromSource(zoneName, FFD_MOD_DIR, 0x100u, filename);
+        *zoneFile = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
+        if ( *zoneFile != (void *)-1 )
+        {
+            *zoneDir = FFD_MOD_DIR;
+            return;
+        }
+    }
     if ( !v6 || I_stricmp(zoneName, "mod") )
     {
         if ( fs_usermapDir && *(_BYTE *)fs_usermapDir->current.string )
@@ -4594,6 +4629,16 @@ void __cdecl DB_BuildOSPath_FromSource(const char *zoneName, FF_DIR source, unsi
                 __debugbreak();
             }
             Com_sprintf(filename, size, "%s\\%s\\%s.ff", fs_homepath->current.string, fs_gameDirVar->current.string, zoneName);
+            // A mod can also sit in the game folder (<game>/mods/<name>/); the home
+            // folder still comes first, as on PC.
+            {
+                void *probe = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
+                if ( probe != (void *)-1 )
+                    CloseHandle(probe);
+                else if ( fs_basepath && *fs_basepath->current.string )
+                    Com_sprintf(filename, size, "%s\\%s\\%s.ff", fs_basepath->current.string,
+                                fs_gameDirVar->current.string, zoneName);
+            }
         }
         else if ( source == FFD_USER_MAP )
         {
@@ -5441,6 +5486,12 @@ char __cdecl DB_FileExists(const char *zoneName, FF_DIR source)
         return 0;
     CloseHandle(zoneFile);
     return 1;
+}
+
+// a map that ships inside the running mod's folder
+bool DB_ModMapExists(const char *mapname)
+{
+    return fs_gameDirVar && *fs_gameDirVar->current.string && DB_FileExists(mapname, FFD_MOD_DIR);
 }
 
 char __cdecl DB_ModFileExists()

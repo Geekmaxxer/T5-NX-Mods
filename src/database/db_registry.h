@@ -364,6 +364,7 @@ char *__cdecl DB_ReferencedFFNameList();
 int __cdecl DB_FileSize(const char *zoneName, FF_DIR source);
 char __cdecl DB_FileExists(const char *zoneName, FF_DIR source);
 char __cdecl DB_ModFileExists();
+bool DB_ModMapExists(const char *mapname);
 void __cdecl DB_AddUserMapDir(char *zoneName);
 void __cdecl DB_LoadFastFilesForPC();
 void __cdecl DB_LoadGraphicsAssetsForPC();

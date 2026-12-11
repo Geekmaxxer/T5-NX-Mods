@@ -1623,7 +1623,7 @@ PhysPreset *__cdecl DynEnt_AutoCreatePhysPreset(const DynEntityDef *dynEntDef, c
                 return physPreset;
         }
     }
-    physPreset = (PhysPreset *)Hunk_Alloc(0x54u, "DynEnt_AllocPhysPreset", 22);
+    physPreset = (PhysPreset *)Hunk_Alloc(sizeof(PhysPreset), "DynEnt_AllocPhysPreset", 22); // x86 size was 0x54
     memset(physPreset, 0, sizeof(PhysPreset));
     if ( dynEntDef->xModel )
     {

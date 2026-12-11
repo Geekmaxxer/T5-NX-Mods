@@ -45,6 +45,12 @@ const dvar_t *cl_inputTimeScaleFrac;
 const dvar_t *cl_dblTapMaxHoldTime;
 const dvar_t *cl_dblTapMaxDelayTime;
 
+// Set by a campaign checkpoint restore (g_checkpoint_client_sp.cpp), which throws
+// the client's snapshots away: until a full snapshot arrives, the client must not
+// ask the server for a delta against one it no longer has ("Delta from invalid
+// frame"). CL_ParseSnapshot clears it.
+int g_checkpointForceNoDelta;
+
 
 void __cdecl CL_SetStance(int localClientNum, StanceState stance)
 {
@@ -332,7 +338,8 @@ void __cdecl CL_WritePacket(int localClientNum)
         }
         else if ( !cl_nodelta->current.enabled
                         && cl->snap.valid
-                        && clc->serverMessageSequence == cl->snap.messageNum )
+                        && clc->serverMessageSequence == cl->snap.messageNum
+                        && !g_checkpointForceNoDelta )
         {
             MSG_WriteBits(&buf, 0, 3u);
         }
