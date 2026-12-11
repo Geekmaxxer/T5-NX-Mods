@@ -2,11 +2,13 @@
 #if defined(OPENBLOPS_NO_STEAM_AUTH) && defined(KISAK_SP)
 #include "directory_protocol.h"
 #include <client/splitscreen.h>
+#include <ui/ui_splitscreen.h>
 #include <client_mp/cl_main_mp.h>
 #include <gfx_d3d/r_material.h>
 #include <qcommon/cmd.h>
 #include <qcommon/common.h>
 #include <server_mp/sv_init_mp.h>
+#include <ui/keycodes.h>
 #include <ui/ui_main.h>
 #include <ui/ui_server.h>
 #include <ui/ui_shared.h>
@@ -33,6 +35,8 @@ constexpr const char *passwordName = "join_password_popmenu";
 constexpr const char *customMenuName = "openblops_custom_maps_menu";   // also in directory_engine.cpp
 constexpr const char *customButtonName = "openblops_custom_maps";
 constexpr const char *customHighlightName = "openblops_custom_maps_hl";
+constexpr int kModVisibleRows = 14;
+constexpr int kCustomMapVisibleRows = 12;
 bool choosingMap = false, configuringHost = false, startingHost = false;
 std::string selectedMap = "zombie_theater", runningHostMap;
 char mapCaption[128] = "", hostNotice[192] = "";
@@ -217,9 +221,10 @@ void Finish(Menu &menu)
     menu.menu.items = menu.items.data();
     menu.menu.itemCount = int(menu.items.size());
 }
+bool IsActiveCustomModMap(const char *map);
 bool ValidMap(const char *map)
 {
-    return map && bo1dir::Token(map, 31) && !std::strncmp(map, "zombie_", 7);
+    return map && bo1dir::Token(map, 31) && (!std::strncmp(map, "zombie_", 7) || IsActiveCustomModMap(map));
 }
 void ResetLocalSplit()
 {
@@ -257,7 +262,11 @@ void PatchEntry(menuDef_t *menu)
     if (!root && !Named(menu->window.name, "menu_xboxlive")) return;
     for (auto &copy : patched)
         if (copy.menu == menu && menu->items == copy.items.data()) return;
-    patched.push_back({menu, {}, {}}); auto &copy = patched.back();
+    PatchedMenu *slot = nullptr;
+    for (auto &copy : patched)
+        if (copy.menu == menu) { copy.owned.clear(); copy.items.clear(); slot = &copy; break; }
+    if (!slot) { patched.push_back({menu, {}, {}}); slot = &patched.back(); }
+    auto &copy = *slot;
     const itemDef_s *enabledStyle[2][2]{};
     for (int i = 0; i < menu->itemCount; ++i)
     {
@@ -293,13 +302,227 @@ void PatchEntry(menuDef_t *menu)
     menu->items = copy.items.data(); menu->itemCount = int(copy.items.size());
 }
 
-// --- CUSTOM MAPS: the maps that mods ship ------------------------------------
-struct CustomMap { std::string mod, map, label; };
-std::vector<CustomMap> customMaps;
+// --- LinkerMod MODS popup & CUSTOM MAPS tab (Solo + Private Match) ----------
+struct InstalledMod
+{
+    std::string folder, displayName, description;
+    bool isUnload = false;
+};
+struct ActiveCustomMap
+{
+    std::string map, displayName, description, previewImage;
+};
+struct PatchedMapMenu
+{
+    menuDef_t *menu = nullptr;
+    int stockItemCount = 0;
+    std::list<Item> owned;
+    std::vector<itemDef_s *> items;
+    itemDef_s *tabStock = nullptr;
+    itemDef_s *tabCustom = nullptr;
+    itemDef_s *rowItems[kCustomMapVisibleRows]{};
+    itemDef_s *previewTitleItem = nullptr;
+    itemDef_s *previewImageItem = nullptr;
+    itemDef_s *previewDescItem = nullptr;
+    itemDef_s *scrollItem = nullptr;
+};
+
+std::vector<InstalledMod> installedMods;
 Menu customMenu;
 std::list<std::string> customNames;   // item names must outlive va()'s rotating buffers
+std::string modRowLabels[kModVisibleRows];
+itemDef_s *modRowItems[kModVisibleRows]{};
+itemDef_s *modPreviewTitleItem = nullptr, *modPreviewIconItem = nullptr, *modPreviewDescItem = nullptr;
+itemDef_s *modScrollItem = nullptr, *modLoadedBannerItem = nullptr;
+char modLoadedText[320] = "";
+char modPreviewTitleText[128] = "";
+char modPreviewDescText[512] = "";
+char modScrollText[48] = "";
+char modOpenAction[64] = "setFocus custom_map_0 ;";
+int modScrollOffset = 0;
+int modSelectedIndex = 0;
 
-// A CUSTOM MAPS row under Solo (online_button2) and SPLIT SCREEN on main_online.
+std::vector<ActiveCustomMap> activeModCustomMaps;
+std::list<PatchedMapMenu> patchedMapMenus;
+std::string customMapRowLabels[kCustomMapVisibleRows];
+char customMapTitleText[128] = "";
+char customMapDescText[512] = "";
+char customMapScrollText[48] = "";
+bool customMapsTabActive = false;
+int customMapScrollOffset = 0;
+int customMapSelectedIndex = 0;
+
+bool IsRealMenuItem(const menuDef_t *menu, const itemDef_s *item)
+{
+    if (!menu || !item || !menu->items) return false;
+    for (int i = 0; i < menu->itemCount; ++i)
+        if (menu->items[i] == item) return true;
+    return false;
+}
+
+bool IsStockZombieMapName(const char *map)
+{
+    if (!map || !*map) return false;
+    static const char *const kStockMaps[] = {
+        "zombie_theater",
+        "zombie_pentagon",
+        "zombietron",
+        "zombie_cosmodrome",
+        "zombie_coast",
+        "zombie_temple",
+        "zombie_moon",
+        "zombie_cod5_prototype",
+        "zombie_cod5_asylum",
+        "zombie_cod5_sumpf",
+        "zombie_cod5_factory"
+    };
+    for (const char *s : kStockMaps)
+        if (!I_stricmp(map, s)) return true;
+    return false;
+}
+
+bool IsActiveCustomModMap(const char *map)
+{
+    if (!map || !*map) return false;
+    for (const auto &entry : activeModCustomMaps)
+        if (!I_stricmp(entry.map.c_str(), map)) return true;
+    return false;
+}
+
+std::string ReadWholeOsFile(const std::string &path)
+{
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return {};
+    if (std::fseek(f, 0, SEEK_END) != 0) { std::fclose(f); return {}; }
+    const long sz = std::ftell(f);
+    if (sz <= 0 || sz > 262144) { std::fclose(f); return {}; }
+    std::rewind(f);
+    std::string out(static_cast<size_t>(sz), '\0');
+    const size_t got = std::fread(&out[0], 1, static_cast<size_t>(sz), f);
+    out.resize(got);
+    std::fclose(f);
+    return out;
+}
+
+std::string UnescapeJsonField(const std::string &raw)
+{
+    std::string out;
+    out.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i)
+    {
+        if (raw[i] == '\\' && i + 1 < raw.size())
+        {
+            const char next = raw[++i];
+            if (next == 'n') out += '\n';
+            else if (next == 'r') {}
+            else if (next == 't') out += ' ';
+            else out += next;
+        }
+        else if (raw[i] != '\r')
+        {
+            out += raw[i];
+        }
+    }
+    return out;
+}
+
+std::string ReadModDescription(const std::string &modDir)
+{
+    const std::string txt = ReadWholeOsFile(modDir + "\\description.txt");
+    if (!txt.empty()) return txt;
+
+    const std::string json = ReadWholeOsFile(modDir + "\\mod.json");
+    if (json.empty()) return {};
+    const size_t key = json.find("\"desc\"");
+    if (key == std::string::npos) return {};
+    const size_t colon = json.find(':', key + 6);
+    if (colon == std::string::npos) return {};
+    const size_t q1 = json.find('"', colon + 1);
+    if (q1 == std::string::npos) return {};
+    size_t q2 = q1 + 1;
+    while (q2 < json.size())
+    {
+        if (json[q2] == '\\' && q2 + 1 < json.size()) { q2 += 2; continue; }
+        if (json[q2] == '"') break;
+        ++q2;
+    }
+    if (q2 >= json.size()) return {};
+    return UnescapeJsonField(json.substr(q1 + 1, q2 - q1 - 1));
+}
+
+struct ArenaMapEntry
+{
+    std::string map, longname, description, loadscreen;
+};
+
+void ParseArenaBuffer(const std::string &text, std::vector<ArenaMapEntry> &out)
+{
+    size_t pos = 0;
+    while (pos < text.size())
+    {
+        const size_t open = text.find('{', pos);
+        if (open == std::string::npos) break;
+        const size_t close = text.find('}', open + 1);
+        if (close == std::string::npos) break;
+        const std::string block = text.substr(open + 1, close - open - 1);
+        pos = close + 1;
+
+        ArenaMapEntry entry;
+        size_t p = 0;
+        auto nextTok = [&](std::string &tok) -> bool {
+            tok.clear();
+            while (p < block.size() && (std::isspace((unsigned char)block[p]) || block[p] == '/' ))
+            {
+                if (block[p] == '/' && p + 1 < block.size() && block[p + 1] == '/')
+                    while (p < block.size() && block[p] != '\n') ++p;
+                else if (std::isspace((unsigned char)block[p]))
+                    ++p;
+                else
+                    break;
+            }
+            if (p >= block.size()) return false;
+            if (block[p] == '"')
+            {
+                ++p;
+                while (p < block.size() && block[p] != '"') tok += block[p++];
+                if (p < block.size()) ++p;
+                return true;
+            }
+            while (p < block.size() && !std::isspace((unsigned char)block[p])) tok += block[p++];
+            return true;
+        };
+        std::string k, v;
+        while (nextTok(k) && nextTok(v))
+        {
+            if (!I_stricmp(k.c_str(), "map")) entry.map = v;
+            else if (!I_stricmp(k.c_str(), "longname")) entry.longname = v;
+            else if (!I_stricmp(k.c_str(), "description")) entry.description = v;
+            else if (!I_stricmp(k.c_str(), "loadscreen")) entry.loadscreen = v;
+        }
+        if (!entry.map.empty()) out.push_back(entry);
+    }
+}
+
+std::string FormatCustomMapTitle(const std::string &rawName, const std::string &mapName)
+{
+    if (!rawName.empty())
+    {
+        const char *key = rawName[0] == '@' ? rawName.c_str() + 1 : rawName.c_str();
+        const char *loc = UI_SafeTranslateString(key);
+        if (loc && *loc && std::strcmp(loc, key) != 0)
+            return loc;
+        if (rawName[0] != '@' && rawName.find("_CAPS") == std::string::npos)
+            return rawName;
+    }
+    std::string cleaned = mapName;
+    if (!I_strnicmp(cleaned.c_str(), "zombie_", 7))
+        cleaned.erase(0, 7);
+    for (char &c : cleaned)
+        c = (c == '_') ? ' ' : char(std::toupper((unsigned char)c));
+    return cleaned.empty() ? mapName : cleaned;
+}
+
+// A MODS row under Solo (online_button2) and SPLIT SCREEN on main_online.
 void AddCustomMapsRow(menuDef_t *menu, std::list<Item> &owned, std::vector<itemDef_s *> &items)
 {
     const itemDef_s *solo = nullptr;
@@ -362,14 +585,10 @@ void AddCustomMapsRow(menuDef_t *menu, std::list<Item> &owned, std::vector<itemD
         Event(part, 1, "onFocus", "play uin_navigation_over ; setLocalVarInt ui_highlight 0 ; setcolor forecolor .953 .722 .212 1 ;");
         Event(part, 2, "leaveFocus", "setcolor forecolor 1 1 1 1 ;");
     }
-    part.text.text = "@OPENBLOPS_CUSTOM_MAPS";
+    part.text.text = "@MENU_MODS_CAPS";
     part.text.textExpData = nullptr;
     items.push_back(&row);
 }
-
-static int customPage = 0;
-static char customPageText[32] = "";
-static const size_t kCustomRowsPerPage = 9;
 
 bool IsModZoneFile(const std::string &lowerName)
 {
@@ -400,6 +619,7 @@ bool IsMapZone(std::string name)
     if (name.find("_patch") != std::string::npos || name.find("_override") != std::string::npos) return false;
     return bo1dir::Token(name, 31);
 }
+
 bool CurrentMod(const std::string &mod)
 {
     const char *game = Dvar_GetString("fs_game");
@@ -407,12 +627,14 @@ bool CurrentMod(const std::string &mod)
     const std::string wanted = "mods/" + mod;
     return !I_stricmp(game, wanted.c_str()) || !I_stricmp(game, mod.c_str());
 }
-// Mods live in <home>/mods/<name>/ or <game>/mods/<name>/. Supports GameMod mods
-// (mod.{ff,kbz}, optional custom map .{ff,kbz}) and legacy patch/iwd mods
-// (zone/Common/*_patch.{ff,kbz}, main/*.iwd).
-void ScanCustomMaps()
+
+// One entry per installed mod (plus index 0 = UNMODDED BLACK OPS).
+void ScanInstalledMods()
 {
-    customMaps.clear();
+    installedMods.clear();
+    installedMods.push_back({"", "@MENU_UNLOAD_MODS_CAPS", "@MENU_UNLOAD_MODS_DESC", true});
+
+    std::vector<InstalledMod> found;
     std::vector<std::string> seen;
     for (const char *root : {Dvar_GetString("fs_homepath"), Dvar_GetString("fs_basepath")})
     {
@@ -429,13 +651,6 @@ void ScanCustomMaps()
             if (known) continue;
             const std::string modDir = modsDir + "\\" + mod;
             bool hasMod = false;
-            std::vector<std::string> maps;
-            auto addUniqueMap = [&](const std::string &m) {
-                for (const auto &existing : maps)
-                    if (!I_stricmp(existing.c_str(), m.c_str()))
-                        return;
-                maps.push_back(m);
-            };
             for (const char *ext : {"ff", "kbz"})
             {
                 int fileCount = 0;
@@ -445,17 +660,11 @@ void ScanCustomMaps()
                     std::string lower = files[j];
                     for (auto &c : lower) c = char(std::tolower((unsigned char)c));
                     if (IsModZoneFile(lower)) hasMod = true;
-                    else if (IsMapZone(files[j]))
-                    {
-                        size_t strip = (!std::strcmp(ext, "ff")) ? 3 : 4;
-                        addUniqueMap(std::string(files[j], std::strlen(files[j]) - strip));
-                    }
                 }
                 FS_FreeFileList(files);
             }
             if (!hasMod)
             {
-                // Detect legacy zone/Common/*_patch.{ff,kbz} or main/*.iwd overhaul mods.
                 const std::string zoneCommon = modDir + "\\zone\\Common";
                 for (const char *ext : {"ff", "kbz"})
                 {
@@ -475,27 +684,197 @@ void ScanCustomMaps()
             }
             if (!hasMod) continue;
             seen.push_back(mod);
-            if (!maps.empty())
-            {
-                for (auto &map : maps)
-                    customMaps.push_back({mod, map, mod + "  -  " + map});
-            }
-            else
-            {
-                const std::string tag = CurrentMod(mod) ? "  [Active]" : "  [Overhaul Mod]";
-                customMaps.push_back({mod, "", mod + tag});
-            }
+            found.push_back({mod, mod, ReadModDescription(modDir), false});
         }
         FS_FreeFileList(mods);
     }
-    std::sort(customMaps.begin(), customMaps.end(),
-        [](const CustomMap &a, const CustomMap &b) { return I_stricmp(a.label.c_str(), b.label.c_str()) < 0; });
+    std::sort(found.begin(), found.end(),
+        [](const InstalledMod &a, const InstalledMod &b) { return I_stricmp(a.folder.c_str(), b.folder.c_str()) < 0; });
+    for (auto &entry : found)
+        installedMods.push_back(std::move(entry));
 }
-void LaunchCustomMap(UiContext *dc, const CustomMap &entry)
+
+void ScanActiveModCustomMaps()
 {
-    if (entry.map == "__UNLOAD__")
+    activeModCustomMaps.clear();
+    const char *fsGame = Dvar_GetString("fs_game");
+    if (!fsGame || !*fsGame) return;
+
+    std::string relMod = fsGame;
+    for (char &c : relMod)
+        if (c == '/') c = '\\';
+    while (!relMod.empty() && relMod.back() == '\\')
+        relMod.pop_back();
+    if (relMod.empty()) return;
+
+    std::vector<ArenaMapEntry> arenaEntries;
+    for (const char *root : {Dvar_GetString("fs_homepath"), Dvar_GetString("fs_basepath")})
     {
-        Com_Printf(14, "Custom maps: unloading active mod back to vanilla\n");
+        if (!root || !*root) continue;
+        const std::string modDir = std::string(root) + "\\" + relMod;
+        for (const char *arenaRel : {"\\mod.arena", "\\mp\\mod.arena"})
+        {
+            const std::string arenaText = ReadWholeOsFile(modDir + arenaRel);
+            if (!arenaText.empty()) ParseArenaBuffer(arenaText, arenaEntries);
+        }
+    }
+    {
+        char *buf = nullptr;
+        if (FS_ReadFile("mod.arena", (void **)&buf) > 0 && buf)
+        {
+            ParseArenaBuffer(buf, arenaEntries);
+            FS_FreeFile(buf);
+        }
+    }
+
+    auto findArena = [&](const std::string &map) -> const ArenaMapEntry * {
+        for (const auto &a : arenaEntries)
+            if (!I_stricmp(a.map.c_str(), map.c_str())) return &a;
+        return nullptr;
+    };
+
+    std::vector<std::string> rawMaps;
+    auto addUniqueNonStock = [&](const std::string &m) {
+        if (IsStockZombieMapName(m.c_str())) return;
+        for (const auto &existing : rawMaps)
+            if (!I_stricmp(existing.c_str(), m.c_str())) return;
+        rawMaps.push_back(m);
+    };
+
+    for (const char *root : {Dvar_GetString("fs_homepath"), Dvar_GetString("fs_basepath")})
+    {
+        if (!root || !*root) continue;
+        const std::string modDir = std::string(root) + "\\" + relMod;
+        for (const char *ext : {"ff", "kbz"})
+        {
+            int fileCount = 0;
+            const char **files = (const char **)Sys_ListFiles(const_cast<char *>(modDir.c_str()), const_cast<char *>(ext), nullptr, &fileCount, 0);
+            for (int j = 0; files && j < fileCount; ++j)
+            {
+                if (!IsMapZone(files[j])) continue;
+                const size_t strip = (!std::strcmp(ext, "ff")) ? 3 : 4;
+                addUniqueNonStock(std::string(files[j], std::strlen(files[j]) - strip));
+            }
+            FS_FreeFileList(files);
+        }
+    }
+
+    for (const auto &mapName : rawMaps)
+    {
+        const ArenaMapEntry *arena = findArena(mapName);
+        ActiveCustomMap entry;
+        entry.map = mapName;
+        entry.displayName = FormatCustomMapTitle(arena ? arena->longname : "", mapName);
+        if (arena && !arena->description.empty())
+        {
+            const char *descKey = arena->description[0] == '@' ? arena->description.c_str() + 1 : arena->description.c_str();
+            const char *locDesc = UI_SafeTranslateString(descKey);
+            entry.description = (locDesc && *locDesc && std::strcmp(locDesc, descKey) != 0) ? locDesc : arena->description;
+        }
+        else
+        {
+            entry.description = "Custom Zombies Map";
+        }
+        entry.previewImage = (arena && !arena->loadscreen.empty()) ? arena->loadscreen : ("preview_" + mapName);
+        activeModCustomMaps.push_back(std::move(entry));
+    }
+
+    std::sort(activeModCustomMaps.begin(), activeModCustomMaps.end(),
+        [](const ActiveCustomMap &a, const ActiveCustomMap &b) {
+            return I_stricmp(a.displayName.c_str(), b.displayName.c_str()) < 0;
+        });
+}
+
+void ApplyRowVisualState(itemDef_s *item, bool selected)
+{
+    if (!item) return;
+    if (selected)
+    {
+        item->window.backColor[0] = 1.0f; item->window.backColor[1] = 1.0f;
+        item->window.backColor[2] = 1.0f; item->window.backColor[3] = 1.0f;
+        item->window.foreColor[0] = 0.0f; item->window.foreColor[1] = 0.0f;
+        item->window.foreColor[2] = 0.0f; item->window.foreColor[3] = 1.0f;
+    }
+    else
+    {
+        item->window.backColor[0] = 0.0f; item->window.backColor[1] = 0.0f;
+        item->window.backColor[2] = 0.0f; item->window.backColor[3] = 0.35f;
+        item->window.foreColor[0] = 1.0f; item->window.foreColor[1] = 1.0f;
+        item->window.foreColor[2] = 1.0f; item->window.foreColor[3] = 1.0f;
+    }
+}
+
+void SyncModsPopupState()
+{
+    if (installedMods.empty()) return;
+    modSelectedIndex = std::clamp(modSelectedIndex, 0, int(installedMods.size()) - 1);
+    if (modSelectedIndex < modScrollOffset)
+        modScrollOffset = modSelectedIndex;
+    if (modSelectedIndex >= modScrollOffset + kModVisibleRows)
+        modScrollOffset = modSelectedIndex - kModVisibleRows + 1;
+    const int maxScroll = std::max(0, int(installedMods.size()) - kModVisibleRows);
+    modScrollOffset = std::clamp(modScrollOffset, 0, maxScroll);
+
+    for (int r = 0; r < kModVisibleRows; ++r)
+    {
+        const int idx = modScrollOffset + r;
+        if (!modRowItems[r]) continue;
+        if (idx < int(installedMods.size()))
+        {
+            const auto &entry = installedMods[idx];
+            modRowLabels[r] = entry.isUnload ? UI_SafeTranslateString("MENU_UNLOAD_MODS_CAPS") : entry.displayName;
+            if (modRowItems[r]->typeData.textDef)
+            {
+                modRowItems[r]->typeData.textDef->text = modRowLabels[r].c_str();
+                modRowItems[r]->typeData.textDef->textRect[0].w = 0.0f;
+            }
+            ApplyRowVisualState(modRowItems[r], idx == modSelectedIndex);
+        }
+    }
+
+    const auto &sel = installedMods[modSelectedIndex];
+    const std::string title = sel.isUnload ? UI_SafeTranslateString("MENU_UNLOAD_MODS_CAPS") : sel.displayName;
+    I_strncpyz(modPreviewTitleText, title.c_str(), sizeof(modPreviewTitleText));
+    if (modPreviewTitleItem && modPreviewTitleItem->typeData.textDef)
+        modPreviewTitleItem->typeData.textDef->textRect[0].w = 0.0f;
+
+    if (!sel.description.empty())
+    {
+        const char *descText = (sel.description[0] == '@')
+            ? UI_SafeTranslateString(sel.description.c_str() + 1)
+            : sel.description.c_str();
+        I_strncpyz(modPreviewDescText, descText ? descText : "", sizeof(modPreviewDescText));
+    }
+    else
+    {
+        modPreviewDescText[0] = 0;
+    }
+    if (modPreviewDescItem && modPreviewDescItem->typeData.textDef)
+        modPreviewDescItem->typeData.textDef->textRect[0].w = 0.0f;
+
+    if (int(installedMods.size()) > kModVisibleRows)
+    {
+        std::snprintf(modScrollText, sizeof(modScrollText), "%d / %d", modSelectedIndex + 1, int(installedMods.size()));
+    }
+    else
+    {
+        modScrollText[0] = 0;
+    }
+    if (modScrollItem && modScrollItem->typeData.textDef)
+        modScrollItem->typeData.textDef->textRect[0].w = 0.0f;
+}
+
+void ActivateSelectedMod(UiContext *dc, const InstalledMod &entry)
+{
+    if (entry.isUnload)
+    {
+        const char *activeGame = Dvar_GetString("fs_game");
+        if (!activeGame || !*activeGame)
+        {
+            Back(dc, customMenuName);
+            return;
+        }
+        Com_Printf(14, "Mods: unloading active mod back to unmodded Black Ops\n");
         Menus_CloseAll(0, dc);
         Com_QueueModLaunch(nullptr);
         if (useFastFile->current.enabled)
@@ -504,92 +883,750 @@ void LaunchCustomMap(UiContext *dc, const CustomMap &entry)
         Cbuf_AddText(0, "vid_restart\n");
         return;
     }
-    if (entry.map.empty())
+
+    if (CurrentMod(entry.folder))
     {
-        if (CurrentMod(entry.mod))
+        Back(dc, customMenuName);
+        return;
+    }
+
+    Com_Printf(14, "Mods: loading mod '%s' into main menu\n", entry.folder.c_str());
+    Menus_CloseAll(0, dc);
+    Com_QueueModLaunch(nullptr);
+    if (useFastFile->current.enabled)
+        DB_SyncXAssets();
+    Dvar_SetStringByName("fs_game", va("mods/%s", entry.folder.c_str()));
+    Cbuf_AddText(0, "vid_restart\n");
+}
+
+Material *ResolveCustomMapPreviewMaterial(const ActiveCustomMap &entry)
+{
+    Material *m = Material_RegisterModIwi(entry.previewImage.c_str(), "playlist_coop_zombie");
+    if (m) return m;
+    const std::string alt1 = "preview_" + entry.map;
+    if (alt1 != entry.previewImage)
+    {
+        m = Material_RegisterModIwi(alt1.c_str(), "playlist_coop_zombie");
+        if (m) return m;
+    }
+    const std::string alt2 = "loadscreen_" + entry.map;
+    if (alt2 != entry.previewImage)
+    {
+        m = Material_RegisterModIwi(alt2.c_str(), "playlist_coop_zombie");
+        if (m) return m;
+    }
+    Material *fallback = Material_RegisterModIwi("playlist_custom", "playlist_coop_zombie");
+    if (fallback) return fallback;
+    return Material_RegisterHandle("playlist_coop_zombie", 7);
+}
+
+void ApplyTabVisualState(itemDef_s *tabItem, bool active)
+{
+    if (!tabItem) return;
+    if (active)
+    {
+        tabItem->window.backColor[0] = 1.0f; tabItem->window.backColor[1] = 1.0f;
+        tabItem->window.backColor[2] = 1.0f; tabItem->window.backColor[3] = 0.85f;
+        tabItem->window.foreColor[0] = 1.0f; tabItem->window.foreColor[1] = 1.0f;
+        tabItem->window.foreColor[2] = 1.0f; tabItem->window.foreColor[3] = 1.0f;
+    }
+    else
+    {
+        tabItem->window.backColor[0] = 0.35f; tabItem->window.backColor[1] = 0.35f;
+        tabItem->window.backColor[2] = 0.35f; tabItem->window.backColor[3] = 0.45f;
+        tabItem->window.foreColor[0] = 0.65f; tabItem->window.foreColor[1] = 0.65f;
+        tabItem->window.foreColor[2] = 0.65f; tabItem->window.foreColor[3] = 0.9f;
+    }
+}
+
+void SyncCustomMapTab(PatchedMapMenu &pm)
+{
+    ApplyTabVisualState(pm.tabStock, !customMapsTabActive);
+    ApplyTabVisualState(pm.tabCustom, customMapsTabActive);
+    if (activeModCustomMaps.empty()) return;
+
+    customMapSelectedIndex = std::clamp(customMapSelectedIndex, 0, int(activeModCustomMaps.size()) - 1);
+    if (customMapSelectedIndex < customMapScrollOffset)
+        customMapScrollOffset = customMapSelectedIndex;
+    if (customMapSelectedIndex >= customMapScrollOffset + kCustomMapVisibleRows)
+        customMapScrollOffset = customMapSelectedIndex - kCustomMapVisibleRows + 1;
+    const int maxScroll = std::max(0, int(activeModCustomMaps.size()) - kCustomMapVisibleRows);
+    customMapScrollOffset = std::clamp(customMapScrollOffset, 0, maxScroll);
+
+    for (int r = 0; r < kCustomMapVisibleRows; ++r)
+    {
+        const int idx = customMapScrollOffset + r;
+        if (!pm.rowItems[r]) continue;
+        if (idx < int(activeModCustomMaps.size()))
         {
-            Back(dc, customMenuName);
-            return;
+            customMapRowLabels[r] = activeModCustomMaps[idx].displayName;
+            if (pm.rowItems[r]->typeData.textDef)
+            {
+                pm.rowItems[r]->typeData.textDef->text = customMapRowLabels[r].c_str();
+                pm.rowItems[r]->typeData.textDef->textRect[0].w = 0.0f;
+            }
+            ApplyRowVisualState(pm.rowItems[r], idx == customMapSelectedIndex);
         }
-        Com_Printf(14, "Custom maps: loading overhaul mod '%s'\n", entry.mod.c_str());
-        Menus_CloseAll(0, dc);
-        Com_QueueModLaunch(nullptr);
-        if (useFastFile->current.enabled)
-            DB_SyncXAssets();
-        Dvar_SetStringByName("fs_game", va("mods/%s", entry.mod.c_str()));
-        Cbuf_AddText(0, "vid_restart\n");
-        return;
     }
-    if (CurrentMod(entry.mod))
+
+    const auto &sel = activeModCustomMaps[customMapSelectedIndex];
+    I_strncpyz(customMapTitleText, sel.displayName.c_str(), sizeof(customMapTitleText));
+    if (pm.previewTitleItem && pm.previewTitleItem->typeData.textDef)
+        pm.previewTitleItem->typeData.textDef->textRect[0].w = 0.0f;
+    I_strncpyz(customMapDescText, sel.description.c_str(), sizeof(customMapDescText));
+    if (pm.previewDescItem && pm.previewDescItem->typeData.textDef)
+        pm.previewDescItem->typeData.textDef->textRect[0].w = 0.0f;
+    if (pm.previewImageItem)
+        pm.previewImageItem->window.background = ResolveCustomMapPreviewMaterial(sel);
+
+    if (int(activeModCustomMaps.size()) > kCustomMapVisibleRows)
+        std::snprintf(customMapScrollText, sizeof(customMapScrollText), "%d / %d",
+            customMapSelectedIndex + 1, int(activeModCustomMaps.size()));
+    else
+        customMapScrollText[0] = 0;
+    if (pm.scrollItem && pm.scrollItem->typeData.textDef)
+        pm.scrollItem->typeData.textDef->textRect[0].w = 0.0f;
+}
+
+PatchedMapMenu *FindPatchedMapMenu(const menuDef_t *menu)
+{
+    for (auto &pm : patchedMapMenus)
+        if (pm.menu == menu && menu->items == pm.items.data())
+            return &pm;
+    return nullptr;
+}
+
+const itemDef_s *FindTemplateBackItem(UiContext *dc, menuDef_t *preferred)
+{
+    auto searchMenu = [](menuDef_t *m) -> const itemDef_s * {
+        if (!m) return nullptr;
+        for (int i = 0; i < m->itemCount; ++i)
+        {
+            const itemDef_s *it = m->items[i];
+            if (it->type == 3 && it->typeData.textDef && (Label(it, "@PLATFORM_BACK") || Label(it, "@MENU_BACK")))
+                return it;
+        }
+        return nullptr;
+    };
+    if (const auto *b = searchMenu(preferred)) return b;
+    if (const auto *b = searchMenu(Menus_FindByName(dc, "levels"))) return b;
+    if (const auto *b = searchMenu(Menus_FindByName(dc, "levels_zombie"))) return b;
+    return nullptr;
+}
+
+const itemDef_s *FindTabFrameTemplate(UiContext *dc)
+{
+    menuDef_t *og = Menus_FindByName(dc, "options_graphics");
+    if (!og) return nullptr;
+    for (int i = 0; i < og->itemCount; ++i)
     {
-        // As Solo does: a local, non-online Zombies game owned by this controller.
-        Menus_CloseAll(0, dc);
-        ResetLocalSplit();
-        CancelHostSelection();
-        Dvar_SetBoolByName("onlinegame", false); Dvar_SetBoolByName("systemlink", false);
-        Dvar_SetStringByName("g_gametype", "zom");
-        Cbuf_AddText(0, va("setclientbeingusedandprimaryandactive\nwait; wait; devmap %s\n", entry.map.c_str()));
+        const itemDef_s *it = og->items[i];
+        if (it->window.background && Named(Material_GetName(it->window.background), "menu_mp_tab_frame_inner"))
+            return it;
+    }
+    return nullptr;
+}
+
+void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
+{
+    if (!menu || (!Named(menu->window.name, "levels_zombie") && !Named(menu->window.name, "settings")))
+        return;
+
+    ScanActiveModCustomMaps();
+    customMapsTabActive = false;
+    if (Named(menu->window.name, "settings") && !activeModCustomMaps.empty())
+    {
+        const char *curMap = Dvar_GetString("ui_mapname");
+        for (int i = 0; i < int(activeModCustomMaps.size()); ++i)
+        {
+            if (!I_stricmp(activeModCustomMaps[i].map.c_str(), curMap))
+            {
+                customMapsTabActive = true;
+                customMapSelectedIndex = i;
+                break;
+            }
+        }
+    }
+
+    PatchedMapMenu *existing = FindPatchedMapMenu(menu);
+    if (existing)
+    {
+        SyncCustomMapTab(*existing);
         return;
     }
-    // Another mod: queue the mod switch + direct map launch through vid_restart.
-    Com_Printf(14, "Custom maps: loading mod '%s' for %s\n", entry.mod.c_str(), entry.map.c_str());
+    if (activeModCustomMaps.empty())
+        return;
+
+    // Clear stale entry if menu reloaded at same pointer after vid_restart.
+    patchedMapMenus.remove_if([menu](const PatchedMapMenu &pm) { return pm.menu == menu; });
+    patchedMapMenus.emplace_back();
+    PatchedMapMenu &pm = patchedMapMenus.back();
+    pm.menu = menu;
+    pm.stockItemCount = menu->itemCount;
+    for (int i = 0; i < menu->itemCount; ++i)
+        pm.items.push_back(menu->items[i]);
+
+    const itemDef_s *titleTpl = nullptr;
+    const itemDef_s *rowTpl = nullptr;
+    const itemDef_s *rightTitleTpl = nullptr;
+    const itemDef_s *rightPreviewTpl = nullptr;
+    const itemDef_s *rightDescTpl = nullptr;
+    for (int i = 0; i < menu->itemCount; ++i)
+    {
+        const itemDef_s *it = menu->items[i];
+        const auto &r = it->window.rect;
+        if (!titleTpl && it->type == 1 && r.y < -160.0f && r.x < -100.0f) titleTpl = it;
+        if (!rowTpl && it->type == 3 && it->typeData.textDef && r.x < -200.0f && r.y >= -135.0f && r.y <= 90.0f) rowTpl = it;
+        if (!rightTitleTpl && it->type == 1 && r.x >= -30.0f && r.y < -95.0f && r.w >= 200.0f) rightTitleTpl = it;
+        if (!rightPreviewTpl && r.x >= -30.0f && r.y >= -105.0f && r.y < 100.0f && r.h >= 120.0f) rightPreviewTpl = it;
+        if (!rightDescTpl && it->type == 1 && r.x >= -30.0f && r.y >= 95.0f) rightDescTpl = it;
+    }
+    if (!rowTpl)
+    {
+        for (int i = 0; i < menu->itemCount; ++i)
+            if (menu->items[i]->type == 3 && menu->items[i]->typeData.textDef) { rowTpl = menu->items[i]; break; }
+    }
+    if (!rowTpl) return;
+
+    const itemDef_s *tabTpl = FindTabFrameTemplate(dc);
+
+    auto makeTab = [&](const char *name, const char *label, float x, float w) -> itemDef_s * {
+        auto &part = Copy(pm.owned, rowTpl, menu);
+        Ungate(part.item);
+        part.item.window.name = name;
+        part.item.window.rect = part.item.window.rectClient = {x, -158.0f, w, 15.0f, 2, 2};
+        part.item.window.style = 1;
+        part.item.window.background = tabTpl ? tabTpl->window.background : nullptr;
+        part.item.window.border = 0;
+        part.item.window.dynamicFlags[0] = 4 | 0x10000;
+        part.item.type = part.item.dataType = 3;
+        part.item.typeData.textDef = &part.text;
+        part.text.text = label;
+        part.text.textExpData = nullptr;
+        part.text.alignment = 1;
+        part.text.textAlignMode = 9;
+        part.text.textalignx = 0.0f;
+        part.text.textaligny = 0.0f;
+        part.text.textscale = 0.25f;
+        part.item.onEvent = nullptr;
+        Event(part, 0, "action", "play uin_navigation_click ;");
+        Event(part, 1, "onFocus", "play uin_navigation_over ;");
+        Event(part, 2, "leaveFocus", ";");
+        pm.items.push_back(&part.item);
+        return &part.item;
+    };
+
+    pm.tabStock = makeTab("ob_map_tab_stock", "@MENU_MAPS_CAPS", -270.0f, 95.0f);
+    pm.tabCustom = makeTab("ob_map_tab_custom", "CUSTOM MAPS", -172.0f, 125.0f);
+
+    static const char *const kRowNames[kCustomMapVisibleRows] = {
+        "ob_cmap_row_0", "ob_cmap_row_1", "ob_cmap_row_2", "ob_cmap_row_3",
+        "ob_cmap_row_4", "ob_cmap_row_5", "ob_cmap_row_6", "ob_cmap_row_7",
+        "ob_cmap_row_8", "ob_cmap_row_9", "ob_cmap_row_10", "ob_cmap_row_11"
+    };
+    for (int r = 0; r < kCustomMapVisibleRows; ++r)
+    {
+        auto &part = Copy(pm.owned, rowTpl, menu);
+        Ungate(part.item);
+        part.item.window.name = kRowNames[r];
+        part.item.window.rect = part.item.window.rectClient = {-270.0f, -125.0f + float(r) * 19.0f, 200.0f, 17.0f, 2, 2};
+        part.item.window.style = 1;
+        part.item.window.background = nullptr;
+        part.item.window.border = 0;
+        part.item.window.dynamicFlags[0] = 4 | 0x10000;
+        part.item.type = part.item.dataType = 3;
+        part.item.typeData.textDef = &part.text;
+        part.text.text = customMapRowLabels[r].c_str();
+        part.text.textExpData = nullptr;
+        part.text.alignment = 0;
+        part.text.textAlignMode = 8;
+        part.text.textalignx = 4.0f;
+        part.text.textaligny = 0.0f;
+        part.text.textscale = 0.28f;
+        part.item.onEvent = nullptr;
+        Event(part, 0, "action", "play uin_navigation_click ;");
+        Event(part, 1, "onFocus", "play uin_navigation_over ; setcolor backcolor 1 1 1 1 ; setcolor forecolor 0 0 0 1 ;");
+        Event(part, 2, "leaveFocus", "setcolor backcolor 0 0 0 .35 ; setcolor forecolor 1 1 1 1 ;");
+        pm.items.push_back(&part.item);
+        pm.rowItems[r] = &part.item;
+    }
+
+    // Scroll counter (shown only when > 12 custom maps)
+    {
+        const itemDef_s *baseText = titleTpl ? titleTpl : rowTpl;
+        auto &part = Copy(pm.owned, baseText, menu);
+        Ungate(part.item);
+        part.item.window.name = "ob_cmap_scroll";
+        part.item.window.rect = part.item.window.rectClient = {-270.0f, 108.0f, 200.0f, 16.0f, 2, 2};
+        part.item.type = part.item.dataType = 1;
+        part.item.typeData.textDef = &part.text;
+        part.item.onEvent = nullptr;
+        part.text.text = customMapScrollText;
+        part.text.textExpData = nullptr;
+        part.text.textscale = 0.25f;
+        part.text.alignment = 0;
+        part.text.textAlignMode = 8;
+        part.text.textalignx = 4.0f;
+        part.text.textaligny = 0.0f;
+        part.item.window.foreColor[0] = 0.8f; part.item.window.foreColor[1] = 0.8f;
+        part.item.window.foreColor[2] = 0.8f; part.item.window.foreColor[3] = 1.0f;
+        pm.items.push_back(&part.item);
+        pm.scrollItem = &part.item;
+    }
+
+    // Right panel title
+    {
+        const itemDef_s *tpl = rightTitleTpl ? rightTitleTpl : (titleTpl ? titleTpl : rowTpl);
+        auto &part = Copy(pm.owned, tpl, menu);
+        Ungate(part.item);
+        part.item.window.name = "ob_cmap_title";
+        part.item.window.rect = part.item.window.rectClient = {-20.0f, -125.0f, 279.0f, 30.0f, 2, 2};
+        part.item.type = part.item.dataType = 1;
+        part.item.typeData.textDef = &part.text;
+        part.item.onEvent = nullptr;
+        part.text.text = customMapTitleText;
+        part.text.textExpData = nullptr;
+        part.text.textscale = 0.42f;
+        part.text.alignment = 0;
+        part.text.textAlignMode = 8;
+        part.text.textalignx = 0.0f;
+        part.text.textaligny = 0.0f;
+        for (float &c : part.item.window.foreColor) c = 1.0f;
+        pm.items.push_back(&part.item);
+        pm.previewTitleItem = &part.item;
+    }
+
+    // Right panel preview image
+    {
+        const itemDef_s *tpl = rightPreviewTpl ? rightPreviewTpl : rowTpl;
+        auto &part = Copy(pm.owned, tpl, menu);
+        Ungate(part.item);
+        part.item.window.name = "ob_cmap_preview";
+        part.item.window.rect = part.item.window.rectClient = {-20.0f, -95.0f, 279.0f, 200.0f, 2, 2};
+        part.item.type = part.item.dataType = 0;
+        part.item.typeData.textDef = nullptr;
+        part.item.window.style = 3;
+        part.item.window.dynamicFlags[0] = 4;
+        part.item.onEvent = nullptr;
+        for (float &c : part.item.window.foreColor) c = 1.0f;
+        pm.items.push_back(&part.item);
+        pm.previewImageItem = &part.item;
+    }
+
+    // Right panel description
+    {
+        const itemDef_s *tpl = rightDescTpl ? rightDescTpl : (titleTpl ? titleTpl : rowTpl);
+        auto &part = Copy(pm.owned, tpl, menu);
+        Ungate(part.item);
+        part.item.window.name = "ob_cmap_desc";
+        part.item.window.rect = part.item.window.rectClient = {-18.0f, 110.0f, 274.0f, 75.0f, 2, 2};
+        part.item.window.staticFlags |= 0x800000;
+        part.item.type = part.item.dataType = 1;
+        part.item.typeData.textDef = &part.text;
+        part.item.onEvent = nullptr;
+        part.text.text = customMapDescText;
+        part.text.textExpData = nullptr;
+        part.text.textscale = 0.28f;
+        part.text.alignment = 0;
+        for (float &c : part.item.window.foreColor) c = 1.0f;
+        pm.items.push_back(&part.item);
+        pm.previewDescItem = &part.item;
+    }
+
+    menu->items = pm.items.data();
+    menu->itemCount = int(pm.items.size());
+    SyncCustomMapTab(pm);
+    Com_Printf(14, "Mods: enabled CUSTOM MAPS tab on '%s' (%d custom map(s))\n",
+        menu->window.name, int(activeModCustomMaps.size()));
+}
+
+void LaunchCustomMapFromMapMenu(UiContext *dc, menuDef_t *menu, const ActiveCustomMap &entry)
+{
+    Dvar_SetStringByName("ui_load_level", entry.map.c_str());
+    Dvar_SetStringByName("ui_mapname", entry.map.c_str());
+    if (Named(menu->window.name, "settings"))
+    {
+        Cbuf_AddText(0, "xupdatepartystate\n");
+        Menus_CloseByName(0, dc, "settings");
+        return;
+    }
+    if (choosingMap && Directory_StartZombieMapNotify(0, "startlevel 0"))
+        return;
+#ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
+    if (UI_SplitScreenStartZombieMap(0, "startlevel 0"))
+        return;
+#endif
     Menus_CloseAll(0, dc);
     ResetLocalSplit();
     CancelHostSelection();
-    Dvar_SetBoolByName("onlinegame", false); Dvar_SetBoolByName("systemlink", false);
+    Dvar_SetBoolByName("onlinegame", false);
+    Dvar_SetBoolByName("systemlink", false);
+    Dvar_SetBoolByName("zombiemode", true);
+    Dvar_SetBoolByName("arcademode", false);
+    Dvar_SetBoolByName("zombietron", false);
     Dvar_SetStringByName("g_gametype", "zom");
-    Com_QueueModLaunch(va("setclientbeingusedandprimaryandactive\nwait; wait; devmap %s\n", entry.map.c_str()));
-    if (useFastFile->current.enabled)
-        DB_SyncXAssets();
-    Dvar_SetStringByName("fs_game", va("mods/%s", entry.mod.c_str()));
-    Cbuf_AddText(0, "vid_restart\n");
+    Cbuf_AddText(0, va("setclientbeingusedandprimaryandactive\nwait; wait; map %s\n", entry.map.c_str()));
 }
+
+void SwitchMapSelectTab(UiContext *dc, menuDef_t *menu, bool customTab)
+{
+    auto *pm = FindPatchedMapMenu(menu);
+    if (!pm || activeModCustomMaps.empty()) return;
+    customMapsTabActive = customTab;
+    SyncCustomMapTab(*pm);
+    if (customMapsTabActive)
+    {
+        Item_RunScript(0, dc, pm->rowItems[0], "play uin_navigation_over ; setFocus ob_cmap_row_0 ;");
+    }
+    else
+    {
+        itemDef_s *firstStock = nullptr;
+        for (int i = 0; i < pm->stockItemCount; ++i)
+        {
+            itemDef_s *it = menu->items[i];
+            const auto &r = it->window.rect;
+            if (it->type == 3 && r.x < -100.0f && r.y >= -135.0f && r.y <= 90.0f
+                && (it->window.staticFlags & 0x100000) == 0)
+            {
+                firstStock = it;
+                break;
+            }
+        }
+        if (firstStock)
+            Item_SetFocus(0, dc, firstStock, firstStock->window.rect.x, firstStock->window.rect.y);
+    }
+}
+
 void OpenCustomMaps(UiContext *dc, bool rescan = true)
 {
     auto *source = Menus_FindByName(dc, "mods_menu");
-    if (!source) return;
-    const itemDef_s *text = nullptr;
-    for (int i = 0; i < source->itemCount; ++i)
-        if (source->items[i]->type == 3 && source->items[i]->typeData.textDef) text = source->items[i];
-    if (!text) return;
-    // The UI reloads its menu list on vid_restart: register again when it is gone.
+    auto *levelsMenu = Menus_FindByName(dc, "levels");
+    auto *levelsZombieMenu = Menus_FindByName(dc, "levels_zombie");
+    auto *optGraphicsMenu = Menus_FindByName(dc, "options_graphics");
+    menuDef_t *baseSource = levelsMenu ? levelsMenu : (optGraphicsMenu ? optGraphicsMenu : (source ? source : levelsZombieMenu));
+    if (!baseSource) return;
+
+    const itemDef_s *textTpl = nullptr;
+    auto pickText = [&](menuDef_t *m) {
+        if (!m || textTpl) return;
+        for (int i = 0; i < m->itemCount; ++i)
+            if (m->items[i]->type == 3 && m->items[i]->typeData.textDef) { textTpl = m->items[i]; return; }
+    };
+    pickText(levelsMenu);
+    pickText(levelsZombieMenu);
+    pickText(source);
+    if (!textTpl) return;
+
+    const itemDef_s *frameTpl = nullptr;
+    auto pickMicrofiche = [&](menuDef_t *m) {
+        if (!m || frameTpl) return;
+        for (int i = 0; i < m->itemCount; ++i)
+        {
+            const auto *it = m->items[i];
+            if (it->type == 0 && it->window.background && it->window.rect.w > 500.0f
+                && Named(Material_GetName(it->window.background), "menu_sp_lobby_frame_outer_ingame"))
+            {
+                frameTpl = it;
+                return;
+            }
+        }
+    };
+    pickMicrofiche(levelsMenu);
+    pickMicrofiche(optGraphicsMenu);
+    if (!frameTpl && levelsZombieMenu)
+    {
+        for (int i = 0; i < levelsZombieMenu->itemCount; ++i)
+            if (levelsZombieMenu->items[i]->type == 0 && levelsZombieMenu->items[i]->window.background
+                && levelsZombieMenu->items[i]->window.rect.w > 500.0f) { frameTpl = levelsZombieMenu->items[i]; break; }
+    }
+
     const bool registered = Menus_FindByName(dc, customMenuName) == &customMenu.menu;
     if (!registered && dc->menuCount + 1 > int(sizeof(dc->Menus) / sizeof(dc->Menus[0]))) return;
+
     if (rescan)
     {
-        ScanCustomMaps();
-        customPage = 0;
+        ScanInstalledMods();
+        modScrollOffset = 0;
+        modSelectedIndex = 0;
+        for (int i = 1; i < int(installedMods.size()); ++i)
+        {
+            if (CurrentMod(installedMods[i].folder))
+            {
+                modSelectedIndex = i;
+                break;
+            }
+        }
     }
-    const int totalPages = std::max(1, int((customMaps.size() + kCustomRowsPerPage - 1) / kCustomRowsPerPage));
-    if (customPage >= totalPages) customPage = totalPages - 1;
-    if (customPage < 0) customPage = 0;
-    const size_t start = size_t(customPage) * kCustomRowsPerPage;
-    const size_t end = std::min(customMaps.size(), start + kCustomRowsPerPage);
 
-    customMenu.owned.clear(); customMenu.items.clear(); customNames.clear();
-    Panel(customMenu, source, customMenuName, "@OPENBLOPS_CUSTOM_MAPS");
-    if (customMaps.empty())
-        Control(customMenu, text, "custom_maps_notice", "@OPENBLOPS_CUSTOM_MAPS_NONE", 48, 96, 544, 56, 1)
-            .item.window.staticFlags |= 0x800000;
-    for (size_t i = start; i < end; ++i)
+    customMenu.owned.clear();
+    customMenu.items.clear();
+    customNames.clear();
+    std::memset(modRowItems, 0, sizeof(modRowItems));
+    modPreviewTitleItem = modPreviewIconItem = modPreviewDescItem = modScrollItem = modLoadedBannerItem = nullptr;
+
+    customMenu.menu = *baseSource;
+    customMenu.menu.window.name = customMenuName;
+    customMenu.menu.window.rect = customMenu.menu.window.rectClient = {0, 0, 640, 480, 4, 4};
+    customMenu.menu.initialRectInfo = customMenu.menu.window.rect;
+    customMenu.menu.window.border = 0;
+    customMenu.menu.window.style = 0;
+    customMenu.menu.window.dynamicFlags[0] = 0;
+    customMenu.menu.ui3dWindowId = -1;
+    customMenu.menu.fullScreen = 0;
+    customMenu.menu.cursorItem[0] = -1;
+    customMenu.menu.onKey = nullptr;
+    customMenu.menu.visibleExp = {};
+    customMenu.menu.rectXExp = {};
+    customMenu.menu.rectYExp = {};
+    customMenu.menu.showBits = 0;
+    customMenu.menu.hideBits = ~0ULL;
+    customMenu.menu.openFadingTime = customMenu.menu.closeFadingTime = 0;
+    customMenu.menu.openSlideDirection = customMenu.menu.closeSlideDirection = 0;
+    customMenu.menu.fadeTimeCounter = customMenu.menu.slideTimeCounter = -1;
+
+    const char *events[] = {"onOpen", "onESC", "onClose"};
+    for (int i = 0; i < 3; ++i)
     {
-        const size_t row = i - start;
-        customNames.push_back("custom_map_" + std::to_string(row));
-        Control(customMenu, text, customNames.back().c_str(), customMaps[i].label.c_str(), 48, 96 + float(row) * 34, 544, 28);
+        customMenu.events[i].name = events[i];
+        customMenu.events[i].eventScript = nullptr;
+        customMenu.events[i].next = (i < 2) ? &customMenu.events[i + 1] : nullptr;
     }
-    if (totalPages > 1)
+    customMenu.events[0].eventScript = &customMenu.open;
+    customMenu.menu.onEvent = customMenu.events;
+
+    // 1. Centered BO1 microfiche popup frame
+    if (frameTpl)
     {
-        std::snprintf(customPageText, sizeof(customPageText), "Page %d / %d", customPage + 1, totalPages);
-        Control(customMenu, text, "custom_page_prev", "< Prev", 48, 434, 72, 28);
-        Control(customMenu, text, "custom_page_info", customPageText, 126, 434, 96, 28, 1);
-        Control(customMenu, text, "custom_page_next", "Next >", 226, 434, 72, 28);
+        auto &frame = Copy(customMenu.owned, frameTpl, &customMenu.menu);
+        Ungate(frame.item);
+        frame.item.window.name = "mods_popup_frame";
+        frame.item.window.rect = frame.item.window.rectClient = {-294.0f, -198.0f, 589.0f, 397.0f, 2, 2};
+        frame.item.window.style = 3;
+        frame.item.window.dynamicFlags[0] = 4 | 0x10000;
+        for (float &c : frame.item.window.foreColor) c = 1.0f;
+        frame.item.type = frame.item.dataType = 0;
+        frame.item.onEvent = nullptr;
+        customMenu.items.push_back(&frame.item);
     }
-    const char *activeGame = Dvar_GetString("fs_game");
-    if (activeGame && *activeGame)
-        Control(customMenu, text, "custom_unload_mod", "Unload Mod", 316, 434, 168, 28);
-    Control(customMenu, text, "directory_back", "@MENU_BACK", 500, 434, 108, 28);
-    customMenu.open.action = customMaps.empty() ? "setFocus directory_back ;" : "setFocus custom_map_0 ;";
+    else
+    {
+        auto &bg = customMenu.owned.emplace_back().item;
+        bg.parent = &customMenu.menu;
+        bg.window.name = "mods_popup_frame";
+        bg.window.rect = bg.window.rectClient = {-294.0f, -198.0f, 589.0f, 397.0f, 2, 2};
+        bg.window.style = 1;
+        bg.window.dynamicFlags[0] = 4;
+        bg.window.backColor[0] = 0.05f; bg.window.backColor[1] = 0.08f;
+        bg.window.backColor[2] = 0.12f; bg.window.backColor[3] = 0.92f;
+        bg.hideBits = ~0ULL;
+        bg.ui3dWindowId = -1;
+        customMenu.items.push_back(&bg);
+    }
+
+    // 2. Top-left MODS title + yellow "Mod loaded from: ..." subtitle
+    {
+        auto &title = Copy(customMenu.owned, textTpl, &customMenu.menu);
+        Ungate(title.item);
+        title.item.window.name = "mods_title";
+        title.item.window.rect = title.item.window.rectClient = {-269.0f, -186.0f, 260.0f, 20.0f, 2, 2};
+        title.item.window.style = 0;
+        title.item.window.background = nullptr;
+        title.item.type = title.item.dataType = 1;
+        title.item.typeData.textDef = &title.text;
+        title.item.onEvent = nullptr;
+        title.text.text = "@MENU_MODS_CAPS";
+        title.text.textExpData = nullptr;
+        title.text.alignment = 0;
+        title.text.textAlignMode = 8;
+        title.text.textalignx = 0.0f;
+        title.text.textaligny = 0.0f;
+        title.text.textscale = 0.42f;
+        for (float &c : title.item.window.foreColor) c = 1.0f;
+        customMenu.items.push_back(&title.item);
+    }
+    {
+        const char *activeGame = Dvar_GetString("fs_game");
+        if (activeGame && *activeGame)
+        {
+            const char *prefix = UI_SafeTranslateString("MENU_MODS_LOADED_CAPS");
+            if (!prefix || !std::strcmp(prefix, "MENU_MODS_LOADED_CAPS"))
+                prefix = "Mod loaded from: ";
+            std::snprintf(modLoadedText, sizeof(modLoadedText), "%s%s", prefix, activeGame);
+        }
+        else
+        {
+            modLoadedText[0] = 0;
+        }
+        auto &banner = Copy(customMenu.owned, textTpl, &customMenu.menu);
+        Ungate(banner.item);
+        banner.item.window.name = "mods_loaded_banner";
+        banner.item.window.rect = banner.item.window.rectClient = {-269.0f, -162.0f, 520.0f, 16.0f, 2, 2};
+        banner.item.window.style = 0;
+        banner.item.window.background = nullptr;
+        banner.item.type = banner.item.dataType = 1;
+        banner.item.typeData.textDef = &banner.text;
+        banner.item.onEvent = nullptr;
+        banner.text.text = modLoadedText;
+        banner.text.textExpData = nullptr;
+        banner.text.alignment = 0;
+        banner.text.textAlignMode = 8;
+        banner.text.textalignx = 0.0f;
+        banner.text.textaligny = 0.0f;
+        banner.text.textscale = 0.28f;
+        banner.item.window.foreColor[0] = 0.953f;
+        banner.item.window.foreColor[1] = 0.722f;
+        banner.item.window.foreColor[2] = 0.212f;
+        banner.item.window.foreColor[3] = 1.0f;
+        customMenu.items.push_back(&banner.item);
+        modLoadedBannerItem = &banner.item;
+    }
+
+    // 3. Scrollable left list (up to 14 visible rows, index 0 = UNMODDED BLACK OPS)
+    const int visibleRows = std::min(kModVisibleRows, int(installedMods.size()));
+    for (int r = 0; r < visibleRows; ++r)
+    {
+        customNames.push_back("custom_map_" + std::to_string(r));
+        auto &row = Copy(customMenu.owned, textTpl, &customMenu.menu);
+        Ungate(row.item);
+        row.item.window.name = customNames.back().c_str();
+        row.item.window.rect = row.item.window.rectClient = {-270.0f, -125.0f + float(r) * 19.0f, 225.0f, 17.0f, 2, 2};
+        row.item.window.style = 1;
+        row.item.window.background = nullptr;
+        row.item.window.border = 0;
+        row.item.window.dynamicFlags[0] = 4 | 0x10000;
+        row.item.type = row.item.dataType = 3;
+        row.item.typeData.textDef = &row.text;
+        row.text.text = modRowLabels[r].c_str();
+        row.text.textExpData = nullptr;
+        row.text.alignment = 0;
+        row.text.textAlignMode = 8;
+        row.text.textalignx = 5.0f;
+        row.text.textaligny = 0.0f;
+        row.text.textscale = 0.30f;
+        row.item.onEvent = nullptr;
+        Event(row, 0, "action", "play uin_navigation_click ;");
+        Event(row, 1, "onFocus", "play uin_navigation_over ; setcolor backcolor 1 1 1 1 ; setcolor forecolor 0 0 0 1 ;");
+        Event(row, 2, "leaveFocus", "setcolor backcolor 0 0 0 .35 ; setcolor forecolor 1 1 1 1 ;");
+        customMenu.items.push_back(&row.item);
+        modRowItems[r] = &row.item;
+    }
+
+    // Scroll indicator below the 14th row when list overflows
+    {
+        auto &scroll = Copy(customMenu.owned, textTpl, &customMenu.menu);
+        Ungate(scroll.item);
+        scroll.item.window.name = "mods_scroll_indicator";
+        scroll.item.window.rect = scroll.item.window.rectClient = {-270.0f, 146.0f, 225.0f, 16.0f, 2, 2};
+        scroll.item.window.style = 0;
+        scroll.item.window.background = nullptr;
+        scroll.item.type = scroll.item.dataType = 1;
+        scroll.item.typeData.textDef = &scroll.text;
+        scroll.item.onEvent = nullptr;
+        scroll.text.text = modScrollText;
+        scroll.text.textExpData = nullptr;
+        scroll.text.alignment = 0;
+        scroll.text.textAlignMode = 0;
+        scroll.text.textalignx = 5.0f;
+        scroll.text.textaligny = 14.0f;
+        scroll.text.textscale = 0.25f;
+        scroll.item.window.foreColor[0] = 0.78f; scroll.item.window.foreColor[1] = 0.78f;
+        scroll.item.window.foreColor[2] = 0.78f; scroll.item.window.foreColor[3] = 1.0f;
+        customMenu.items.push_back(&scroll.item);
+        modScrollItem = &scroll.item;
+    }
+
+    // 4. Right side preview panel: centered bold white mod name + golden crossed wrenches emblem + optional desc
+    {
+        auto &rtitle = Copy(customMenu.owned, textTpl, &customMenu.menu);
+        Ungate(rtitle.item);
+        rtitle.item.window.name = "mods_preview_title";
+        rtitle.item.window.rect = rtitle.item.window.rectClient = {15.0f, -128.0f, 250.0f, 28.0f, 2, 2};
+        rtitle.item.window.style = 0;
+        rtitle.item.window.background = nullptr;
+        rtitle.item.type = rtitle.item.dataType = 1;
+        rtitle.item.typeData.textDef = &rtitle.text;
+        rtitle.item.onEvent = nullptr;
+        rtitle.text.text = modPreviewTitleText;
+        rtitle.text.textExpData = nullptr;
+        rtitle.text.alignment = 1;
+        rtitle.text.textAlignMode = 9;
+        rtitle.text.textalignx = 0.0f;
+        rtitle.text.textaligny = 0.0f;
+        rtitle.text.textscale = 0.46f;
+        for (float &c : rtitle.item.window.foreColor) c = 1.0f;
+        customMenu.items.push_back(&rtitle.item);
+        modPreviewTitleItem = &rtitle.item;
+    }
+    {
+        auto &icon = customMenu.owned.emplace_back();
+        icon.item.parent = &customMenu.menu;
+        icon.item.window.name = "mods_preview_icon";
+        icon.item.window.rect = icon.item.window.rectClient = {60.0f, -78.0f, 160.0f, 160.0f, 2, 2};
+        icon.item.window.style = 3;
+        icon.item.window.dynamicFlags[0] = 4 | 0x10000;
+        for (float &c : icon.item.window.foreColor) c = 1.0f;
+        icon.item.hideBits = ~0ULL;
+        icon.item.ui3dWindowId = -1;
+        Material *wrenches = Material_RegisterModIwi("playlist_custom", "playlist_coop_zombie");
+        if (!wrenches) wrenches = Material_RegisterHandle("playlist_coop_zombie", 7);
+        icon.item.window.background = wrenches;
+        customMenu.items.push_back(&icon.item);
+        modPreviewIconItem = &icon.item;
+    }
+    {
+        auto &desc = Copy(customMenu.owned, textTpl, &customMenu.menu);
+        Ungate(desc.item);
+        desc.item.window.name = "mods_preview_desc";
+        desc.item.window.rect = desc.item.window.rectClient = {15.0f, 92.0f, 250.0f, 82.0f, 2, 2};
+        desc.item.window.style = 0;
+        desc.item.window.background = nullptr;
+        desc.item.window.staticFlags |= 0x800000;
+        desc.item.type = desc.item.dataType = 1;
+        desc.item.typeData.textDef = &desc.text;
+        desc.item.onEvent = nullptr;
+        desc.text.text = modPreviewDescText;
+        desc.text.textExpData = nullptr;
+        desc.text.alignment = 1;
+        desc.text.textAlignMode = 1;
+        desc.text.textalignx = 0.0f;
+        desc.text.textaligny = 14.0f;
+        desc.text.textscale = 0.27f;
+        for (float &c : desc.item.window.foreColor) c = 1.0f;
+        customMenu.items.push_back(&desc.item);
+        modPreviewDescItem = &desc.item;
+    }
+
+    // 5. Native BO1 bottom-left Back button
+    {
+        const itemDef_s *backTpl = FindTemplateBackItem(dc, levelsZombieMenu ? levelsZombieMenu : levelsMenu);
+        auto &back = Copy(customMenu.owned, backTpl ? backTpl : textTpl, &customMenu.menu);
+        Ungate(back.item);
+        back.item.window.name = "directory_back";
+        if (!backTpl)
+        {
+            back.item.window.rect = back.item.window.rectClient = {-294.0f, 178.0f, 80.0f, 20.0f, 2, 2};
+            back.text.text = "@PLATFORM_BACK";
+            back.text.textscale = 0.30f;
+        }
+        else
+        {
+            back.text.text = "@PLATFORM_BACK";
+            back.text.textExpData = nullptr;
+        }
+        back.item.onEvent = nullptr;
+        Event(back, 0, "action", "play uin_navigation_click ;");
+        Event(back, 1, "onFocus", "play uin_navigation_over ; setcolor forecolor .953 .722 .212 1 ;");
+        Event(back, 2, "leaveFocus", "setcolor forecolor 1 1 1 1 ;");
+        customMenu.items.push_back(&back.item);
+    }
+
+    SyncModsPopupState();
+    const int initialRow = std::clamp(modSelectedIndex - modScrollOffset, 0, std::max(0, visibleRows - 1));
+    std::snprintf(modOpenAction, sizeof(modOpenAction), "setFocus custom_map_%d ;", initialRow);
+    customMenu.open.action = modOpenAction;
     Finish(customMenu);
+    Com_Printf(14, "Mods: opened MODS popup (%d entries, active='%s')\n",
+        int(installedMods.size()), Dvar_GetString("fs_game"));
     if (!registered) dc->Menus[dc->menuCount++] = &customMenu.menu;
     Menus_OpenByName(0, dc, customMenuName);
 }
@@ -693,8 +1730,12 @@ void Directory_MenuOpening(int localClientNum, UiContext *dc, menuDef_t *menu)
 {
     if (localClientNum || !menu) return;
     PatchEntry(menu);
+    PatchMapSelectMenu(dc, menu);
     if (Named(menu->window.name, "main_online") || Named(menu->window.name, "menu_xboxlive"))
+    {
         Directory_ZombiesPrepareMenus(dc);
+        ScanActiveModCustomMaps();
+    }
     if (Named(menu->window.name, "main_online") && !startingHost)
     {
         configuringHost = choosingMap = false;
@@ -707,9 +1748,10 @@ bool Directory_HandleMenuEvent(int localClientNum, UiContext *dc, itemDef_s *ite
     if (localClientNum || !item || !item->parent) return false;
     const char *menu = item->parent->window.name;
     const bool action = Named(event, "action");
+    const bool onFocus = Named(event, "onFocus") && IsRealMenuItem(item->parent, item);
     // Native lifecycle events use a temporary item with only parent/onEvent
     // initialized. Its window and control fields must not be inspected.
-    const char *name = action ? item->window.name : nullptr;
+    const char *name = (action || onFocus) ? item->window.name : nullptr;
     if (Named(menu, passwordName))
     {
         if ((action && Named(name, "directory_password_accept"))
@@ -732,6 +1774,34 @@ bool Directory_HandleMenuEvent(int localClientNum, UiContext *dc, itemDef_s *ite
     {
         Back(dc, menu); return true;
     }
+    if (onFocus)
+    {
+        if (Named(menu, customMenuName) && name && !std::strncmp(name, "custom_map_", 11))
+        {
+            const int row = std::atoi(name + 11);
+            const int idx = modScrollOffset + row;
+            if (row >= 0 && idx >= 0 && idx < int(installedMods.size()))
+            {
+                modSelectedIndex = idx;
+                SyncModsPopupState();
+            }
+            return false;
+        }
+        if ((Named(menu, "levels_zombie") || Named(menu, "settings"))
+            && name && !std::strncmp(name, "ob_cmap_row_", 12))
+        {
+            const int row = std::atoi(name + 12);
+            const int idx = customMapScrollOffset + row;
+            if (row >= 0 && idx >= 0 && idx < int(activeModCustomMaps.size()))
+            {
+                customMapSelectedIndex = idx;
+                if (auto *pm = FindPatchedMapMenu(item->parent))
+                    SyncCustomMapTab(*pm);
+            }
+            return false;
+        }
+        return false;
+    }
     if (!action) return false;
     if (Named(menu, "main_online") && Named(name, customButtonName))
     {
@@ -744,24 +1814,30 @@ bool Directory_HandleMenuEvent(int localClientNum, UiContext *dc, itemDef_s *ite
         if (name && !std::strncmp(name, "custom_map_", 11))
         {
             const int row = std::atoi(name + 11);
-            const size_t index = size_t(customPage) * kCustomRowsPerPage + size_t(row);
-            if (row >= 0 && index < customMaps.size()) LaunchCustomMap(dc, customMaps[index]);
+            const int idx = modScrollOffset + row;
+            if (row >= 0 && idx >= 0 && idx < int(installedMods.size()))
+                ActivateSelectedMod(dc, installedMods[idx]);
             return true;
         }
-        if (Named(name, "custom_page_prev"))
+    }
+    if (Named(menu, "levels_zombie") || Named(menu, "settings"))
+    {
+        if (Named(name, "ob_map_tab_stock"))
         {
-            if (customPage > 0) { --customPage; OpenCustomMaps(dc, false); }
+            SwitchMapSelectTab(dc, item->parent, false);
             return true;
         }
-        if (Named(name, "custom_page_next"))
+        if (Named(name, "ob_map_tab_custom"))
         {
-            const int totalPages = std::max(1, int((customMaps.size() + kCustomRowsPerPage - 1) / kCustomRowsPerPage));
-            if (customPage + 1 < totalPages) { ++customPage; OpenCustomMaps(dc, false); }
+            SwitchMapSelectTab(dc, item->parent, true);
             return true;
         }
-        if (Named(name, "custom_unload_mod"))
+        if (name && !std::strncmp(name, "ob_cmap_row_", 12))
         {
-            LaunchCustomMap(dc, {"", "__UNLOAD__", ""});
+            const int row = std::atoi(name + 12);
+            const int idx = customMapScrollOffset + row;
+            if (row >= 0 && idx >= 0 && idx < int(activeModCustomMaps.size()))
+                LaunchCustomMapFromMapMenu(dc, item->parent, activeModCustomMaps[idx]);
             return true;
         }
     }
@@ -796,6 +1872,164 @@ bool Directory_HandleMenuEvent(int localClientNum, UiContext *dc, itemDef_s *ite
             choosingMap = true;
             Dvar_SetBoolByName("onlinegame", false); Dvar_SetBoolByName("systemlink", false);
             Item_RunScript(0, dc, item, "setDvar menu_parent_3d_tv_name main_online ; setDvar next_menu_name levels_zombie ; open blackout_3d_tv ;");
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Directory_IsHiddenMapTabItem(int, const itemDef_s *item)
+{
+    if (!item || !item->parent || !item->parent->window.name)
+        return false;
+    const char *menuName = item->parent->window.name;
+    if (!Named(menuName, "levels_zombie") && !Named(menuName, "settings"))
+        return false;
+
+    const char *name = item->window.name;
+    if (name && !std::strncmp(name, "ob_map_tab_", 11))
+        return activeModCustomMaps.empty();
+
+    if (name && !std::strncmp(name, "ob_cmap_", 8))
+    {
+        if (activeModCustomMaps.empty() || !customMapsTabActive)
+            return true;
+        if (!std::strncmp(name, "ob_cmap_row_", 12))
+        {
+            const int row = std::atoi(name + 12);
+            const int visibleCount = std::max(0, std::min(kCustomMapVisibleRows, int(activeModCustomMaps.size()) - customMapScrollOffset));
+            return row < 0 || row >= visibleCount;
+        }
+        if (Named(name, "ob_cmap_scroll"))
+            return int(activeModCustomMaps.size()) <= kCustomMapVisibleRows;
+        return false;
+    }
+
+    if (activeModCustomMaps.empty() || !customMapsTabActive)
+        return false;
+
+    // On CUSTOM MAPS tab, keep outer frames, header title, and Back button; hide stock map rows & right panel.
+    const auto &r = item->window.rect;
+    if (r.w >= 500.0f) return false;
+    if (r.y < -155.0f) return false;
+    if (r.y >= 175.0f || Label(item, "@PLATFORM_BACK") || Label(item, "@MENU_BACK")) return false;
+    return true;
+}
+
+bool Directory_HandleZombiesControllerKey(int localClientNum, UiContext *dc, menuDef_t *menu, int key)
+{
+    if (localClientNum || !dc || !menu || !menu->window.name) return false;
+    const char *name = menu->window.name;
+    const bool up = key == K_UPARROW || key == K_DPAD_UP || key == K_APAD_UP;
+    const bool down = key == K_DOWNARROW || key == K_DPAD_DOWN || key == K_APAD_DOWN;
+
+    if (Named(name, customMenuName))
+    {
+        const int cursor = Menu_GetCursorItem(dc->contextIndex, menu);
+        const char *focusedName = (cursor >= 0 && cursor < menu->itemCount) ? menu->items[cursor]->window.name : nullptr;
+        if (key == K_BUTTON_B || key == K_ESCAPE)
+        {
+            Back(dc, customMenuName);
+            return true;
+        }
+        if (key == K_BUTTON_A)
+        {
+            if (Named(focusedName, "directory_back"))
+            {
+                Back(dc, customMenuName);
+                return true;
+            }
+            if (modSelectedIndex >= 0 && modSelectedIndex < int(installedMods.size()))
+            {
+                ActivateSelectedMod(dc, installedMods[modSelectedIndex]);
+                return true;
+            }
+            return false;
+        }
+        if ((up || down) && !installedMods.empty())
+        {
+            const int prevIdx = modSelectedIndex;
+            const int maxIdx = int(installedMods.size()) - 1;
+            if (up)
+                modSelectedIndex = (modSelectedIndex > 0) ? (modSelectedIndex - 1) : maxIdx;
+            else
+                modSelectedIndex = (modSelectedIndex < maxIdx) ? (modSelectedIndex + 1) : 0;
+
+            if (modSelectedIndex != prevIdx)
+            {
+                const int oldScroll = modScrollOffset;
+                SyncModsPopupState();
+                const int targetRow = std::clamp(modSelectedIndex - modScrollOffset, 0, std::min(kModVisibleRows, int(installedMods.size())) - 1);
+                if (modRowItems[targetRow])
+                {
+                    if (oldScroll != modScrollOffset)
+                        Item_RunScript(0, dc, modRowItems[targetRow], va("play uin_navigation_over ; setFocus custom_map_%d ;", targetRow));
+                    else
+                        Item_RunScript(0, dc, modRowItems[targetRow], va("setFocus custom_map_%d ;", targetRow));
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    if ((Named(name, "levels_zombie") || Named(name, "settings")) && !activeModCustomMaps.empty())
+    {
+        if (key == K_BUTTON_LSHLDR && customMapsTabActive)
+        {
+            SwitchMapSelectTab(dc, menu, false);
+            return true;
+        }
+        if (key == K_BUTTON_RSHLDR && !customMapsTabActive)
+        {
+            SwitchMapSelectTab(dc, menu, true);
+            return true;
+        }
+        if (!customMapsTabActive)
+            return false;
+
+        if (key == K_BUTTON_A)
+        {
+            const int cursor = Menu_GetCursorItem(dc->contextIndex, menu);
+            const char *focusedName = (cursor >= 0 && cursor < menu->itemCount) ? menu->items[cursor]->window.name : nullptr;
+            if (Named(focusedName, "ob_map_tab_stock"))
+            {
+                SwitchMapSelectTab(dc, menu, false);
+                return true;
+            }
+            if (Named(focusedName, "ob_map_tab_custom"))
+                return true;
+            if (customMapSelectedIndex >= 0 && customMapSelectedIndex < int(activeModCustomMaps.size()))
+            {
+                LaunchCustomMapFromMapMenu(dc, menu, activeModCustomMaps[customMapSelectedIndex]);
+                return true;
+            }
+            return false;
+        }
+        if (up || down)
+        {
+            auto *pm = FindPatchedMapMenu(menu);
+            const int maxIdx = int(activeModCustomMaps.size()) - 1;
+            const int prevIdx = customMapSelectedIndex;
+            if (up)
+                customMapSelectedIndex = (customMapSelectedIndex > 0) ? (customMapSelectedIndex - 1) : maxIdx;
+            else
+                customMapSelectedIndex = (customMapSelectedIndex < maxIdx) ? (customMapSelectedIndex + 1) : 0;
+
+            if (pm && customMapSelectedIndex != prevIdx)
+            {
+                const int oldScroll = customMapScrollOffset;
+                SyncCustomMapTab(*pm);
+                const int targetRow = std::clamp(customMapSelectedIndex - customMapScrollOffset, 0,
+                    std::min(kCustomMapVisibleRows, int(activeModCustomMaps.size())) - 1);
+                if (pm->rowItems[targetRow])
+                {
+                    if (oldScroll != customMapScrollOffset)
+                        Item_RunScript(0, dc, pm->rowItems[targetRow], va("play uin_navigation_over ; setFocus ob_cmap_row_%d ;", targetRow));
+                    else
+                        Item_RunScript(0, dc, pm->rowItems[targetRow], va("setFocus ob_cmap_row_%d ;", targetRow));
+                }
+            }
             return true;
         }
     }

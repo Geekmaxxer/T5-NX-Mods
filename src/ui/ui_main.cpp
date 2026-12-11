@@ -345,6 +345,56 @@ void __cdecl UI_DrawBuildNumber(int contextIndex)
         0);
 }
 
+void UI_DrawActiveModWatermark(int localClientNum, float alpha)
+{
+    if ( alpha <= 0.001f || localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS )
+        return;
+
+    const char *fsGame = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
+    if ( !*fsGame )
+        return;
+
+    const unsigned int frameToken = frontEndDataOut ? (R_GetFrameCount() + 1u) : 0u;
+    static unsigned int s_lastModWatermarkFrame[MAX_LOCAL_CLIENTS] = {};
+    if ( frameToken && s_lastModWatermarkFrame[localClientNum] == frameToken )
+        return;
+    s_lastModWatermarkFrame[localClientNum] = frameToken;
+
+    const char *modName = fsGame;
+    if ( !I_strnicmp(modName, "mods/", 5) || !I_strnicmp(modName, "mods\\", 5) )
+        modName += 5;
+
+    char label[256];
+    const char *fmt = UI_SafeTranslateString("MENU_MODSWITHMODS");
+    if ( fmt && strcmp(fmt, "MENU_MODSWITHMODS") != 0 && strstr(fmt, "&&1") )
+        I_strncpyz(label, UI_ReplaceConversionString(const_cast<char *>(fmt), modName), sizeof(label));
+    else
+        Com_sprintf(label, sizeof(label), "Mods: %s", modName);
+
+    const uiInfo_s *uiInfo = UI_GetInfo(localClientNum);
+    const int contextIndex = uiInfo ? uiInfo->uiDC.contextIndex : 0;
+    const ScreenPlacement *scrPlace = &scrPlaceView[contextIndex];
+    const float scale = 0.28f;
+    Font_s *font = UI_GetFontHandle(scrPlace, 0, scale);
+    if ( !font )
+        return;
+
+    const int width = UI_TextWidth(label, 0, font, scale);
+    const float color[4] = { 1.0f, 1.0f, 1.0f, 0.85f * alpha };
+    UI_DrawText(
+        scrPlace,
+        label,
+        0x7FFFFFFF,
+        font,
+        -12.0f - (float)width,
+        22.0f,
+        3,
+        1,
+        scale,
+        color,
+        3);
+}
+
 void __cdecl UI_DrawSides(
                 const ScreenPlacement *scrPlace,
                 float x,
@@ -865,6 +915,15 @@ void __cdecl UI_Refresh(int localClientNum)
         UI_BuildFindPlayerList();
         if ( UI_ShouldDrawBuildNumber(localClientNum) )
             UI_DrawBuildNumber(contextIndex);
+        {
+#ifdef KISAK_SP
+            const bool isPregame = (int)UI_GetActiveMenu(localClientNum) == UISP_PREGAME;
+#else
+            const bool isPregame = false;
+#endif
+            if ( Com_IsMenuLevel(nullptr) || Key_IsCatcherActive(localClientNum, 16) || isPregame )
+                UI_DrawActiveModWatermark(localClientNum, 1.0f);
+        }
 #if !defined(KISAK_NX) || defined(KISAK_NX2)
         // Retail SP UI_Refresh (0x004AFFF8) gates the ui_cursor blit on 0x0069AA20, not on
         // the function this MP reconstruction has here. CG_IsShowingZombieMap() is a

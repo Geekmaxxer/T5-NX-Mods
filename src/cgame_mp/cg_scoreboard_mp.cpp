@@ -20,9 +20,9 @@
 #include <bgame/bg_misc.h>
 #include <ui_mp/ui_main_mp.h>
 #include <client/client.h>
+#include <ui/ui_main.h>
 #ifdef KISAK_SP
 #include <qcommon/common.h>
-#include <ui/ui_main.h>
 #endif
 
 const char *sbColumnNames[18] =
@@ -967,6 +967,7 @@ int __cdecl CG_DrawScoreboard(int localClientNum)
     }
     CG_DrawScoreboard_Backdrop(localClientNum, fade);
     CG_DrawScoreboard_ScoresList(localClientNum, fade);
+    UI_DrawActiveModWatermark(localClientNum, fade);
     return 1;
 }
 

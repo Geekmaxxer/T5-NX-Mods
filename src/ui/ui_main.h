@@ -24,6 +24,7 @@ char *__cdecl UI_GetMenuBuffer(char *filename);
 char *__cdecl GetMenuBuffer_LoadObj(char *filename);
 char *__cdecl GetMenuBuffer_FastFile(const char *filename);
 void __cdecl UI_DrawBuildNumber(int contextIndex);
+void UI_DrawActiveModWatermark(int localClientNum, float alpha);
 void __cdecl UI_DrawSides(
                 const ScreenPlacement *scrPlace,
                 float x,

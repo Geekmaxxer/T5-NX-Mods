@@ -84,7 +84,7 @@ unsigned int __cdecl BG_GetWeaponIndex(const WeaponVariantDef *weapVariantDef)
 
 void __cdecl BG_ShutdownWeaponDefFiles()
 {
-    if ( fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string )
+    if ( !useFastFile || !useFastFile->current.enabled )
     {
         BG_ClearWeaponDefInternal();
         BG_FreeWeaponDefStrings();

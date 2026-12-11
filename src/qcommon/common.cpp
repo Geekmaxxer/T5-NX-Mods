@@ -1799,6 +1799,98 @@ void __cdecl Com_RunAutoExec(int localClientNum, int controllerIndex)
     }
 }
 
+static char s_activeConfigFsGame[256] = "";
+
+static const char *Com_BaseConfigFilename()
+{
+#ifdef KISAK_SP
+    return "config.cfg";
+#else
+    return "config_mp.cfg";
+#endif
+}
+
+static void Com_BuildProfileConfigName(const char *fsGame, char *out, size_t outSize)
+{
+    if ( fsGame && *fsGame )
+    {
+        char norm[256];
+        I_strncpyz(norm, fsGame, sizeof(norm));
+        for ( size_t i = 0; norm[i]; ++i )
+        {
+            if ( norm[i] == '\\' )
+                norm[i] = '/';
+        }
+        size_t len = strlen(norm);
+        while ( len > 0 && norm[len - 1] == '/' )
+            norm[--len] = 0;
+        if ( len > 0 )
+        {
+            Com_sprintf(out, outSize, "%s/%s", norm, Com_BaseConfigFilename());
+            return;
+        }
+    }
+    I_strncpyz(out, Com_BaseConfigFilename(), outSize);
+}
+
+static void Com_GetCurrentProfileConfigName(char *out, size_t outSize)
+{
+    const char *fsGame = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
+    Com_BuildProfileConfigName(fsGame, out, outSize);
+}
+
+static bool Com_PlayersFileExists(const char *relPath)
+{
+    if ( !relPath || !*relPath || !fs_homepath || !fs_homepath->current.string || !*fs_homepath->current.string )
+        return false;
+    char osPath[256];
+    FS_BuildOSPath((char *)fs_homepath->current.string, (char *)"players", (char *)relPath, osPath);
+    FILE *f = fopen(osPath, "rb");
+    if ( !f )
+        return false;
+    fclose(f);
+    return true;
+}
+
+static void Com_EnsureModConfigAdopted(const char *fsGame)
+{
+    if ( !fsGame || !*fsGame || !fs_homepath || !fs_homepath->current.string || !*fs_homepath->current.string )
+        return;
+
+    char profileCfg[256];
+    Com_BuildProfileConfigName(fsGame, profileCfg, sizeof(profileCfg));
+
+    char dstPath[256];
+    FS_BuildOSPath((char *)fs_homepath->current.string, (char *)"players", profileCfg, dstPath);
+
+    FILE *existing = fopen(dstPath, "rb");
+    if ( existing )
+    {
+        fclose(existing);
+        return;
+    }
+
+    char srcPath[256];
+    FS_BuildOSPath((char *)fs_homepath->current.string, (char *)"players", (char *)Com_BaseConfigFilename(), srcPath);
+
+    FILE *src = fopen(srcPath, "rb");
+    if ( !src )
+        return;
+
+    FS_CreatePath(dstPath);
+    FILE *dst = fopen(dstPath, "wb");
+    if ( dst )
+    {
+        char buf[8192];
+        size_t n = 0;
+        while ( (n = fread(buf, 1, sizeof(buf), src)) > 0 )
+            fwrite(buf, 1, n, dst);
+        fclose(dst);
+        Com_Printf(16, "Com_EnsureModConfigAdopted: initialized '%s' from unmodded '%s'\n", dstPath, srcPath);
+    }
+    fclose(src);
+}
+
 void __cdecl Com_ExecStartupConfigs(int localClientNum, const char *configFile)
 {
     Cbuf_AddText(localClientNum, "exec " DEFAULT_CFG "\n");
@@ -1815,9 +1907,9 @@ void __cdecl Com_ExecStartupConfigs(int localClientNum, const char *configFile)
     }
 #endif
 
-    if ( configFile )
+    if ( configFile && *configFile )
     {
-        Cbuf_AddText(localClientNum, va("exec %s\n", configFile));
+        Cbuf_AddText(localClientNum, va("exec \"%s\"\n", configFile));
     }
 
     Cbuf_Execute(localClientNum, Com_LocalClient_GetControllerIndex(localClientNum));
@@ -2862,19 +2954,18 @@ void Com_InitDvars()
 
 void __cdecl Com_StartupConfigs(int localClientNum)
 {
+    const char *curFsGame = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
+    I_strncpyz(s_activeConfigFsGame, curFsGame, sizeof(s_activeConfigFsGame));
+    Com_EnsureModConfigAdopted(curFsGame);
+
+    char cfgName[256];
+    Com_BuildProfileConfigName(curFsGame, cfgName, sizeof(cfgName));
+
 #ifdef KISAK_SP
-    // Retail SP (Ghidra 0x0082ce33-0x0082ce40, Com_Init_Try_Block_Function): calls
-    // Com_ExecStartupConfigs(localClientNum, "config.cfg") directly. No validation-gate
-    // call exists in the real sequence -- the call immediately preceding it (FUN_00496de0, still
-    // unnamed in Ghidra) is an unrelated trivial global-array store, not config validation.
-    // CLAIM RE-VERIFIED 2026-08-26 by decompiling 0x00496de0: its entire body is
-    // `(&DAT_0243fc88)[param_1 * 5] = param_2;` -- a one-line store into a 5-dword-stride global
-    // array. The note above is exactly right. Con_Restricted_
-    // ValidateConfig/"config_mp.cfg" has no retail counterpart on the SP boot path.
-    Com_ExecStartupConfigs(localClientNum, "config.cfg");
+    Com_ExecStartupConfigs(localClientNum, cfgName);
 #else
-    if ( Con_Restricted_ValidateConfig("config_mp.cfg") )
-        Com_ExecStartupConfigs(localClientNum, "config_mp.cfg");
+    if ( Com_PlayersFileExists(cfgName) || Con_Restricted_ValidateConfig(cfgName) )
+        Com_ExecStartupConfigs(localClientNum, cfgName);
     else
         Com_ExecStartupConfigs(localClientNum, 0);
 #endif
@@ -3397,6 +3488,15 @@ void Com_ReloadModSession()
     const char *cur = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
     I_strncpyz(targetFsGame, cur, sizeof(targetFsGame));
 
+    if ( com_fullyInitialized && I_stricmp(s_activeConfigFsGame, targetFsGame) != 0 )
+    {
+        char outgoingCfg[256];
+        Com_BuildProfileConfigName(s_activeConfigFsGame, outgoingCfg, sizeof(outgoingCfg));
+        LiveStorage_OfflineStatsFrame();
+        dvar_modifiedFlags &= ~1u;
+        Com_WriteConfigToFile(0, outgoingCfg);
+    }
+
     Com_Printf(16, "Com_ReloadModSession: switching mod to '%s'\n", targetFsGame);
     R_Cinematic_StopPlayback();
     R_Cinematic_StopPlayback_Now();
@@ -3412,6 +3512,20 @@ void Com_ReloadModSession()
     {
         CL_InitRenderer();
         Com_StartHunkUsers();
+    }
+
+    I_strncpyz(s_activeConfigFsGame, targetFsGame, sizeof(s_activeConfigFsGame));
+    Com_EnsureModConfigAdopted(targetFsGame);
+    {
+        char incomingCfg[256];
+        Com_BuildProfileConfigName(targetFsGame, incomingCfg, sizeof(incomingCfg));
+        if ( Com_PlayersFileExists(incomingCfg) )
+        {
+            Cbuf_AddText(0, va("exec \"%s\"\n", incomingCfg));
+            Cbuf_Execute(0, Com_LocalClient_GetControllerIndex(0));
+            if ( I_stricmp(Dvar_GetString("fs_game"), targetFsGame) != 0 )
+                Dvar_SetStringByName("fs_game", targetFsGame);
+        }
     }
 
     if ( s_pendingModLaunchCmd[0] )
@@ -3939,7 +4053,7 @@ unsigned int Com_Frame_Try_Block_Function()
 
 void __cdecl Com_WriteConfiguration(int localClientNum)
 {
-    char configFile[132]; // [esp+0h] [ebp-88h] BYREF
+    char configFile[256];
 
     if ( com_fullyInitialized )
     {
@@ -3947,21 +4061,8 @@ void __cdecl Com_WriteConfiguration(int localClientNum)
         if ( (dvar_modifiedFlags & 1) != 0 )
         {
             dvar_modifiedFlags &= ~1u;
-#ifdef KISAK_SP
-            // Retail SP (Ghidra 0x0082c680, Com_WriteConfiguration): builds the write
-            // target as "<fs_game>/config.cfg" via Dvar_GetString("fs_game"), which
-            // resolves to "/config.cfg" for the unmodded base game (fs_game defaults to
-            // an empty string, so the format leaves a bare leading slash) -- the important
-            // part is it's never "config_mp.cfg", which has no retail counterpart anywhere
-            // in this binary. Using plain "config.cfg" here (no leading slash) since this
-            // reconstruction doesn't otherwise implement fs_game-relative path building on
-            // this write path, and a stray leading slash is not something to introduce.
-            I_strncpyz(configFile, "config.cfg", 128);
-#else
-            I_strncpyz(configFile, "config_mp.cfg", 128);
-#endif
+            Com_GetCurrentProfileConfigName(configFile, sizeof(configFile));
             Com_WriteConfigToFile(localClientNum, configFile);
-            //BLOPS_NULLSUB();
         }
     }
 }

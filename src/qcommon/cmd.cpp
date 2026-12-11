@@ -1,6 +1,7 @@
 #include "cmd.h"
 
 #include <stdlib.h>
+#include <cstdio>
 #include <win32/win_common.h>
 #include <clientscript/cscr_debugger.h>
 #include <clientscript/cscr_main.h>
@@ -1341,13 +1342,53 @@ void __cdecl Cmd_Init()
 #endif
 }
 
+static char Cmd_ExecFromPlayersDir(int localClientNum, int controllerIndex, const char *filename)
+{
+    if ( !filename || !*filename || !fs_homepath || !fs_homepath->current.string || !*fs_homepath->current.string )
+        return 0;
+
+    char osPath[256];
+    FS_BuildOSPath((char *)fs_homepath->current.string, (char *)"players", (char *)filename, osPath);
+    FILE *f = std::fopen(osPath, "rb");
+    if ( !f )
+        return 0;
+
+    if ( std::fseek(f, 0, SEEK_END) != 0 )
+    {
+        std::fclose(f);
+        return 0;
+    }
+    const long size = std::ftell(f);
+    if ( size < 0 )
+    {
+        std::fclose(f);
+        return 0;
+    }
+    std::rewind(f);
+
+    char *text = (char *)malloc((size_t)size + 1);
+    if ( !text )
+    {
+        std::fclose(f);
+        return 0;
+    }
+    const size_t got = size > 0 ? std::fread(text, 1, (size_t)size, f) : 0;
+    text[got] = 0;
+    std::fclose(f);
+
+    Com_Printf(16, "execing players/%s from disk\n", filename);
+    Con_Restricted_ExecuteBuf(localClientNum, controllerIndex, text);
+    free(text);
+    return 1;
+}
+
 void __cdecl Cmd_Exec_f()
 {
     const char *v0; // eax
     const char *v1; // eax
     const char *v2; // eax
     char *pathname; // [esp+Ch] [ebp-ACh]
-    char filename[132]; // [esp+28h] [ebp-90h] BYREF
+    char filename[256]; // [esp+28h] [ebp-90h] BYREF
     bool bAddText; // [esp+B3h] [ebp-5h]
     int localClientNum; // [esp+B4h] [ebp-4h]
 
@@ -1355,14 +1396,20 @@ void __cdecl Cmd_Exec_f()
     {
         bAddText = 0;
         v0 = Cmd_Argv(0);
-        I_strncpyz(filename, v0, 128);
+        I_strncpyz(filename, v0, sizeof(filename));
         if ( !I_strcmp(filename, "exec_addtext") )
             bAddText = 1;
         v1 = Cmd_Argv(1);
-        I_strncpyz(filename, v1, 128);
-        Com_DefaultExtension(filename, 0x80u, ".cfg");
+        I_strncpyz(filename, v1, sizeof(filename));
+        Com_DefaultExtension(filename, sizeof(filename), ".cfg");
         localClientNum = 0;
         pathname = (char *)Com_GetFilenameSubString(filename);
+        const bool isProfileCfg = !I_stricmp(pathname, "config.cfg") || !I_stricmp(pathname, "config_mp.cfg");
+        if ( isProfileCfg )
+        {
+            if ( Cmd_ExecFromPlayersDir(localClientNum, 0, filename) )
+                return;
+        }
         if ( I_stricmp(pathname, "config_mp.cfg") )
         {
 #if defined(KISAK_NX) && !defined(KISAK_SP)
@@ -1371,16 +1418,15 @@ void __cdecl Cmd_Exec_f()
             // the MP main menu sat behind ui_viewer_mp for them. Disk only. MP
             // only: SP's frontend timing (its startup reel's pregame) is left as
             // it was.
-            const bool inFastFile = I_strnicmp(pathname, "devgui", 6) != 0;
+            const bool inFastFile = !isProfileCfg && I_strnicmp(pathname, "devgui", 6) != 0;
 #else
-            const bool inFastFile = true;
+            const bool inFastFile = !isProfileCfg;
 #endif
             if ( (!useFastFile->current.enabled || !inFastFile || !Cmd_ExecFromFastFile(localClientNum, 0, filename))
                 && (!bAddText || !Cmd_ExecFromDiskAddText(localClientNum, 0, filename))
                 && !Cmd_ExecFromDisk(localClientNum, 0, filename) )
             {
-                const bool isDefaultCfg = !I_stricmp(filename, "config.cfg") || !I_stricmp(filename, "config_mp.cfg");
-                if ( !isDefaultCfg || !Cmd_ExecFromDisk(localClientNum, 0, va("players/%s", filename)) )
+                if ( !isProfileCfg || !Cmd_ExecFromDisk(localClientNum, 0, va("players/%s", filename)) )
                 {
                     v2 = Cmd_Argv(1);
                     Com_PrintError(1, "couldn't exec %s\n", v2);

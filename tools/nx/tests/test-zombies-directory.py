@@ -40,6 +40,9 @@ else:
     print('SKIP: frontend.kbz unavailable for shipped Zombies menu checks', flush=True)
 
 code = r'''
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 #include <openblops_directory/directory_engine.h>
 #include <openblops_directory/directory_protocol.h>
 #include <algorithm>
@@ -75,7 +78,7 @@ struct listBoxDef_s {float special=0,elementWidth=0,elementHeight=0;int numColum
 struct editFieldDef_s {int maxChars=0,maxPaintChars=0;};
 struct multiDef_s {int count=0;const char *dvarList[32]{};float dvarValue[32]{};};
 struct focusItemDef_s {union {listBoxDef_s *listBox;editFieldDef_s *editField;multiDef_s *multi;}focusTypeData{};};
-struct textDef_s {const char *text=nullptr;textExp_s *textExpData=nullptr;rectDef_s textRect[1];struct {focusItemDef_s *focusItemDef=nullptr;} textTypeData;int alignment=0,textAlignMode=0;float textalignx=0,textaligny=0,textscale=0;};
+struct textDef_s {const char *text=nullptr;textExp_s *textExpData=nullptr;rectDef_s textRect[1];struct {focusItemDef_s *focusItemDef=nullptr;} textTypeData;int alignment=0,textAlignMode=0,textStyle=0;float textalignx=0,textaligny=0,textscale=0;};
 struct itemDef_s {windowDef_t window;int type=0,dataType=0,ui3dWindowId=0;const char *dvar=nullptr,*dvarTest=nullptr,*enableDvar=nullptr;int dvarFlags=0;ExpressionStatement visibleExp,forecolorAExp;unsigned long long showBits=0,hideBits=0;void *rectExpData=nullptr,*animInfo=nullptr;menuDef_t *parent=nullptr;GenericEventHandler *onEvent=nullptr;struct {textDef_s *textDef=nullptr;}typeData;};
 struct menuDef_t {windowDef_t window;rectDef_s initialRectInfo;int ui3dWindowId=0,fullScreen=0,cursorItem[1]{},openFadingTime=0,closeFadingTime=0,openSlideDirection=0,closeSlideDirection=0,fadeTimeCounter=0,slideTimeCounter=0,itemCount=0;void *onKey=nullptr;GenericEventHandler *onEvent=nullptr;ExpressionStatement visibleExp,rectXExp,rectYExp;unsigned long long showBits=0,hideBits=0;itemDef_s **items=nullptr;};
 struct UiContext {menuDef_t *Menus[600]{};int menuCount=0,contextIndex=0;};
@@ -127,6 +130,7 @@ bool guestConnected=false,splitSelected=false;
 bool CL_IsSplitGuest(int){return guestConnected;}
 bool CL_SplitScreenSessionRequested(){return splitSelected;}
 void CL_SplitScreenResetSession(){++splitResets;}
+bool UI_SplitScreenStartZombieMap(int, const char *){return false;}
 void Com_Printf(int,const char*,...){}
 char *va(const char *f,...){static char b[1024];va_list a;va_start(a,f);vsnprintf(b,sizeof(b),f,a);va_end(a);return b;}
 void Cbuf_AddText(int,const char *s){commands.emplace_back(s);}
@@ -145,6 +149,11 @@ HunkUser **Sys_ListFiles(char *dir,char *ext,char *filter,int *n,int subs){
  ++openLists;return (HunkUser **)list;
 }
 void FS_FreeFileList(const char **list){if(!list)return;--openLists;delete[] list;}
+int FS_ReadFile(const char*,void **buf){if(buf)*buf=nullptr;return -1;}
+void FS_FreeFile(void*){}
+Material *Material_RegisterHandle(const char *n,int){static Material m{"fallback"};m.name=n;return &m;}
+Material *Material_RegisterModIwi(const char *n,const char*){static Material m{"modiwi"};m.name=n;return &m;}
+int Item_SetFocus(int,UiContext*,itemDef_s*,float,float){return 1;}
 struct {struct {bool enabled=true;}current;}fastFile;auto *useFastFile=&fastFile;
 void DB_SyncXAssets(){++syncs;}
 const char *Directory_Status(){return "Ready to join";}
@@ -357,54 +366,76 @@ int main(){
  Directory_MenuOpening(0,dc,&rootMenu);assert(rootMenu.itemCount==6);
  Directory_MenuOpening(0,dc,&rootMenu);assert(rootMenu.itemCount==6);
  {
-  // CUSTOM MAPS sits under SPLIT SCREEN with its own copy of Solo's highlight bar.
+  // MODS sits under SPLIT SCREEN with its own copy of Solo's highlight bar.
   auto *row=find(&rootMenu,"openblops_custom_maps"),*bar=find(&rootMenu,"openblops_custom_maps_hl");
-  assert(row->typeData.textDef->text==std::string("@OPENBLOPS_CUSTOM_MAPS")&&row->window.rect.y==240&&row->window.rect.x==40);
+  assert(row->typeData.textDef->text==std::string("@MENU_MODS_CAPS")&&row->window.rect.y==240&&row->window.rect.x==40);
   assert(bar->window.rect.y==240&&bar->window.style==1&&bar->window.dynamicFlags[0]==0x10000&&soloBar.window.rect.y==200);
   assert(strstr(row->onEvent->next->eventScript->action,"show openblops_custom_maps_hl"));
-  // Mods are folders with mod.ff; home is searched before the game folder.
+  // Mods are listed once per folder (not split per map), with UNMODDED BLACK OPS at row 0.
   vars["fs_homepath"]="H";vars["fs_basepath"]="B";vars["fs_game"]="mods/zm_mod";
   auto dir=[](std::string path){for(auto &c:path)if(c=='/')c=char(92);return path;}; // engine paths use backslashes
-  fsDirs[dir("H/mods")]={"zm_mod/","nomod/","notes.txt"};
-  fsDirs[dir("H/mods/zm_mod")]={"mod.ff","zombie_custom.ff","zombie_custom_load.ff","mp_x.ff","en_zombie_custom.ff","zombie_theater_patch_override.ff","readme.txt"};
+  fsDirs[dir("H/mods")]={"zm_mod/","nomod/","overhaul/","notes.txt"};
+  fsDirs[dir("H/mods/zm_mod")]={"mod.ff","zombie_custom.ff","zombie_custom2.ff","zombie_custom_load.ff","mp_x.ff","en_zombie_custom.ff","zombie_theater_patch_override.ff","readme.txt"};
   fsDirs[dir("H/mods/nomod")]={"zombie_lost.ff"};
+  fsDirs[dir("H/mods/overhaul")]={"mod.kbz","zombie_theater_patch_override.kbz"};
   fsDirs[dir("B/mods")]={"zm_mod/","third/"};fsDirs[dir("B/mods/third")]={"MOD.FF","zombie_third.ff"};
   fsDirs[dir("B/mods/zm_mod")]={"mod.ff","zombie_shadowed.ff"};
   const int menus=dc->menuCount;
   press(row);auto *custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
-  assert(custom&&focused==custom&&dc->menuCount==menus+1&&!openLists);
-  assert(find(custom,"custom_map_0")->typeData.textDef->text==std::string("third  -  zombie_third"));
-  assert(find(custom,"custom_map_1")->typeData.textDef->text==std::string("zm_mod  -  zombie_custom"));
-  for(int i=0;i<custom->itemCount;++i)assert(!custom->items[i]->window.name||strcmp(custom->items[i]->window.name,"custom_map_2"));
-  assert(strstr(custom->onEvent->eventScript->action,"setFocus custom_map_0"));
-  // The running mod's map starts like Solo; another mod is loaded first.
-  vars["onlinegame"]=vars["systemlink"]="1";press(find(custom,"custom_map_1"));
-  assert(commands.back().find("devmap zombie_custom")!=std::string::npos&&vars["g_gametype"]=="zom"&&vars["onlinegame"]=="0"&&vars["systemlink"]=="0");
+  assert(custom&&focused==custom&&dc->menuCount==menus+1&&!openLists&&!custom->fullScreen);
+  assert(find(custom,"custom_map_0")->typeData.textDef->text==std::string("MENU_UNLOAD_MODS_CAPS"));
+  assert(find(custom,"custom_map_1")->typeData.textDef->text==std::string("overhaul"));
+  assert(find(custom,"custom_map_2")->typeData.textDef->text==std::string("third"));
+  assert(find(custom,"custom_map_3")->typeData.textDef->text==std::string("zm_mod"));
+  for(int i=0;i<custom->itemCount;++i)assert(!custom->items[i]->window.name||strcmp(custom->items[i]->window.name,"custom_map_4"));
+  assert(strstr(custom->onEvent->eventScript->action,"setFocus custom_map_3")); // active mod focused initially
+  // Selecting any mod loads it (sets fs_game + vid_restart) and stays in menus (no queued map launch).
+  press(find(custom,"custom_map_2"));
+  assert(vars["fs_game"]=="mods/third"&&commands.back()==std::string("vid_restart")+char(10)&&queuedLaunch.empty()&&syncs==1);
+  // Selecting UNMODDED BLACK OPS unloads fs_game back to vanilla without launching a map.
   press(row);custom=Menus_FindByName(dc,"openblops_custom_maps_menu");assert(dc->menuCount==menus+1);
-  press(find(custom,"custom_map_0"));assert(vars["fs_game"]=="mods/third"&&commands.back()==std::string("vid_restart")+char(10)&&syncs==1&&queuedLaunch.find("devmap zombie_third")!=std::string::npos);
-  press(find(custom,"custom_unload_mod"));assert(vars["fs_game"].empty()&&commands.back()==std::string("vid_restart")+char(10)&&queuedLaunch.empty());
-  press(find(custom,"directory_back"));assert(!focused);
-  // KBZ-only, legacy zone/Common overhaul mods, and multi-page (>9) pagination.
+  press(find(custom,"custom_map_0"));
+  assert(vars["fs_game"].empty()&&commands.back()==std::string("vid_restart")+char(10)&&queuedLaunch.empty()&&syncs==2);
+  // Controller D-pad navigation & >14 scrollable list check.
   fsDirs.clear();
-  std::vector<std::string> pageMods={"kbz_overhaul/","legacy_mod/"};
-  for(int m=0;m<10;++m)pageMods.push_back("mapmod_"+std::to_string(m)+"/");
-  fsDirs[dir("H/mods")]=pageMods;
-  fsDirs[dir("H/mods/kbz_overhaul")]={"mod.kbz"};
-  fsDirs[dir("H/mods/legacy_mod/zone/Common")]={"zombie_pentagon_patch.kbz"};
-  for(int m=0;m<10;++m){
-   std::string mn="mapmod_"+std::to_string(m);
-   fsDirs[dir("H/mods/"+mn)]={"mod.kbz","zombie_m"+std::to_string(m)+".kbz"};
-  }
+  std::vector<std::string> manyMods={"alpha/","beta/"};
+  for(int m=0;m<16;++m)manyMods.push_back("mod_"+std::to_string(m)+"/");
+  fsDirs[dir("H/mods")]=manyMods;
+  fsDirs[dir("H/mods/alpha")]={"mod.kbz"};fsDirs[dir("H/mods/beta")]={"mod.kbz"};
+  for(int m=0;m<16;++m)fsDirs[dir("H/mods/mod_"+std::to_string(m))]={"mod.kbz"};
   press(row);custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
-  assert(find(custom,"custom_page_next")&&find(custom,"custom_map_0"));
-  press(find(custom,"custom_page_next"));custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
-  assert(find(custom,"custom_map_0")&&find(custom,"custom_map_2"));
-  assert(find(custom,"custom_map_0")->typeData.textDef->text==std::string("mapmod_7  -  zombie_m7")||find(custom,"custom_map_2")->typeData.textDef->text==std::string("mapmod_9  -  zombie_m9"));
-  press(find(custom,"custom_page_prev"));custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
-  press(find(custom,"custom_map_0"));assert(vars["fs_game"]=="mods/kbz_overhaul"&&queuedLaunch.empty());
-  // No mods: a notice and BACK; a reloaded menu list gets the menu again.
-  fsDirs.clear();dc->menuCount=menus;press(row);custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
-  assert(custom&&dc->menuCount==menus+1&&find(custom,"custom_maps_notice")&&strstr(custom->onEvent->eventScript->action,"setFocus directory_back"));
+  assert(find(custom,"mods_scroll_indicator")->typeData.textDef->text[0]!=0);
+  for(int s=0;s<16;++s)assert(Directory_HandleControllerKey(0,dc,custom,K_DPAD_DOWN));
+  assert(Directory_HandleControllerKey(0,dc,custom,K_BUTTON_B)&&!focused);
+  // CUSTOM MAPS tab appears on levels_zombie and settings ONLY when loaded mod has non-stock maps.
+  menuDef_t soloPicker=picker;soloPicker.window.name="levels_zombie";
+  menuDef_t privSettings;privSettings.window.name="settings";
+  itemDef_s stockItem=text,stockTitle=text;stockTitle.type=stockTitle.dataType=1;stockTitle.window.rect=stockTitle.window.rectClient={-269,-186,200,20,2,2};
+  stockItem.parent=&soloPicker;stockItem.window.name="stock_map_0";stockItem.window.rect=stockItem.window.rectClient={-270,-125,200,17,2,2};
+  stockTitle.parent=&soloPicker;itemDef_s *spItems[]={&stockTitle,&stockItem};soloPicker.items=spItems;soloPicker.itemCount=2;
+  itemDef_s privItem=stockItem,privTitle=stockTitle;privItem.parent=&privSettings;privTitle.parent=&privSettings;
+  itemDef_s *psItems[]={&privTitle,&privItem};privSettings.items=psItems;privSettings.itemCount=2;
+  fsDirs.clear();
+  fsDirs[dir("H/mods/mindshare")]={"mod.kbz","zombie_moon.kbz","zombie_marduk.kbz"};
+  fsDirs[dir("H/mods/reawakened")]={"mod.kbz","zombie_theater_patch_override.kbz"};
+  vars["fs_game"]="mods/reawakened";
+  Directory_MenuOpening(0,dc,&soloPicker);
+  assert(!Directory_IsHiddenMapTabItem(0,&stockItem)); // no custom maps -> stock menu untouched
+  vars["fs_game"]="mods/mindshare";
+  Directory_MenuOpening(0,dc,&soloPicker);Directory_MenuOpening(0,dc,&privSettings);
+  assert(find(&soloPicker,"ob_map_tab_custom")&&find(&privSettings,"ob_map_tab_custom"));
+  assert(find(&soloPicker,"ob_cmap_row_0")->typeData.textDef->text==std::string("MARDUK"));
+  assert(activeModCustomMaps.size()==1&&Directory_IsHiddenMapTabItem(0,find(&soloPicker,"ob_cmap_row_1"))); // zombie_moon excluded as stock
+  assert(!Directory_IsHiddenMapTabItem(0,&stockItem)&&Directory_IsHiddenMapTabItem(0,find(&soloPicker,"ob_cmap_row_0")));
+  assert(Directory_HandleControllerKey(0,dc,&soloPicker,K_BUTTON_RSHLDR));
+  assert(Directory_IsHiddenMapTabItem(0,&stockItem)&&!Directory_IsHiddenMapTabItem(0,find(&soloPicker,"ob_cmap_row_0")));
+  press(find(&privSettings,"ob_map_tab_custom"));press(find(&privSettings,"ob_cmap_row_0"));
+  assert(vars["ui_mapname"]=="zombie_marduk"&&vars["ui_load_level"]=="zombie_marduk");
+  assert(Directory_HandleControllerKey(0,dc,&soloPicker,K_BUTTON_A));
+  assert(commands.back().find("map zombie_marduk")!=std::string::npos);
+  // No mods: still opens with UNMODDED BLACK OPS at row 0 and Back button.
+  fsDirs.clear();vars["fs_game"]="";dc->menuCount=menus;press(row);custom=Menus_FindByName(dc,"openblops_custom_maps_menu");
+  assert(custom&&dc->menuCount==menus+1&&find(custom,"custom_map_0")&&strstr(custom->onEvent->eventScript->action,"setFocus custom_map_0"));
   lifecycle(custom,"onESC");assert(!focused);
  }
  vars["bo1_directory_publish"]="1";startingHost=true;runningHostMap="zombie_theater";

@@ -12,6 +12,7 @@
 #include <xanim/xmodel.h>
 #include <cgame/cg_drawtools.h>
 #include "r_image.h"
+#include "r_image_load_obj.h"
 #include "rb_state.h"
 #include <universal/com_files.h>
 #include <algorithm>
@@ -1989,5 +1990,86 @@ GfxImage *__cdecl Material_GetTexture(Material *handle, int index)
         __debugbreak();
     }
     return handle->textureTable[index].u.image;
+}
+
+Material *Material_RegisterModIwi(const char *imageName, const char *templateMtlName)
+{
+    if ( !imageName || !*imageName )
+        return nullptr;
+
+    Material *existing = DB_FindXAssetHeader(ASSET_TYPE_MATERIAL, const_cast<char *>(imageName), 0, -1).material;
+    if ( existing && !Material_IsDefault(existing) )
+        return existing;
+
+    const char *dupName = va("$modiwi_%s", imageName);
+    unsigned __int16 hashIndex = 0;
+    bool exists = false;
+    Material_GetHashIndex(dupName, &hashIndex, &exists);
+    if ( exists )
+    {
+        Material *cached = rg.materialHashTable[hashIndex];
+        if ( cached && cached->textureTable && cached->textureCount >= 1
+            && cached->textureTable[0].u.image && cached->textureTable[0].u.image->texture.basemap )
+        {
+            return cached;
+        }
+    }
+
+    int iwiHandle = 0;
+    const int iwiLen = FS_FOpenFileRead(va("images/%s.iwi", imageName), &iwiHandle);
+    if ( iwiHandle )
+        FS_FCloseFile(iwiHandle);
+    if ( iwiLen <= 0 || !iwiHandle )
+        return nullptr;
+
+    GfxImage *img = Image_FindExisting_LoadObj(imageName);
+    if ( !img )
+        img = Image_Load(const_cast<char *>(imageName), 0, 0);
+    else if ( !img->texture.basemap )
+        Image_LoadFromFile(img, 1);
+
+    if ( !img || !img->texture.basemap )
+        return nullptr;
+
+    Material *tpl = nullptr;
+    const char *candidates[3] = { templateMtlName, "playlist_coop_zombie", "menu_sp_lobby_frame_outer_ingame" };
+    for ( const char *candidate : candidates )
+    {
+        if ( !candidate || !*candidate )
+            continue;
+        Material *m = Material_RegisterHandle(candidate, 7);
+        if ( m && !Material_IsDefault(m) && m->textureCount >= 1 && m->textureTable )
+        {
+            tpl = m;
+            break;
+        }
+    }
+    if ( !tpl )
+    {
+        Material *whiteMtl = Material_RegisterHandle("white", 7);
+        if ( whiteMtl && whiteMtl->textureCount >= 1 && whiteMtl->textureTable )
+            tpl = whiteMtl;
+    }
+    if ( !tpl )
+        return nullptr;
+
+    if ( exists )
+    {
+        Material *cached = rg.materialHashTable[hashIndex];
+        if ( cached && cached->textureTable && cached->textureCount >= 1 )
+        {
+            cached->textureTable[0].u.image = img;
+            return cached;
+        }
+        return nullptr;
+    }
+
+    Material *dup = Material_Duplicate(tpl, const_cast<char *>(dupName));
+    if ( !dup || !dup->textureTable || dup->textureCount < 1 )
+        return nullptr;
+
+    dup->textureTable[0].u.image = img;
+    Com_Printf(8, "Material_RegisterModIwi: bound images/%s.iwi\n", imageName);
+    return dup;
 }
 
