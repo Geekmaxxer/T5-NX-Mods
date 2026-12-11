@@ -32,6 +32,8 @@ const dvar_t *perk_fireproof;
 const dvar_t *perk_armorPiercing;
 const dvar_t *perk_dogsAttackGhost;
 const dvar_t *perk_blackbirdShowsGpsJammer;
+const dvar_t *perk_weapRateEnhanced;
+const dvar_t *perk_fastOffhandRate;
 
 
 const char *bg_perkNames[52] =
@@ -109,7 +111,13 @@ const char *bg_spPerkNames[BG_SP_PERK_COUNT] =
   "specialty_extraammo",
   "specialty_endurance",
   "specialty_deadshot",
-  "specialty_additionalprimaryweapon"
+  "specialty_additionalprimaryweapon",
+  "specialty_fastswitch",
+  "specialty_stockpile",
+  "specialty_fastads",
+  "specialty_fastoffhand",
+  "specialty_fastsprintrecovery",
+  "specialty_fastmelee"
 };
 #endif
 
@@ -122,6 +130,15 @@ unsigned int __cdecl BG_GetPerkIndexForName(const char *perkName)
         return BG_SP_PERK_COUNT;
     for ( idx = 0; idx < BG_SP_PERK_COUNT && I_stricmp(perkName, bg_spPerkNames[idx]); ++idx )
         ;
+    if ( idx == BG_SP_PERK_COUNT )
+    {
+        if ( !I_stricmp(perkName, "specialty_fastweaponswitch") )
+            return 15;
+        if ( !I_stricmp(perkName, "specialty_sprintrecovery") )
+            return 19;
+        if ( !I_stricmp(perkName, "specialty_fastmeleerecovery") )
+            return 20;
+    }
 #else
     if ( !perkName )
         return 52;
@@ -370,5 +387,19 @@ void __cdecl Perks_RegisterDvars()
                                                                      1,
                                                                      0x80u,
                                                                      "Set to true if the blackbird should show players with 'specialty_gpsjammer'");
+    perk_weapRateEnhanced = _Dvar_RegisterInt(
+                                              "perk_weapRateEnhanced",
+                                              0,
+                                              0,
+                                              1,
+                                              0,
+                                              "Double tap fires 2x bullets per shot in Zombies");
+    perk_fastOffhandRate = _Dvar_RegisterFloat(
+                                             "perk_fastOffhandRate",
+                                             0.5f,
+                                             0.01f,
+                                             1.0f,
+                                             0,
+                                             "Offhand speed multiplier for specialty_fastoffhand");
 }
 

@@ -3413,6 +3413,12 @@ void __cdecl UI_OpenMenu_f()
     const char *v0; // eax
     uiInfo_s *uiInfo; // [esp+8h] [ebp-4h]
 
+    const char *mapname = Dvar_GetString("sv_mapname");
+    if ( Dvar_GetBool("cl_ingame") && mapname && *mapname
+        && I_stricmp(mapname, "frontend") != 0 && !Com_IsMenuLevel(mapname) )
+    {
+        return;
+    }
     uiInfo = UI_GetInfo(0);
     v0 = Cmd_Argv(1);
     Menus_OpenByName(0, &uiInfo->uiDC, v0);

@@ -271,7 +271,14 @@ double __cdecl BG_CalculateWeaponMovement_GetSprintLerp(const weaponState_t *ws,
         v5 = 1.0f;
     }
     fFrac = v5;
-#ifndef KISAK_SP
+#ifdef KISAK_SP
+    if ( BG_HasSPPerk(ws->ps->perks, 19)
+        && ws->ps->weaponstate == WEAPON_SPRINT_DROP
+        && perk_sprintRecoveryMultiplier->current.value != 0.0f )
+    {
+        return (float)(v5 * perk_sprintRecoveryMultiplier->current.value);
+    }
+#else
     if ( (ws->ps->perks[1] & 0x4000) != 0
         && ws->ps->weaponstate == 29
         && perk_sprintRecoveryMultiplier->current.value != 0.0 )

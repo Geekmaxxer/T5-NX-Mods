@@ -2668,6 +2668,7 @@ void Com_InitDvars()
     arcademode = _Dvar_RegisterBool("arcademode", 0, 0x100u, "Current game is an arcade mode game");
     zombiemode = _Dvar_RegisterBool("zombiemode", 0, 0x40u, "Current game is an zombie game");
     legacy_zombiemode = _Dvar_RegisterBool("legacy_zombiemode", 0, 0x40u, "Current game is a legacy zombie game");
+    _Dvar_RegisterString("gm_version", (char *)"1.4.0", 0x40u, "GameMod compatibility version");
 #ifdef KISAK_SP
     // The zombie patch scripts place Mule Kick on every map but remove it
     // unless scr_zm_extra_perk_<map> or scr_zm_extra_perk_all is set

@@ -8860,7 +8860,7 @@ void __cdecl BG_SetPerk(unsigned int *perks, unsigned int perkIndex)
         __debugbreak();
     }
 #ifdef KISAK_SP
-    *perks |= BG_GetSPPerkMask(perkIndex);
+    BG_SetSPPerk(perks, perkIndex);
 #else
     if ( perkIndex >= 0x34
         && !Assert_MyHandler(
@@ -9041,7 +9041,7 @@ void __cdecl BG_UnsetPerk(unsigned int *perks, unsigned int perkIndex)
         __debugbreak();
     }
 #ifdef KISAK_SP
-    *perks &= ~BG_GetSPPerkMask(perkIndex);
+    BG_UnsetSPPerk(perks, perkIndex);
 #else
     if ( perkIndex >= 0x34
         && !Assert_MyHandler(

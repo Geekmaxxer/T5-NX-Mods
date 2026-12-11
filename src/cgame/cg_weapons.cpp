@@ -288,6 +288,34 @@ void __cdecl StartWeaponAnim(
         else
             rate = rate / perk_weapRateMultiplier->current.value;
     }
+    else if (BG_CanFastSwitch(weapDef, cgameGlob->predictedPlayerState.weaponstate)
+        && BG_HasSPPerk(cgameGlob->predictedPlayerState.perks, 15))
+    {
+        if (perk_weapSwitchMultiplier->current.value > 0.0f)
+            rate = rate / perk_weapSwitchMultiplier->current.value;
+    }
+    else if ((cgameGlob->predictedPlayerState.weaponstate >= WEAPON_OFFHAND_INIT
+        && cgameGlob->predictedPlayerState.weaponstate <= WEAPON_OFFHAND_END)
+        && BG_HasSPPerk(cgameGlob->predictedPlayerState.perks, 18))
+    {
+        if (perk_fastOffhandRate && perk_fastOffhandRate->current.value > 0.0f)
+            rate = rate / perk_fastOffhandRate->current.value;
+    }
+    else if (cgameGlob->predictedPlayerState.weaponstate == WEAPON_SPRINT_DROP
+        && BG_HasSPPerk(cgameGlob->predictedPlayerState.perks, 19))
+    {
+        if (perk_sprintRecoveryMultiplier->current.value == 0.0f)
+            rate = 1000.0f;
+        else
+            rate = rate / perk_sprintRecoveryMultiplier->current.value;
+    }
+    else if ((cgameGlob->predictedPlayerState.weaponstate >= WEAPON_MELEE_INIT
+        && cgameGlob->predictedPlayerState.weaponstate <= WEAPON_MELEE_END)
+        && BG_HasSPPerk(cgameGlob->predictedPlayerState.perks, 20))
+    {
+        if (perk_weapMeleeMultiplier->current.value > 0.0f)
+            rate = rate / perk_weapMeleeMultiplier->current.value;
+    }
 #else
     if ( (cgameGlob->predictedPlayerState.weaponstate == 10
          || cgameGlob->predictedPlayerState.weaponstate == 12
@@ -5444,6 +5472,13 @@ LABEL_94:
                 shotCount = 1;
                 range = sv_bullet_range->current.value;
             }
+#ifdef KISAK_SP
+            if ( zombiemode && zombiemode->current.enabled && perk_weapRateEnhanced && perk_weapRateEnhanced->current.integer
+                && isPlayer && BG_HasSPPerk(ps->perks, 10) )
+            {
+                shotCount *= 2;
+            }
+#endif
             v41.origStart[0] = origin[0];
             v41.origStart[1] = origin[1];
             v41.origStart[2] = origin[2];

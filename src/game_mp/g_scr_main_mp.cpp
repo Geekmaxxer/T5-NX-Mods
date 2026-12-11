@@ -13815,6 +13815,12 @@ void GScr_OpenFile()
     {
         filename = Scr_GetString(0, SCRIPTINSTANCE_SERVER);
         mode = Scr_GetString(1u, SCRIPTINSTANCE_SERVER);
+        if ( strstr(filename, "..") )
+        {
+            Com_Printf(24, "OpenFile failed. Relative paths are not allowed!\n");
+            Scr_AddInt(-1, SCRIPTINSTANCE_SERVER);
+            return;
+        }
         for (filenum = 0; filenum < 1; ++filenum)
         {
             if (!level.openScriptIOFileHandles[filenum])
@@ -21736,12 +21742,12 @@ BuiltinFunctionDef functions[] =
   { "setvotetime", GScr_SetVoteTime, 0 },
   { "setvoteyescount", GScr_SetVoteYesCount, 0 },
   { "setvotenocount", GScr_SetVoteNoCount, 0 },
-  { "openfile", GScr_OpenFile, 1 },
-  { "closefile", GScr_CloseFile, 1 },
-  { "fprintln", GScr_FPrintln, 1 },
-  { "fprintfields", GScr_FPrintFields, 1 },
-  { "freadln", GScr_FReadLn, 1 },
-  { "fgetarg", GScr_FGetArg, 1 },
+  { "openfile", GScr_OpenFile, 0 },
+  { "closefile", GScr_CloseFile, 0 },
+  { "fprintln", GScr_FPrintln, 0 },
+  { "fprintfields", GScr_FPrintFields, 0 },
+  { "freadln", GScr_FReadLn, 0 },
+  { "fgetarg", GScr_FGetArg, 0 },
   { "execdevgui", GScr_ExecDevgui, 1 },
   { "reportmtu", FUNCTION_NULLSUB, 0 },
   { "pcserverupdateplaylist", GScr_PCServerUpdatePlaylist, 0 },

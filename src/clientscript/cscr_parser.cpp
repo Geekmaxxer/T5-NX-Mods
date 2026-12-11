@@ -2055,6 +2055,13 @@ void __cdecl RuntimeError(
             abort_on_error = 0;
 #endif
         RuntimeErrorInternal(inst, abort_on_error ? 24 : 6, codePos, index, msg);
+        static const dvar_t *scr_suppressErrors = _Dvar_RegisterBool(
+            "scr_suppressErrors",
+            0,
+            0,
+            "Log script runtime errors without dropping the game");
+        if (abort_on_error && scr_suppressErrors && scr_suppressErrors->current.enabled)
+            return;
         if (abort_on_error)
         {
         error:

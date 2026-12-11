@@ -380,6 +380,14 @@ void __cdecl Bullet_Fire(
         range = sv_bullet_range->current.value;
     }
 #ifdef KISAK_SP
+    if ( zombiemode && zombiemode->current.enabled && perk_weapRateEnhanced && perk_weapRateEnhanced->current.integer
+        && attacker && attacker->s.eType == 1 && attacker->client
+        && BG_HasSPPerk(attacker->client->ps.perks, 10) )
+    {
+        shotCount *= 2;
+    }
+#endif
+#ifdef KISAK_SP
     // Retail SP 0x004625C0: the shooter's own lean box is not solid to its shots.
     gentity_s *leanEntity = attacker->client ? attacker->client->leanEntity : nullptr;
     int leanContents = 0;

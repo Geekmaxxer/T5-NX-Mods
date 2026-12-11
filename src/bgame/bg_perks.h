@@ -38,9 +38,16 @@ extern const dvar_t *perk_fireproof;
 extern const dvar_t *perk_armorPiercing;
 extern const dvar_t *perk_dogsAttackGhost;
 extern const dvar_t *perk_blackbirdShowsGpsJammer;
+extern const dvar_t *perk_weapRateEnhanced;
+extern const dvar_t *perk_fastOffhandRate;
 
 #ifdef KISAK_SP
-enum { BG_SP_PERK_COUNT = 15 };
+enum { BG_SP_PERK_COUNT = 21 };
+
+inline unsigned int __cdecl BG_GetSPPerkWord(unsigned int perkIndex)
+{
+    return (perkIndex < 15u) ? 0u : 1u;
+}
 
 inline unsigned int __cdecl BG_GetSPPerkMask(unsigned int perkIndex)
 {
@@ -55,12 +62,24 @@ inline unsigned int __cdecl BG_GetSPPerkMask(unsigned int perkIndex)
     {
         __debugbreak();
     }
-    return 3u << (2 * perkIndex);
+    if (perkIndex < 15u)
+        return 3u << (2u * perkIndex);
+    return 1u << (24u + (perkIndex - 15u));
 }
 
 inline bool __cdecl BG_HasSPPerk(const unsigned int *perks, unsigned int perkIndex)
 {
-    return (*perks & BG_GetSPPerkMask(perkIndex)) != 0;
+    return (perks[BG_GetSPPerkWord(perkIndex)] & BG_GetSPPerkMask(perkIndex)) != 0;
+}
+
+inline void __cdecl BG_SetSPPerk(unsigned int *perks, unsigned int perkIndex)
+{
+    perks[BG_GetSPPerkWord(perkIndex)] |= BG_GetSPPerkMask(perkIndex);
+}
+
+inline void __cdecl BG_UnsetSPPerk(unsigned int *perks, unsigned int perkIndex)
+{
+    perks[BG_GetSPPerkWord(perkIndex)] &= ~BG_GetSPPerkMask(perkIndex);
 }
 #endif
 
