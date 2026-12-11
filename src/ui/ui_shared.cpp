@@ -7809,16 +7809,20 @@ double __cdecl Item_ListBox_ThumbPosition(int localClientNum, int contextIndex, 
 
 void __cdecl Scroll_ListBox_AutoFunc(int localClientNum, UiContext *dc, void *p)
 {
-    if ( dc->realTime > *(unsigned int *)p )
+    // the decompiled code read the item at 32-bit word 6, i.e. byte 48 on 64-bit: past the struct,
+    // a NULL item and a crash when a list scrolled by itself (holding a scroll arrow, Create a Class)
+    scrollInfo_s *si = (scrollInfo_s *)p;
+    if ( dc->realTime > (unsigned int)si->nextScrollTime )
     {
-        Item_ListBox_HandleKey(0, dc, *((itemDef_s **)p + 6), *((unsigned int *)p + 3), 1, 0);
-        *(unsigned int *)p = *((unsigned int *)p + 2) + dc->realTime;
+        if ( si->item )
+            Item_ListBox_HandleKey(0, dc, si->item, si->scrollKey, 1, 0);
+        si->nextScrollTime = si->adjustValue + dc->realTime;
     }
-    if ( dc->realTime > *((unsigned int *)p + 1) )
+    if ( dc->realTime > (unsigned int)si->nextAdjustTime )
     {
-        *((unsigned int *)p + 1) = dc->realTime + 150;
-        if ( *((int *)p + 2) > 20 )
-            *((unsigned int *)p + 2) -= 40;
+        si->nextAdjustTime = dc->realTime + 150;
+        if ( si->adjustValue > 20 )
+            si->adjustValue -= 40;
     }
 }
 
@@ -7916,7 +7920,9 @@ void __cdecl Scroll_ListBox_ThumbFunc(int localClientNum, UiContext *dc, scrollI
 
 void __cdecl Scroll_Slider_ThumbFunc(int localClientNum, UiContext *dc, itemDef_s **p)
 {
-    Scroll_Slider_SetThumbPos(dc, p[6]);
+    // p is the scrollInfo_s; p[6] was its item at the x86 offset (24),
+    // on 64-bit it read past the struct and dragging a slider crashed
+    Scroll_Slider_SetThumbPos(dc, reinterpret_cast<scrollInfo_s *>(p)->item);
 }
 
 void __cdecl Scroll_Slider_SetThumbPos(UiContext *dc, itemDef_s *item)

@@ -12,8 +12,14 @@
 #include <ui/ui_shared.h>
 #include <ui/ui_utils.h>
 #include <ui_mp/ui_main_mp.h>
+#include <database/db_registry.h>
+#include <universal/com_files.h>
+#include <win32/win_common.h>
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <list>
 #include <string>
@@ -24,6 +30,9 @@ namespace
 constexpr const char *browserName = "server_browser_unranked";
 constexpr const char *hostName = "openblops_zombie_host";
 constexpr const char *passwordName = "join_password_popmenu";
+constexpr const char *customMenuName = "openblops_custom_maps_menu";   // also in directory_engine.cpp
+constexpr const char *customButtonName = "openblops_custom_maps";
+constexpr const char *customHighlightName = "openblops_custom_maps_hl";
 bool choosingMap = false, configuringHost = false, startingHost = false;
 std::string selectedMap = "zombie_theater", runningHostMap;
 char mapCaption[128] = "", hostNotice[192] = "";
@@ -241,6 +250,7 @@ void Back(UiContext *dc, const char *name)
     Menus_CloseByName(0, dc, name);
 }
 
+void AddCustomMapsRow(menuDef_t *menu, std::list<Item> &owned, std::vector<itemDef_s *> &items);
 void PatchEntry(menuDef_t *menu)
 {
     const bool root = Named(menu->window.name, "main_online");
@@ -278,7 +288,194 @@ void PatchEntry(menuDef_t *menu)
         part.text.textExpData = nullptr;
         copy.items.push_back(&part.item);
     }
+    if (root)
+        AddCustomMapsRow(menu, copy.owned, copy.items);
     menu->items = copy.items.data(); menu->itemCount = int(copy.items.size());
+}
+
+// --- CUSTOM MAPS: the maps that mods ship ------------------------------------
+struct CustomMap { std::string mod, map, label; };
+std::vector<CustomMap> customMaps;
+Menu customMenu;
+std::list<std::string> customNames;   // item names must outlive va()'s rotating buffers
+
+// A CUSTOM MAPS row under Solo (online_button2) and SPLIT SCREEN on main_online.
+void AddCustomMapsRow(menuDef_t *menu, std::list<Item> &owned, std::vector<itemDef_s *> &items)
+{
+    const itemDef_s *solo = nullptr;
+    for (int i = 0; i < menu->itemCount; ++i)
+        if (menu->items[i]->type == 3 && Named(menu->items[i]->window.name, "online_button2")
+            && menu->items[i]->typeData.textDef) { solo = menu->items[i]; break; }
+    if (!solo) return;
+    // The stock rows light up through separate items (a bar behind the text)
+    // shown by a ui_highlight expression this row has no value for. Copy the bar
+    // behind Solo down to this row, and show it from this row's own focus events.
+    const float soloY = solo->window.rect.y, soloH = solo->window.rect.h;
+    // Go under the last row built from Solo: SPLIT SCREEN (ui_splitscreen.cpp)
+    // already takes the slot right under it when that feature is built in.
+    float lastY = soloY;
+    for (int i = 0; i < menu->itemCount; ++i)
+    {
+        const auto &w = menu->items[i]->window;
+        if (menu->items[i]->type == 3 && w.rect.x == solo->window.rect.x && w.rect.w == solo->window.rect.w
+            && w.rect.h == soloH && w.rect.y > lastY)
+            lastY = w.rect.y;
+    }
+    const float offset = lastY + soloH - soloY;
+    const itemDef_s *bar = nullptr;
+    for (int i = 0; i < menu->itemCount && !bar; ++i)
+    {
+        const itemDef_s *it = menu->items[i];
+        const auto &w = it->window;
+        const bool sameRow = std::fabs(w.rect.y - soloY) < soloH * 0.5f && std::fabs(w.rect.h - soloH) < soloH;
+        if (it != solo && sameRow && (w.background || w.style == 1) && !Item_IsTextDefType(it))
+            bar = it;
+    }
+    if (bar)
+    {
+        auto &hl = Copy(owned, bar, menu);
+        Ungate(hl.item);
+        hl.item.window.name = customHighlightName;
+        hl.item.window.rect.y += offset;
+        hl.item.window.rectClient.y += offset;
+        hl.item.onEvent = nullptr;
+        // Hidden until the row has the focus. Keep 0x10000: without it the bar
+        // ignores its own color (white, 0.24 alpha) and paints solid white.
+        hl.item.window.dynamicFlags[0] = bar->window.dynamicFlags[0] & 0x10000;
+        items.push_back(&hl.item);
+    }
+    auto &part = Copy(owned, solo, menu);
+    auto &row = part.item;
+    row.window.name = customButtonName;
+    row.window.rect.y += offset;
+    row.window.rectClient.y += offset;
+    row.onEvent = nullptr;
+    Event(part, 0, "action", "play uin_navigation_click ;");
+    if (bar)
+    {
+        Event(part, 1, "onFocus", "play uin_navigation_over ; setLocalVarInt ui_highlight 0 ; show openblops_custom_maps_hl ;");
+        Event(part, 2, "leaveFocus", "hide openblops_custom_maps_hl ;");
+    }
+    else
+    {
+        // no bar found: tint the text like the code-built menus do
+        Event(part, 1, "onFocus", "play uin_navigation_over ; setLocalVarInt ui_highlight 0 ; setcolor forecolor .953 .722 .212 1 ;");
+        Event(part, 2, "leaveFocus", "setcolor forecolor 1 1 1 1 ;");
+    }
+    part.text.text = "@OPENBLOPS_CUSTOM_MAPS";
+    part.text.textExpData = nullptr;
+    items.push_back(&row);
+}
+
+bool IsMapZone(std::string name)
+{
+    for (auto &c : name) c = char(std::tolower((unsigned char)c));
+    if (name.size() < 4 || name.compare(name.size() - 3, 3, ".ff")) return false;
+    name.resize(name.size() - 3);
+    if (name == "mod" || !name.compare(0, 3, "mp_") || !name.compare(0, 3, "en_") || name.find(' ') != std::string::npos)
+        return false;
+    if (name.size() > 5 && !name.compare(name.size() - 5, 5, "_load")) return false;
+    // A zone that patches a stock map (Renaissance: zombie_theater_patch_override) is not a map.
+    if (name.find("_patch") != std::string::npos || name.find("_override") != std::string::npos) return false;
+    return bo1dir::Token(name, 31);
+}
+// Mods live in <home>/mods/<name>/ or <game>/mods/<name>/ (DB_BuildOSPath_FromSource
+// looks in both, home first). A mod counts when its folder has mod.ff; each other
+// zone that looks like a map is offered.
+void ScanCustomMaps()
+{
+    customMaps.clear();
+    std::vector<std::string> seen;
+    for (const char *root : {Dvar_GetString("fs_homepath"), Dvar_GetString("fs_basepath")})
+    {
+        if (!root || !*root) continue;
+        const std::string modsDir = std::string(root) + "\\mods";
+        int modCount = 0;
+        const char **mods = (const char **)Sys_ListFiles(const_cast<char *>(modsDir.c_str()), nullptr, nullptr, &modCount, 1);
+        for (int i = 0; mods && i < modCount; ++i)
+        {
+            const std::string mod = mods[i];
+            if (mod.empty() || mod[0] == '.' || mod[0] == '_') continue;
+            bool known = false;
+            for (const auto &name : seen) known = known || !I_stricmp(name.c_str(), mod.c_str());
+            if (known) continue;
+            int fileCount = 0;
+            const std::string modDir = modsDir + "\\" + mod;
+            const char **files = (const char **)Sys_ListFiles(const_cast<char *>(modDir.c_str()), const_cast<char *>("ff"), nullptr, &fileCount, 0);
+            bool hasMod = false;
+            std::vector<std::string> maps;
+            for (int j = 0; files && j < fileCount; ++j)
+            {
+                if (!I_stricmp(files[j], "mod.ff")) hasMod = true;
+                else if (IsMapZone(files[j])) maps.emplace_back(files[j], std::strlen(files[j]) - 3);
+            }
+            FS_FreeFileList(files);
+            if (!hasMod) continue;
+            seen.push_back(mod);
+            for (auto &map : maps)
+                customMaps.push_back({mod, map, mod + "  -  " + map});
+        }
+        FS_FreeFileList(mods);
+    }
+    std::sort(customMaps.begin(), customMaps.end(),
+        [](const CustomMap &a, const CustomMap &b) { return I_stricmp(a.label.c_str(), b.label.c_str()) < 0; });
+    if (customMaps.size() > 9) customMaps.resize(9);   // rows that fit above BACK
+}
+bool CurrentMod(const std::string &mod)
+{
+    const char *game = Dvar_GetString("fs_game");
+    if (!game || !*game) return false;
+    const std::string wanted = "mods/" + mod;
+    return !I_stricmp(game, wanted.c_str()) || !I_stricmp(game, mod.c_str());
+}
+void LaunchCustomMap(UiContext *dc, const CustomMap &entry)
+{
+    if (CurrentMod(entry.mod))
+    {
+        // As Solo does: a local, non-online Zombies game owned by this controller.
+        Menus_CloseAll(0, dc);
+        ResetLocalSplit();
+        CancelHostSelection();
+        Dvar_SetBoolByName("onlinegame", false); Dvar_SetBoolByName("systemlink", false);
+        Dvar_SetStringByName("g_gametype", "zom");
+        Cbuf_AddText(0, va("setclientbeingusedandprimaryandactive\nwait; wait; devmap %s\n", entry.map.c_str()));
+        return;
+    }
+    // Another mod: load it the way the stock MODS menu does (uiScript RunMod),
+    // then the player picks the map again from this list.
+    Com_Printf(14, "Custom maps: loading mod '%s' for %s\n", entry.mod.c_str(), entry.map.c_str());
+    if (useFastFile->current.enabled)
+        DB_SyncXAssets();
+    Dvar_SetStringByName("fs_game", va("mods/%s", entry.mod.c_str()));
+    Cbuf_AddText(0, "vid_restart\n");
+}
+void OpenCustomMaps(UiContext *dc)
+{
+    auto *source = Menus_FindByName(dc, "mods_menu");
+    if (!source) return;
+    const itemDef_s *text = nullptr;
+    for (int i = 0; i < source->itemCount; ++i)
+        if (source->items[i]->type == 3 && source->items[i]->typeData.textDef) text = source->items[i];
+    if (!text) return;
+    // The UI reloads its menu list on vid_restart: register again when it is gone.
+    const bool registered = Menus_FindByName(dc, customMenuName) == &customMenu.menu;
+    if (!registered && dc->menuCount + 1 > int(sizeof(dc->Menus) / sizeof(dc->Menus[0]))) return;
+    ScanCustomMaps();
+    customMenu.owned.clear(); customMenu.items.clear(); customNames.clear();
+    Panel(customMenu, source, customMenuName, "@OPENBLOPS_CUSTOM_MAPS");
+    if (customMaps.empty())
+        Control(customMenu, text, "custom_maps_notice", "@OPENBLOPS_CUSTOM_MAPS_NONE", 48, 96, 544, 56, 1)
+            .item.window.staticFlags |= 0x800000;
+    for (size_t i = 0; i < customMaps.size(); ++i)
+    {
+        customNames.push_back("custom_map_" + std::to_string(i));
+        Control(customMenu, text, customNames.back().c_str(), customMaps[i].label.c_str(), 48, 96 + float(i) * 34, 544, 28);
+    }
+    Control(customMenu, text, "directory_back", "@MENU_BACK", 500, 434, 108, 28);
+    customMenu.open.action = customMaps.empty() ? "setFocus directory_back ;" : "setFocus custom_map_0 ;";
+    Finish(customMenu);
+    if (!registered) dc->Menus[dc->menuCount++] = &customMenu.menu;
+    Menus_OpenByName(0, dc, customMenuName);
 }
 } // namespace
 
@@ -414,12 +611,24 @@ bool Directory_HandleMenuEvent(int localClientNum, UiContext *dc, itemDef_s *ite
         Menus_CloseAll(0, dc); configuringHost = true;
         Menus_OpenByName(0, dc, hostName); return true;
     }
-    if ((Named(menu, browserName) || Named(menu, hostName))
+    if ((Named(menu, browserName) || Named(menu, hostName) || Named(menu, customMenuName))
         && (Named(event, "onESC") || (action && Named(name, "directory_back"))))
     {
         Back(dc, menu); return true;
     }
     if (!action) return false;
+    if (Named(menu, "main_online") && Named(name, customButtonName))
+    {
+        CancelHostSelection();
+        OpenCustomMaps(dc);
+        return true;
+    }
+    if (Named(menu, customMenuName) && name && !std::strncmp(name, "custom_map_", 11))
+    {
+        const int index = std::atoi(name + 11);
+        if (index >= 0 && index < int(customMaps.size())) LaunchCustomMap(dc, customMaps[index]);
+        return true;
+    }
     if (Named(menu, "main_online")) CancelHostSelection();
     if (Named(menu, "main_online") && Named(name, "online_button1"))
     {

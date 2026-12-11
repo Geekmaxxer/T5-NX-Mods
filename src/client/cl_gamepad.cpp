@@ -417,6 +417,10 @@ void __cdecl CL_GamepadEvent(int portIndex, unsigned int physicalAxis, int value
     maskd = maskc | (Key_IsDown(0, 19) != 0 ? 8 : 0);
     maske = maskd | (Key_IsDown(0, 20) != 0 ? 0x10 : 0);
     mask = maske | (Key_IsDown(0, 21) != 0 ? 0x20 : 0);
+#if 0
+    // Developer combos on held pad buttons (network logging, cg_wadefps). Players
+    // hit them by accident, and network logging then crashed the server thread
+    // (SV_PacketAnalyze_TrackETypeBytes): off in player builds.
     if ( keyMask[0] != 18 || mask == 18 )
     {
         if ( keyMask[0] == 19 && mask != 19 && sv_debugPacketContentsQuick )
@@ -432,6 +436,7 @@ void __cdecl CL_GamepadEvent(int portIndex, unsigned int physicalAxis, int value
     {
         Dvar_SetBool((dvar_s *)cg_wadefps, !cg_wadefps->current.enabled);
     }
+#endif
     keyMask[0] = mask;
 }
 
@@ -511,6 +516,12 @@ double __cdecl CL_GamepadAxisValue(int localClientNum, unsigned int virtualAxis)
                                          * axisDeflection;
         }
     }
+    // the squared stick map is sqrt(x^2 + y^2) * x, above 1 at the diagonals of a square-gated
+    // stick (and a full -32768 is just past -1): it tripped the assert below, a SIGTRAP in game. Clamp.
+    if ( axisDeflection > 1.0f )
+        axisDeflection = 1.0f;
+    else if ( axisDeflection < -1.0f )
+        axisDeflection = -1.0f;
     if ( fabs(axisDeflection) < 0.0
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\client\\cl_gamepad.cpp",

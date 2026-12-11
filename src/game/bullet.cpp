@@ -1,3 +1,4 @@
+#include <cmath>
 #include "bullet.h"
 #include <cgame/cg_world.h>
 #include <bgame/bg_misc.h>
@@ -220,6 +221,9 @@ void __cdecl Bullet_Endpos(int randSeed, float spread, float *end, float *dir, c
     Bullet_RandomDir(randSeed, &right, &up);
     right = right * aimOffset;
     up = up * aimOffset;
+    // a spread that is not a finite number (seen in Kino der Toten) sends the bullet straight
+    if ( !std::isfinite(right) || !std::isfinite(up) )
+        right = up = 0.0f;
     if ( (LODWORD(right) & 0x7F800000) == 0x7F800000
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\bullet.cpp", 125, 0, "%s", "!IS_NAN(right)") )
     {

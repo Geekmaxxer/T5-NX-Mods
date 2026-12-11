@@ -20302,6 +20302,9 @@ static void GScr_RecordDebug_SP()
 
 static void GScr_Checkpoint_issaverecentlyloaded_SP(){Scr_AddInt(G_CheckpointRecentlyLoaded_SP()?1:0,SCRIPTINSTANCE_SERVER);}
 SP_STUB_FUNCTION_INT(GScr_SPStubFn_numremoteclients, "numremoteclients", "0x00642850", 0)
+// custom-map builtins of later engines, called as plain functions (see the methods)
+SP_STUB_FUNCTION(GScr_CustomMapStubFn_setscale,               "setscale", "none (custom-map builtin)")
+SP_STUB_FUNCTION(GScr_CustomMapStubFn_forceviewmodelanimation, "forceviewmodelanimation", "none (custom-map builtin)")
     // RETURNS 0: EVIDENCE, not judgement: single-player has no remote clients. The corpus is
     //            written for exactly this -- maps/_utility.gsc:10433 wait_network_frame() is
     //            `if (NumRemoteClients()) { ...snapshot handshake... } else { wait(0.1); }`,
@@ -21893,6 +21896,8 @@ BuiltinFunctionDef functions[] =
   { "isgodmode", GScr_IsGodMode_SP, 0 },
   { "issaverecentlyloaded", GScr_Checkpoint_issaverecentlyloaded_SP, 0 },
   { "numremoteclients", GScr_SPStubFn_numremoteclients, 0 },                        // TODO(SP-STUB) SP 0x00642850
+  { "setscale", GScr_CustomMapStubFn_setscale, 0 },                                        // custom maps
+  { "forceviewmodelanimation", GScr_CustomMapStubFn_forceviewmodelanimation, 0 },          // custom maps
   { "visionsetlaststand", GScr_VisionSetLastStand_SP, 0 },
   { "anglelerp", GScr_AngleLerp_SP, 0 },
   { "absangleclamp360", GScr_AbsAngleClamp360_SP, 0 },
@@ -24969,6 +24974,10 @@ static void GScr_SetDoubleVision_SP(scr_entref_t entref)
                             va("%c %i %f", '4', duration, (double)amount));
 }
 SP_STUB_METHOD(GScr_SPStubMeth_setshadowhint,         "setshadowhint", "0x007f4c40")
+// builtins of later engines that custom Zombies maps call (Battery: setscale,
+// 3D Cinema Survival: forceviewmodelanimation). Not in retail BO1; no-ops so the map loads.
+SP_STUB_METHOD(GScr_CustomMapStub_setscale,                   "setscale", "none (custom-map builtin)")
+SP_STUB_METHOD(GScr_CustomMapStub_forceviewmodelanimation,    "forceviewmodelanimation", "none (custom-map builtin)")
     // TODO(SP-STUB) 1 GSC ref(s), e.g. maps/_vehicle:4286 -- self.mgturret[ 0 ] setshadowhint( "never" );
 static void GScr_SetVehicleAttachments_SP(scr_entref_t entref)
 {
@@ -25666,6 +25675,8 @@ BuiltinMethodDef methods_3[] =
   { "setdoublevision", GScr_SetDoubleVision_SP, 0 },
   { "toggleik", GScr_ToggleIK_SP, 0 },
   { "setshadowhint", GScr_SPStubMeth_setshadowhint, 0 },                            // TODO(SP-STUB) SP 0x007f4c40
+  { "setscale", GScr_CustomMapStub_setscale, 0 },                                          // custom maps
+  { "forceviewmodelanimation", GScr_CustomMapStub_forceviewmodelanimation, 0 },            // custom maps
   { "setvehicleattachments", GScr_SetVehicleAttachments_SP, 0 },
   { "transmittargetname", GScr_TransmitTargetName_SP, 0 },
   { "setthreatbiasgroup", GScr_SetThreatBiasGroup_SP, 0 },                // IMPLEMENTED from SP 0x008195A0

@@ -5,12 +5,15 @@ const element = id => document.getElementById(id);
 const consoleSelect = element('console');
 const sourceButton = element('source');
 const sourceInput = element('source-files');
+const modButton = element('mod');
+const modClearButton = element('mod-clear');
+const modInput = element('mod-files');
 const destinationButton = element('destination');
 const installButton = element('install');
 const zipButton = element('zip');
 const progress = element('progress');
 const errors = element('errors');
-const controls = [consoleSelect, sourceButton, destinationButton, installButton, zipButton];
+const controls = [consoleSelect, sourceButton, modButton, modClearButton, destinationButton, installButton, zipButton];
 // The chosen console's release and install folder (release.mjs).
 let target = consoles[consoleSelect.value];
 const canPickFolders = typeof showDirectoryPicker === 'function';
@@ -19,6 +22,9 @@ const canStreamDownload = 'serviceWorker' in navigator && typeof ReadableStream 
 // The chosen Black Ops folder as a flat list: { parts: ['zone', 'x.ff'], getFile }.
 // sourceHandle is set only when it came from showDirectoryPicker (Chrome, Edge).
 let sourceEntries, sourceHandle, destination;
+// An optional mod (custom map) folder: files relative to it, its name (the
+// folder under mods/), and its handle when picked with showDirectoryPicker.
+let modEntries, modName, modHandle;
 
 if (canStreamDownload) navigator.serviceWorker.register('./sw.js').catch(() => {});
 
@@ -28,12 +34,15 @@ function status(message) {
 }
 
 function updateButtons() {
-  installButton.disabled = !(sourceEntries && destination);
-  zipButton.disabled = !sourceEntries || !(canSaveFile || canStreamDownload);
+  // A mod on its own is added to an existing install.
+  const ready = sourceEntries || modEntries;
+  installButton.disabled = !(ready && destination);
+  zipButton.disabled = !ready || !(canSaveFile || canStreamDownload);
   // Say what each greyed-out button still needs.
   installButton.title = installButton.disabled
-    ? (sourceEntries ? 'Choose a destination first.' : 'Choose the Black Ops folder and a destination first.') : '';
-  zipButton.title = zipButton.disabled ? 'Choose the Black Ops folder first.' : '';
+    ? (ready ? 'Choose a destination first.' : 'Choose the Black Ops folder (or a mod folder) and a destination first.') : '';
+  zipButton.title = zipButton.disabled ? 'Choose the Black Ops folder or a mod folder first.' : '';
+  modClearButton.hidden = !modEntries;
 }
 
 function sourceReady(name) {
@@ -102,6 +111,64 @@ sourceInput.addEventListener('change', () => {
     sourceReady(files[0].webkitRelativePath.split('/')[0]);
   } catch (error) {
     sourceEntries = null;
+    status(error.message);
+  }
+  updateButtons();
+});
+
+// A mod is copied to switch/<console folder>/mods/<folder name>/, where the
+// Zombies CUSTOM MAPS screen finds it. Logs the PC game wrote into the mod
+// folder are left out, as are .kbz files: every zone is converted again.
+const skippedModFile = name => /\.(log|dmp|mdmp|kbz)$/i.test(name);
+
+function modReady(entries, name, handle) {
+  const files = entries.filter(({ parts }) => parts.length && !skippedModFile(parts.at(-1)));
+  if (!files.some(({ parts }) => parts.length === 1 && parts[0].toLowerCase() === 'mod.ff')) {
+    throw new Error('Choose a mod folder that contains mod.ff (for example mods/Nuketown).');
+  }
+  if (!name || /[\\/:*?"<>|]/.test(name)) throw new Error('The mod folder needs a plain folder name.');
+  modEntries = files;
+  modName = name;
+  modHandle = handle;
+  const zones = files.filter(({ parts }) => /\.ff$/i.test(parts.at(-1))).length;
+  element('mod-label').textContent = `${name}: ${zones} zone${zones === 1 ? '' : 's'}, installs to mods/${name}/.`;
+  status(sourceEntries
+    ? `Mod ${name} ready. It is installed with the game.`
+    : `Mod ${name} ready. Without a game folder, only the mod is packaged: add it to an existing install.`);
+}
+
+function clearMod() {
+  modEntries = modName = modHandle = null;
+  modInput.value = '';
+  element('mod-label').textContent = 'A mod or custom map folder containing mod.ff. On its own, it is added to an existing install.';
+  updateButtons();
+}
+
+async function pickMod() {
+  if (!canPickFolders) {
+    modInput.click();
+    return;
+  }
+  try {
+    const folder = await showDirectoryPicker({ id: 'openblops-mod', mode: 'read' });
+    status('Reading the mod folder…');
+    modReady(await listFiles(folder, []), folder.name, folder);
+  } catch (error) {
+    if (error.name !== 'AbortError') status(error.message);
+  }
+  updateButtons();
+}
+
+modInput.addEventListener('change', () => {
+  try {
+    const files = [...modInput.files];
+    if (!files.length) return;
+    const entries = files.map(file => ({
+      parts: file.webkitRelativePath.split('/').slice(1),
+      getFile: async () => file,
+    }));
+    modReady(entries, files[0].webkitRelativePath.split('/')[0], null);
+  } catch (error) {
     status(error.message);
   }
   updateButtons();
@@ -283,7 +350,10 @@ async function install(toZip) {
   element('issues').hidden = true;
   let worker, sink;
   const release = target;
-  const zipName = release.download;
+  // Without a game folder only the mod is packaged, for an existing install.
+  const game = sourceEntries;
+  const mod = modEntries && { entries: modEntries, name: modName, handle: modHandle };
+  const zipName = game ? release.download : `${mod.name}-${release.download}`;
   try {
     let zipFile;
     if (toZip && canSaveFile) {
@@ -291,22 +361,48 @@ async function install(toZip) {
         id: 'openblops-zip', suggestedName: zipName,
         types: [{ description: 'ZIP archive', accept: { 'application/zip': ['.zip'] } }],
       });
-    } else if (!toZip && sourceHandle) {
-      const sourceFromDestination = await destination.resolve(sourceHandle);
-      const sourceFolder = sourceFromDestination?.slice(0, 2).join('/').toLowerCase();
-      if (await sourceHandle.resolve(destination) !== null ||
-          Object.values(consoles).some(({ folder }) => sourceFolder === `switch/${folder.toLowerCase()}`)) {
-        throw new Error('Choose an SD card or staging folder outside the Black Ops installation.');
+    } else if (!toZip) {
+      for (const handle of [game && sourceHandle, mod?.handle].filter(Boolean)) {
+        const sourceFromDestination = await destination.resolve(handle);
+        const sourceFolder = sourceFromDestination?.slice(0, 2).join('/').toLowerCase();
+        if (await handle.resolve(destination) !== null ||
+            Object.values(consoles).some(({ folder }) => sourceFolder === `switch/${folder.toLowerCase()}`)) {
+          throw new Error('Choose an SD card or staging folder outside the Black Ops and mod folders.');
+        }
       }
     }
-    status('Checking the release ZIP and game folders…');
+    status(game ? 'Checking the release ZIP and game folders…' : 'Checking the release ZIP…');
+    // The release also says whether zones are packed (see PACKED_ZONE_MARKER).
     const programs = await readRelease(await downloadRelease(release), release);
-    const under = name => sourceEntries.filter(({ parts }) => parts.length > 1 && parts[0].toLowerCase() === name)
-      .map(({ parts, getFile }) => ({ parts: [name, ...parts.slice(1)], getFile }));
-    const zoneFiles = under('zone');
-    const mainFiles = under('main');
-    const localization = sourceEntries.find(({ parts }) => parts.length === 1 && parts[0].toLowerCase() === 'localization.txt');
-    const jobs = conversionJobs(zoneFiles);
+    const pack = [...programs.values()].every(program => contains(program, PACKED_ZONE_MARKER));
+    const assets = [], placeholders = [], jobs = [];
+    if (game) {
+      const under = name => game.filter(({ parts }) => parts.length > 1 && parts[0].toLowerCase() === name)
+        .map(({ parts, getFile }) => ({ parts: [name, ...parts.slice(1)], getFile }));
+      const zoneFiles = under('zone');
+      const mainFiles = under('main');
+      const localization = game.find(({ parts }) => parts.length === 1 && parts[0].toLowerCase() === 'localization.txt');
+      for (const [name, entry] of conversionJobs(zoneFiles)) jobs.push({ output: ['kbz', name], entry });
+      assets.push(...mainFiles.filter(({ parts }) => !/\.(log|dmp|mdmp)$/i.test(parts.at(-1))));
+      assets.push({ parts: ['localization.txt'], getFile: localization.getFile });
+      // The Switch build loads every zone from kbz/; the .ff only has to exist
+      // (where it sits picks the zone's language, and DLC maps are found by it).
+      // An empty file in its place saves the 3+ GB of zone data.
+      placeholders.push(...zoneFiles.filter(({ parts }) => /\.ff$/i.test(parts.at(-1))));
+      assets.push(...zoneFiles.filter(({ parts }) => !/\.ff$/i.test(parts.at(-1))));
+    }
+    if (mod) {
+      // A mod's zones load from the .kbz beside each .ff (DB_TryLoadKbz looks
+      // there first for a mod folder); the .ff again only has to exist.
+      const files = mod.entries.map(({ parts, getFile }) => ({ parts: ['mods', mod.name, ...parts], getFile }));
+      for (const entry of files) {
+        if (!/\.ff$/i.test(entry.parts.at(-1))) assets.push(entry);
+        else {
+          placeholders.push(entry);
+          jobs.push({ output: [...entry.parts.slice(0, -1), entry.parts.at(-1).replace(/\.ff$/i, '.kbz')], entry });
+        }
+      }
+    }
     worker = new Worker('./converter-worker.js', { type: 'module' });
     await convert(worker, null);
     if (toZip) {
@@ -315,17 +411,8 @@ async function install(toZip) {
       const switchFolder = await destination.getDirectoryHandle('switch', { create: true });
       sink = folderSink(await switchFolder.getDirectoryHandle(release.folder, { create: true }));
     }
-    const gameFiles = mainFiles.filter(({ parts }) => !/\.(log|dmp|mdmp)$/i.test(parts.at(-1)));
-    const assets = [...gameFiles, { parts: ['localization.txt'], getFile: localization.getFile }];
-    // The Switch build loads every zone from kbz/; the .ff only has to exist
-    // (where it sits picks the zone's language, and DLC maps are found by it).
-    // An empty file in its place saves the 3+ GB of zone data.
-    const placeholders = zoneFiles.filter(({ parts }) => /\.ff$/i.test(parts.at(-1)));
-    const otherZoneFiles = zoneFiles.filter(({ parts }) => !/\.ff$/i.test(parts.at(-1)));
-    assets.push(...otherZoneFiles);
-    const pack = [...programs.values()].every(program => contains(program, PACKED_ZONE_MARKER));
     let finished = 0;
-    const total = assets.length + placeholders.length + jobs.size + programs.size;
+    const total = assets.length + placeholders.length + jobs.length + (game ? programs.size : 0);
     const advance = () => { progress.value = ++finished / total; };
     for (const { parts, getFile } of assets) {
       status(`Copying ${parts.join('/')}…`);
@@ -336,8 +423,8 @@ async function install(toZip) {
       await sink.save(parts, new Blob([]).stream());
       advance();
     }
-    let failed = 0;
-    for (const [name, { parts, getFile }] of jobs) {
+    let failed = 0, modFailed = 0;
+    for (const { output, entry: { parts, getFile } } of jobs) {
       status(`${pack ? 'Converting and compressing' : 'Converting'} ${parts.join('/')}…`);
       let converted;
       try {
@@ -348,23 +435,42 @@ async function install(toZip) {
         errors.append(issue);
         element('issues').hidden = false;
         failed++;
+        if (parts[0] === 'mods') modFailed++;
       }
-      if (converted) await sink.save(['kbz', name], new Blob([converted]).stream());
+      if (converted) await sink.save(output, new Blob([converted]).stream());
       advance();
     }
-    for (const [name, program] of programs) {
-      await sink.save([name], new Blob([program]).stream());
-      advance();
+    if (game) {
+      for (const [name, program] of programs) {
+        await sink.save([name], new Blob([program]).stream());
+        advance();
+      }
     }
     if (toZip) status('Finishing the ZIP…');
     await sink.close();
     sink = null;
-    const where = toZip
-      ? `Extract the ZIP to the root of the SD card (it holds switch/${release.folder}/).`
-      : 'Launch in Homebrew Menu application mode.';
-    status(failed
-      ? `Packaged both ${release.name} executables. Converted ${jobs.size - failed} of ${jobs.size} zones; check the report for zones that could affect gameplay. ${where}`
-      : `Packaged both ${release.name} executables and converted all ${jobs.size} zones. ${where}`);
+    const modZones = mod ? jobs.filter(({ entry }) => entry.parts[0] === 'mods').length : 0;
+    const gameZones = jobs.length - modZones;
+    const modText = mod
+      ? (modFailed
+        ? ` Converted ${modZones - modFailed} of ${modZones} zones of mod ${mod.name}; the map may not load.`
+        : ` Converted mod ${mod.name} (${modZones} zone${modZones === 1 ? '' : 's'}): it is listed under CUSTOM MAPS in Zombies.`)
+      : '';
+    let text;
+    if (!game) {
+      text = `${modText.trim()} ${toZip
+        ? `Extract the ZIP to the root of the SD card that has switch/${release.folder}/ installed.`
+        : `It is in switch/${release.folder}/mods/${mod.name}/ next to the existing install.`}`;
+    } else {
+      const gameFailed = failed - modFailed;
+      const where = toZip
+        ? `Extract the ZIP to the root of the SD card (it holds switch/${release.folder}/).`
+        : 'Launch in Homebrew Menu application mode.';
+      text = (gameFailed
+        ? `Packaged both ${release.name} executables. Converted ${gameZones - gameFailed} of ${gameZones} zones; check the report for zones that could affect gameplay.`
+        : `Packaged both ${release.name} executables and converted all ${gameZones} zones.`) + `${modText} ${where}`;
+    }
+    status(text);
   } catch (error) {
     if (error.name === 'AbortError') status('Cancelled.');
     else status(error.message || String(error));
@@ -377,6 +483,8 @@ async function install(toZip) {
 }
 
 sourceButton.addEventListener('click', pickSource);
+modButton.addEventListener('click', pickMod);
+modClearButton.addEventListener('click', clearMod);
 installButton.addEventListener('click', () => install(false));
 zipButton.addEventListener('click', () => install(true));
 if (canPickFolders) {

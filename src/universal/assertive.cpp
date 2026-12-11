@@ -6,6 +6,9 @@
 #include <win32/win_common.h>
 #include <qcommon/common.h>
 #include <win32/win_mini_dumper.h>
+#ifdef KISAK_NX
+#include <mutex>
+#endif
 
 HWND__ *g_hwndGame[4];
 int g_hiddenCount;
@@ -639,6 +642,29 @@ bool Assert_MyHandler(const char *filename, int line, int type, const char *fmt,
         fflush(stdout);
         return 0;
     }
+    // The retail game shipped without asserts. An assert or sanity check (types 0
+    // and 1) is logged with its stack the first time it fires and the game goes on,
+    // as it did on retail; stopping there was a crash for players (a stick value
+    // just past 1, a NaN bullet spread...). Internal errors (type 2) still stop.
+    const bool keepGoing = type != 2;
+    if ( keepGoing )
+    {
+        static std::mutex seenLock;
+        static const char *seenFile[256];
+        static int seenLine[256];
+        static int seenCount;
+        std::lock_guard<std::mutex> lock(seenLock);
+        for ( int i = 0; i < seenCount; ++i )
+        {
+            if ( seenLine[i] == line && seenFile[i] == filename ) // one __FILE__ literal per assert site
+                return 1;
+        }
+        if ( seenCount < 256 )
+        {
+            seenFile[seenCount] = filename;
+            seenLine[seenCount++] = line;
+        }
+    }
     isHandlingAssert = 1;
     lastAssertType = type;
 
@@ -665,6 +691,12 @@ bool Assert_MyHandler(const char *filename, int line, int type, const char *fmt,
 
     isHandlingAssert = 0;
 
+    if ( keepGoing )
+    {
+        printf("(continuing, as the retail game would; later hits of this assert are not logged)\n");
+        fflush(stdout);
+        return 1;
+    }
     // 0 so the caller's own __debugbreak() is the point of arrest: the stack we
     // read is then the one that actually asserted, not this handler's.
     return 0;

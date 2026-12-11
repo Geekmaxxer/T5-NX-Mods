@@ -456,7 +456,11 @@ unsigned int __cdecl Scr_LoadScriptInternal(
             v8 = GetVariable(inst, gScrCompilePub[inst].scriptsCount, name);
             fileCountId = GetObject(inst, v8);
             ProfLoad_Begin("ScriptCompile");
+            extern const char *g_scrCompilingFile;
+            const char *outerCompilingFile = g_scrCompilingFile;
+            g_scrCompilingFile = filename;   // names the file in a link error (cscr_compiler.cpp)
             ScriptCompile(inst, parseData, filePosId, fileCountId, scriptId, entries, entriesCount);
+            g_scrCompilingFile = outerCompilingFile;
             ProfLoad_End();
             if (scrShowStrUsage->current.enabled)
             {

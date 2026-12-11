@@ -889,8 +889,16 @@ void __cdecl Load_Texture(GfxTexture *remoteLoadDef, GfxImage *image)
                 externalDataSize = image->cardMemory.platform[0];
                 image->cardMemory.platform[0] = 0;
                 image->cardMemory.platform[1] = 0;
+                // A custom map can name a texture its files do not ship (zombie_kow:
+                // ~~-g~~-gberlin_wall_metal_sil~9f9b7fe6). Draw it with the default
+                // texture of its kind, as R_DelayLoadImage does and as the Switch
+                // build does (db_kbz.cpp), instead of ending the map load.
                 if ( !Image_LoadFromFile(image, 0) )
-                    Com_Error(ERR_DROP, "Couldn't load image '%s'\n", image->name);
+                {
+                    if ( !Image_AssignDefaultTexture(image) )
+                        Com_Error(ERR_DROP, "Couldn't load image '%s'\n", image->name);
+                    Com_PrintWarning(8, "Image '%s' is missing, using a default texture\n", image->name);
+                }
                 DB_LoadedExternalData(externalDataSize);
             }
         }
