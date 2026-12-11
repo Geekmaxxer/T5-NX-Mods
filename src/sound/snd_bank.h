@@ -3,8 +3,8 @@
 #include "snd_radverb.h"
 
 #define SND_TABLE_COUNT 9
-#define SND_MAX_PATCHES 8
-#define SND_MAX_BANKS 32
+#define SND_MAX_PATCHES 32
+#define SND_MAX_BANKS 64
 #define SND_BANK_INVALID_VALUE 0xFFFF
 
 struct SndIndexEntry // sizeof=0x4

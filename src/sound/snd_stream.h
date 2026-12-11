@@ -141,7 +141,8 @@ void __cdecl Snd_StreamGetWindow(
                 unsigned int stream_length,
                 bool looping,
                 unsigned int *size,
-                char **data);
+                char **data,
+                unsigned int header_size = 2096u);
 void __cdecl Snd_StreamReleaseWindow(unsigned int index, char *data);
 void __cdecl Snd_StreamReleaseWindowWork(unsigned int index, char *data);
 void __cdecl Snd_StreamReleaseProcess(unsigned int index);

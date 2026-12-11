@@ -69,7 +69,7 @@ extern bool g_minimumFastFileLoaded;                                        // d
 //#define POOLSIZE_IMAGE             4224
 #define POOLSIZE_IMAGE             9216
 #define POOLSIZE_SOUND             32
-#define POOLSIZE_SOUND_PATCH       16
+#define POOLSIZE_SOUND_PATCH       32
 #define POOLSIZE_COL_MAP_SP        1
 #define POOLSIZE_COL_MAP_MP        1
 #define POOLSIZE_COM_MAP           1

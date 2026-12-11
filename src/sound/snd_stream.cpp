@@ -583,93 +583,102 @@ snd_stream_status __cdecl Snd_StreamAcquireWindow(
     {
         status = SND_STREAM_EOF;
     }
-    else if ( s->buffers[0] && Snd_StreamIsInBufferStrict(s->buffers[0], s->head) )
+    if ( status == SND_STREAM_OK )
     {
-        *position = s->head - 2096;
-        Snd_StreamGetWindow(s->buffers[0], s->head, s->stream_length, s->looping, size, data);
-        _InterlockedExchangeAdd(s->buffer_references, 1u);
-        _InterlockedExchangeAdd(&s->windows_in_use, 1u);
-        if ( s->windows_in_use >= 4u
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
-                        648,
-                        0,
-                        "%s\n\t(s->windows_in_use) = %i",
-                        "(s->windows_in_use <= 3 && s->windows_in_use >= 0)",
-                        s->windows_in_use) )
+        unsigned int hdrSize = s->have_header && s->header.header_size ? s->header.header_size : 2096u;
+        if ( s->have_header && !s->looping && s->head >= s->stream_length )
         {
-            __debugbreak();
+            s->head_at_eof = 1;
+            status = SND_STREAM_EOF;
         }
-    }
-    else if ( s->buffers[1] && Snd_StreamIsInBufferStrict(s->buffers[1], s->head) )
-    {
-        *position = s->head - 2096;
-        Snd_StreamGetWindow(s->buffers[1], s->head, s->stream_length, s->looping, size, data);
-        _InterlockedExchangeAdd(&s->buffer_references[1], 1u);
-        _InterlockedExchangeAdd(&s->windows_in_use, 1u);
-        if ( s->windows_in_use >= 4u
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
-                        656,
-                        0,
-                        "%s\n\t(s->windows_in_use) = %i",
-                        "(s->windows_in_use <= 3 && s->windows_in_use >= 0)",
-                        s->windows_in_use) )
+        else if ( s->buffers[0] && Snd_StreamIsInBufferStrict(s->buffers[0], s->head) )
         {
-            __debugbreak();
+            *position = s->head - hdrSize;
+            Snd_StreamGetWindow(s->buffers[0], s->head, s->stream_length, s->looping, size, data, hdrSize);
+            _InterlockedExchangeAdd(s->buffer_references, 1u);
+            _InterlockedExchangeAdd(&s->windows_in_use, 1u);
+            if ( s->windows_in_use >= 4u
+                && !Assert_MyHandler(
+                            "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
+                            648,
+                            0,
+                            "%s\n\t(s->windows_in_use) = %i",
+                            "(s->windows_in_use <= 3 && s->windows_in_use >= 0)",
+                            s->windows_in_use) )
+            {
+                __debugbreak();
+            }
         }
-    }
-    else if ( s->buffers[0] && Snd_StreamIsInBuffer(s->buffers[0], s->head, s->stream_length, s->looping) )
-    {
-        *position = s->head - 2096;
-        Snd_StreamGetWindow(s->buffers[0], s->head, s->stream_length, s->looping, size, data);
-        _InterlockedExchangeAdd(s->buffer_references, 1u);
-        _InterlockedExchangeAdd(&s->windows_in_use, 1u);
-        if ( s->windows_in_use >= 4u
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
-                        664,
-                        0,
-                        "%s\n\t(s->windows_in_use) = %i",
-                        "(s->windows_in_use <= 3 && s->windows_in_use >= 0)",
-                        s->windows_in_use) )
+        else if ( s->buffers[1] && Snd_StreamIsInBufferStrict(s->buffers[1], s->head) )
         {
-            __debugbreak();
+            *position = s->head - hdrSize;
+            Snd_StreamGetWindow(s->buffers[1], s->head, s->stream_length, s->looping, size, data, hdrSize);
+            _InterlockedExchangeAdd(&s->buffer_references[1], 1u);
+            _InterlockedExchangeAdd(&s->windows_in_use, 1u);
+            if ( s->windows_in_use >= 4u
+                && !Assert_MyHandler(
+                            "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
+                            656,
+                            0,
+                            "%s\n\t(s->windows_in_use) = %i",
+                            "(s->windows_in_use <= 3 && s->windows_in_use >= 0)",
+                            s->windows_in_use) )
+            {
+                __debugbreak();
+            }
         }
-    }
-    else if ( s->buffers[1] && Snd_StreamIsInBuffer(s->buffers[1], s->head, s->stream_length, s->looping) )
-    {
-        *position = s->head - 2096;
-        Snd_StreamGetWindow(s->buffers[1], s->head, s->stream_length, s->looping, size, data);
-        _InterlockedExchangeAdd(&s->buffer_references[1], 1u);
-        _InterlockedExchangeAdd(&s->windows_in_use, 1u);
-        if ( s->windows_in_use >= 4u
-            && !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
-                        672,
-                        0,
-                        "%s\n\t(s->windows_in_use) = %i",
-                        "(s->windows_in_use <= 3 && s->windows_in_use >= 0)",
-                        s->windows_in_use) )
+        else if ( s->buffers[0] && Snd_StreamIsInBuffer(s->buffers[0], s->head, s->stream_length, s->looping) )
         {
-            __debugbreak();
+            *position = s->head - hdrSize;
+            Snd_StreamGetWindow(s->buffers[0], s->head, s->stream_length, s->looping, size, data, hdrSize);
+            _InterlockedExchangeAdd(s->buffer_references, 1u);
+            _InterlockedExchangeAdd(&s->windows_in_use, 1u);
+            if ( s->windows_in_use >= 4u
+                && !Assert_MyHandler(
+                            "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
+                            664,
+                            0,
+                            "%s\n\t(s->windows_in_use) = %i",
+                            "(s->windows_in_use <= 3 && s->windows_in_use >= 0)",
+                            s->windows_in_use) )
+            {
+                __debugbreak();
+            }
         }
-    }
-    else if ( s->prime_data && s->head < s->prime_size )
-    {
-        v8 = s->prime_size - s->head;
-        if ( v8 > 67072 )
-            v5 = 67072;
+        else if ( s->buffers[1] && Snd_StreamIsInBuffer(s->buffers[1], s->head, s->stream_length, s->looping) )
+        {
+            *position = s->head - hdrSize;
+            Snd_StreamGetWindow(s->buffers[1], s->head, s->stream_length, s->looping, size, data, hdrSize);
+            _InterlockedExchangeAdd(&s->buffer_references[1], 1u);
+            _InterlockedExchangeAdd(&s->windows_in_use, 1u);
+            if ( s->windows_in_use >= 4u
+                && !Assert_MyHandler(
+                            "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
+                            672,
+                            0,
+                            "%s\n\t(s->windows_in_use) = %i",
+                            "(s->windows_in_use <= 3 && s->windows_in_use >= 0)",
+                            s->windows_in_use) )
+            {
+                __debugbreak();
+            }
+        }
+        else if ( s->prime_data && s->head < s->prime_size )
+        {
+            v8 = s->prime_size - s->head;
+            if ( v8 > 67072 )
+                v5 = 67072;
+            else
+                v5 = v8;
+            *size = v5;
+            *data = &s->prime_data[s->head];
+            _InterlockedExchangeAdd(&s->windows_in_use, 1u);
+        }
         else
-            v5 = v8;
-        *size = v5;
-        *data = &s->prime_data[s->head];
-        _InterlockedExchangeAdd(&s->windows_in_use, 1u);
-    }
-    else
-    {
-        Snd_StarvationError();
-        status = SND_STREAM_STARVING;
+        {
+            Snd_StarvationError();
+            status = SND_STREAM_STARVING;
+        }
     }
     if ( !s->have_header
         && (s->buffers[0] || s->buffers[1])
@@ -690,6 +699,7 @@ snd_stream_status __cdecl Snd_StreamAcquireWindow(
     }
     if ( s->have_header && s->buffers[0] )
     {
+        const unsigned int hdrSize = s->header.header_size ? s->header.header_size : 2096u;
         if ( _stricmp(s->filename, s->buffers[0]->filename)
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
@@ -711,9 +721,9 @@ snd_stream_status __cdecl Snd_StreamAcquireWindow(
         {
             __debugbreak();
         }
-        if ( s->looping )
+        if ( s->looping && hdrSize == 2096u )
         {
-            if ( s->header.data_size + 2096 > 0x106000 )
+            if ( s->header.data_size + hdrSize > 0x106000 )
             {
                 if ( s->buffers[0]->file_size % 0x83000
                     && !Assert_MyHandler(
@@ -725,7 +735,7 @@ snd_stream_status __cdecl Snd_StreamAcquireWindow(
                 {
                     __debugbreak();
                 }
-                base_size = s->header.data_size + 2096;
+                base_size = s->header.data_size + hdrSize;
                 tail_size = (536576 - base_size % 0x83000) % 0x83000;
                 if ( tail_size + base_size != s->buffers[0]->file_size
                     && !Assert_MyHandler(
@@ -738,30 +748,31 @@ snd_stream_status __cdecl Snd_StreamAcquireWindow(
                     __debugbreak();
                 }
             }
-            else if ( s->header.data_size + 2096 != s->buffers[0]->file_size
+            else if ( s->header.data_size + hdrSize > s->buffers[0]->file_size
                          && !Assert_MyHandler(
                                      "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
                                      707,
                                      0,
                                      "%s",
-                                     "s->header.data_size+SND_STREAM_HEADER_SIZE == s->buffers[0]->file_size") )
+                                     "s->header.data_size+SND_STREAM_HEADER_SIZE <= s->buffers[0]->file_size") )
             {
                 __debugbreak();
             }
         }
-        else if ( s->header.data_size + 2096 != s->buffers[0]->file_size
+        else if ( s->header.data_size + hdrSize > s->buffers[0]->file_size
                      && !Assert_MyHandler(
                                  "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
                                  703,
                                  0,
                                  "%s",
-                                 "s->header.data_size+SND_STREAM_HEADER_SIZE == s->buffers[0]->file_size") )
+                                 "s->header.data_size+header_size <= s->buffers[0]->file_size") )
         {
             __debugbreak();
         }
     }
     if ( *size )
     {
+        const unsigned int hdrSize = s->have_header && s->header.header_size ? s->header.header_size : 2096u;
         s->head += *size;
         if ( s->head >= s->stream_length )
         {
@@ -772,7 +783,7 @@ snd_stream_status __cdecl Snd_StreamAcquireWindow(
                     *size -= s->head - s->stream_length;
                     s->head = s->stream_length;
                 }
-                s->head = s->head + 2096 - s->stream_length;
+                s->head = s->head + hdrSize - s->stream_length;
                 Sys_WakeStream();
             }
             else
@@ -841,7 +852,8 @@ void __cdecl Snd_StreamGetWindow(
                 unsigned int stream_length,
                 bool looping,
                 unsigned int *size,
-                char **data)
+                char **data,
+                unsigned int header_size)
 {
     unsigned int offset_in_buffer; // [esp+4h] [ebp-4h]
 
@@ -872,7 +884,7 @@ void __cdecl Snd_StreamGetWindow(
         {
             __debugbreak();
         }
-        *data = &buffer->data[stream_length - buffer->offset_in_file - 2096 + offset_in_file];
+        *data = &buffer->data[stream_length - buffer->offset_in_file - header_size + offset_in_file];
         if ( *data >= buffer->data + 536576
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\sound\\snd_stream.cpp",
@@ -1072,6 +1084,68 @@ void __cdecl Snd_StreamLoadHeader(snd_stream *s, char *data, const char *filenam
     {
         __debugbreak();
     }
+
+    // Standard RIFF/WAVE PCM .wav files shipped directly by PC community mods
+    if ( memcmp(data, "RIFF", 4) == 0 && memcmp(data + 8, "WAVE", 4) == 0 )
+    {
+        unsigned int scanLimit = (file_size && file_size < 0x83000u) ? file_size : 0x83000u;
+        bool hasFmt = false, hasData = false;
+        unsigned short audioFormat = 0, numChannels = 0, bitsPerSample = 0;
+        unsigned int sampleRate = 0, dataOffset = 0, dataSize = 0;
+        unsigned int pos = 12;
+        while ( pos + 8 <= scanLimit )
+        {
+            unsigned int chunkSize = 0;
+            memcpy(&chunkSize, data + pos + 4, 4);
+            if ( memcmp(data + pos, "fmt ", 4) == 0 && chunkSize >= 16 && pos + 8 + chunkSize <= scanLimit )
+            {
+                memcpy(&audioFormat, data + pos + 8, 2);
+                memcpy(&numChannels, data + pos + 10, 2);
+                memcpy(&sampleRate, data + pos + 12, 4);
+                memcpy(&bitsPerSample, data + pos + 22, 2);
+                hasFmt = true;
+            }
+            else if ( memcmp(data + pos, "data", 4) == 0 )
+            {
+                dataOffset = pos + 8;
+                dataSize = chunkSize;
+                hasData = true;
+                break;
+            }
+            unsigned int step = 8 + chunkSize + (chunkSize & 1u);
+            if ( step < 8 || pos + step > scanLimit )
+                break;
+            pos += step;
+        }
+        if ( hasFmt && hasData && audioFormat == 1 && bitsPerSample == 16
+            && (numChannels == 1 || numChannels == 2) && sampleRate > 0 )
+        {
+            if ( file_size && dataOffset + dataSize > file_size )
+                dataSize = file_size > dataOffset ? (file_size - dataOffset) : 0;
+            memset(&s->header, 0, sizeof(s->header));
+            s->header.version = 1;
+            s->header.channel_count = numChannels;
+            s->header.frame_rate = sampleRate;
+            s->header.frame_count = dataSize / (2u * numChannels);
+            s->header.header_size = dataOffset;
+            s->header.block_size = 0x10600u;
+            s->header.buffer_size = 0x83000u;
+            s->header.format = SND_ASSET_FORMAT_PCMS16;
+            s->header.flags = (snd_asset_flags)(s->looping ? 1 : 0);
+            s->header.data_size = dataSize;
+            s->head = dataOffset;
+            s->stream_length = dataOffset + dataSize;
+            s->have_header = 1;
+            if ( !dataSize )
+                s->head_at_eof = 1;
+            return;
+        }
+        Com_PrintError(9, "### Invalid RIFF WAV stream %s\n", filename);
+        s->have_header = 1;
+        s->error = 1;
+        return;
+    }
+
     // The file holds the x86 snd_asset: version .. seek_table_count (44 bytes),
     // then 4-byte seek_table, data_size, data pointers, 56 bytes in all. On LP64
     // the pointers are 8 bytes, so a straight copy read data_size from past the
@@ -1081,6 +1155,21 @@ void __cdecl Snd_StreamLoadHeader(snd_stream *s, char *data, const char *filenam
     s->header.data = 0;
     s->header.seek_table = (unsigned int *)(data + 56);
     s->have_header = 1;
+
+    // 2096-byte silent T5 stubs shipped by mods: treat cleanly as immediate EOF.
+    if ( s->header.version == 1 && s->header.header_size == 2096u && s->header.data_size == 0 )
+    {
+        if ( !s->header.frame_rate )
+            s->header.frame_rate = 48000;
+        if ( !s->header.channel_count )
+            s->header.channel_count = 1;
+        s->header.format = SND_ASSET_FORMAT_PCMS16;
+        s->header.flags = (snd_asset_flags)(s->looping ? 1 : 0);
+        s->stream_length = 2096;
+        s->head_at_eof = 1;
+        return;
+    }
+
     if ( s->looping == ((s->header.flags & 1) != 0) )
     {
         if ( s->header.version == 1 )
