@@ -117,14 +117,18 @@ sourceInput.addEventListener('change', () => {
 });
 
 // A mod is copied to switch/<console folder>/mods/<folder name>/, where the
-// Zombies CUSTOM MAPS screen finds it. Logs the PC game wrote into the mod
-// folder are left out, as are .kbz files: every zone is converted again.
-const skippedModFile = name => /\.(log|dmp|mdmp|kbz)$/i.test(name);
+// Zombies CUSTOM MAPS screen finds it. Logs and linker temp/backup files the
+// PC tools wrote into the mod folder are left out, as are .kbz files: every
+// zone is converted again.
+const skippedModFile = name => /\.(log|dmp|mdmp|kbz|files)$/i.test(name) || /\.iwd\.(tmp|old)$/i.test(name);
+const isModZoneEntry = ({ parts }) =>
+  (parts.length === 1 && /^mod([1-7])?\.ff$/i.test(parts[0])) ||
+  (parts.length >= 2 && parts[0].toLowerCase() === 'zone' && /\.ff$/i.test(parts.at(-1)));
 
 function modReady(entries, name, handle) {
   const files = entries.filter(({ parts }) => parts.length && !skippedModFile(parts.at(-1)));
-  if (!files.some(({ parts }) => parts.length === 1 && parts[0].toLowerCase() === 'mod.ff')) {
-    throw new Error('Choose a mod folder that contains mod.ff (for example mods/Nuketown).');
+  if (!files.some(isModZoneEntry)) {
+    throw new Error('Choose a mod folder with mod.ff (mod1..7.ff) or zone/*.ff (for example mods/Nuketown).');
   }
   if (!name || /[\\/:*?"<>|]/.test(name)) throw new Error('The mod folder needs a plain folder name.');
   modEntries = files;
