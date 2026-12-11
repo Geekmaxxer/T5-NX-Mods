@@ -24067,6 +24067,16 @@ void __cdecl GScr_AnimScripted_SP(scr_entref_t entref)
     GScr_StartScriptedAnim_SP(entref, true, false);
 }
 
+void __cdecl GScr_AnimRelative_SP(scr_entref_t entref)
+{
+    if (Scr_GetNumParam(SCRIPTINSTANCE_SERVER) > 8)
+        Scr_Error(SCRIPTINSTANCE_SERVER, "too many parameters", false);
+    if (Scr_GetNumParam(SCRIPTINSTANCE_SERVER) < 4)
+        Scr_Error(SCRIPTINSTANCE_SERVER,
+            "Incorrect number of parameters for animrelative command", false);
+    GScr_StartScriptedAnim_SP(entref, true, false);
+}
+
 void __cdecl GScr_AnimScriptedSkipRestart_SP(scr_entref_t entref)
 {
     if (Scr_GetNumParam(SCRIPTINSTANCE_SERVER) > 8)
@@ -25636,6 +25646,7 @@ BuiltinMethodDef methods_3[] =
   { "playersetgroundreferenceent", GScr_SPMethod_playersetgroundreferenceent, 0 },  // IMPLEMENTED from SP methods_3 entry 23, handler 0x007f27c0
   { "itemweaponsetoptions", GScr_ItemWeaponSetOptions_SP, 0 },
   { "animscripted", GScr_AnimScripted_SP, 0 },                                      // IMPLEMENTED (script_model path) from SP 0x00808690
+  { "animrelative", GScr_AnimRelative_SP, 0 },                                      // SP entity/actor scripted animation relative to origin/angles
   { "animscriptedskiprestart", GScr_AnimScriptedSkipRestart_SP, 0 },
   { "stopanimscripted", GScr_StopAnimScripted_SP, 0 },                              // IMPLEMENTED from SP 0x004ce100
   { "playerlinktoabsolute", GScr_PlayerLinkToAbsolute_SP, 0 },                      // IMPLEMENTED from SP 0x007f2f80

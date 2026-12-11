@@ -1129,6 +1129,8 @@ static NxTexture *nxCreateTexture(D3DRESOURCETYPE type, D3DFORMAT fmt,
                                   UINT w, UINT h, UINT depth, UINT levels, UINT faces)
 {
     NxTexture *t = nxAlloc<NxTexture>();
+    if (!t)
+        return nullptr;
     t->obj.type = type;
     t->format = fmt;
     t->width = w;
@@ -1136,13 +1138,26 @@ static NxTexture *nxCreateTexture(D3DRESOURCETYPE type, D3DFORMAT fmt,
     t->depth = depth ? depth : 1;
     t->levels = nxCountLevels(w, h, levels);
     t->faces = faces;
-    t->levelBits = (void **)calloc(t->faces * t->levels, sizeof(void *));
+    const UINT totalLevels = t->faces * t->levels;
+    t->levelBits = (void **)calloc(totalLevels, sizeof(void *));
+    if (!t->levelBits) {
+        free(t);
+        return nullptr;
+    }
     for (UINT f = 0; f < t->faces; ++f) {
         for (UINT l = 0; l < t->levels; ++l) {
             UINT pitch, size;
             nxLevelLayout(fmt, nxMipDim(w, l), nxMipDim(h, l), &pitch, &size);
             size *= nxMipDim(t->depth, l);
-            t->levelBits[f * t->levels + l] = calloc(1, size ? size : 16);
+            const UINT idx = f * t->levels + l;
+            t->levelBits[idx] = calloc(1, size ? size : 16);
+            if (!t->levelBits[idx]) {
+                for (UINT i = 0; i < idx; ++i)
+                    free(t->levelBits[i]);
+                free(t->levelBits);
+                free(t);
+                return nullptr;
+            }
             t->bytes += size;
         }
     }
@@ -5214,6 +5229,11 @@ HRESULT IDirect3DDevice9::CreateTexture(UINT width, UINT height, UINT levels, DW
                                         D3DPOOL, IDirect3DTexture9 **texture, HANDLE *)
 {
     NxTexture *t = nxCreateTexture(D3DRTYPE_TEXTURE, format, width, height, 1, levels, 1);
+    if (!t) {
+        if (texture)
+            *texture = nullptr;
+        return E_OUTOFMEMORY;
+    }
     t->usage = usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL);
     // `texture` is &image->texture.map when this came from
     // Image_Create2DTexture_PC, and the address of some local or global when
@@ -5227,6 +5247,11 @@ HRESULT IDirect3DDevice9::CreateVolumeTexture(UINT width, UINT height, UINT dept
                                               D3DFORMAT format, D3DPOOL, IDirect3DVolumeTexture9 **texture, HANDLE *)
 {
     NxTexture *t = nxCreateTexture(D3DRTYPE_VOLUMETEXTURE, format, width, height, depth, levels, 1);
+    if (!t) {
+        if (texture)
+            *texture = nullptr;
+        return E_OUTOFMEMORY;
+    }
     nxLinkImage(t, texture, width, height, depth, MAPTYPE_3D);
     *texture = (IDirect3DVolumeTexture9 *)t;
     return D3D_OK;
@@ -5236,6 +5261,11 @@ HRESULT IDirect3DDevice9::CreateCubeTexture(UINT edgeLength, UINT levels, DWORD 
                                             D3DPOOL, IDirect3DCubeTexture9 **texture, HANDLE *)
 {
     NxTexture *t = nxCreateTexture(D3DRTYPE_CUBETEXTURE, format, edgeLength, edgeLength, 1, levels, 6);
+    if (!t) {
+        if (texture)
+            *texture = nullptr;
+        return E_OUTOFMEMORY;
+    }
     t->usage = usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL);
     nxLinkImage(t, texture, edgeLength, edgeLength, 1, MAPTYPE_CUBE);
     *texture = (IDirect3DCubeTexture9 *)t;
@@ -5246,11 +5276,22 @@ HRESULT IDirect3DDevice9::CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf
                                              IDirect3DVertexBuffer9 **vb, HANDLE *)
 {
     NxBuffer *b = nxAlloc<NxBuffer>();
+    if (!b) {
+        if (vb)
+            *vb = nullptr;
+        return E_OUTOFMEMORY;
+    }
     b->obj.type = D3DRTYPE_VERTEXBUFFER;
     b->length = length;
     b->usage = usage;
     b->fvf = fvf;
     b->bits = calloc(1, length ? length : 16);
+    if (!b->bits) {
+        free(b);
+        if (vb)
+            *vb = nullptr;
+        return E_OUTOFMEMORY;
+    }
     *vb = (IDirect3DVertexBuffer9 *)b;
     return D3D_OK;
 }
@@ -5259,11 +5300,22 @@ HRESULT IDirect3DDevice9::CreateIndexBuffer(UINT length, DWORD usage, D3DFORMAT 
                                             IDirect3DIndexBuffer9 **ib, HANDLE *)
 {
     NxBuffer *b = nxAlloc<NxBuffer>();
+    if (!b) {
+        if (ib)
+            *ib = nullptr;
+        return E_OUTOFMEMORY;
+    }
     b->obj.type = D3DRTYPE_INDEXBUFFER;
     b->length = length;
     b->usage = usage;
     b->format = format;
     b->bits = calloc(1, length ? length : 16);
+    if (!b->bits) {
+        free(b);
+        if (ib)
+            *ib = nullptr;
+        return E_OUTOFMEMORY;
+    }
     *ib = (IDirect3DIndexBuffer9 *)b;
     return D3D_OK;
 }
@@ -6235,6 +6287,11 @@ HRESULT IDirect3DTexture9::LockRect(UINT level, D3DLOCKED_RECT *lockedRect, cons
 {
     NxTexture *t = (NxTexture *)this;
     if (level >= t->levels) level = t->levels - 1;
+    if (!t->levelBits || !t->levelBits[level]) {
+        lockedRect->pBits = nullptr;
+        lockedRect->Pitch = 0;
+        return E_OUTOFMEMORY;
+    }
     UINT pitch, size;
     nxLevelLayout(t->format, nxMipDim(t->width, level), nxMipDim(t->height, level), &pitch, &size);
     lockedRect->Pitch = (INT)pitch;
@@ -6283,10 +6340,16 @@ HRESULT IDirect3DCubeTexture9::LockRect(D3DCUBEMAP_FACES face, UINT level, D3DLO
     NxTexture *t = (NxTexture *)this;
     if (level >= t->levels) level = t->levels - 1;
     UINT f = (UINT)face < t->faces ? (UINT)face : 0;
+    const UINT idx = f * t->levels + level;
+    if (!t->levelBits || !t->levelBits[idx]) {
+        lockedRect->pBits = nullptr;
+        lockedRect->Pitch = 0;
+        return E_OUTOFMEMORY;
+    }
     UINT pitch, size;
     nxLevelLayout(t->format, nxMipDim(t->width, level), nxMipDim(t->height, level), &pitch, &size);
     lockedRect->Pitch = (INT)pitch;
-    lockedRect->pBits = t->levelBits[f * t->levels + level];
+    lockedRect->pBits = t->levelBits[idx];
     return D3D_OK;
 }
 HRESULT IDirect3DCubeTexture9::UnlockRect(D3DCUBEMAP_FACES, UINT)
@@ -6310,6 +6373,12 @@ HRESULT IDirect3DVolumeTexture9::LockBox(UINT level, D3DLOCKED_BOX *lockedBox, c
 {
     NxTexture *t = (NxTexture *)this;
     if (level >= t->levels) level = t->levels - 1;
+    if (!t->levelBits || !t->levelBits[level]) {
+        lockedBox->pBits = nullptr;
+        lockedBox->RowPitch = 0;
+        lockedBox->SlicePitch = 0;
+        return E_OUTOFMEMORY;
+    }
     UINT mipW = nxMipDim(t->width, level);
     UINT pitch, size;
     nxLevelLayout(t->format, mipW, nxMipDim(t->height, level), &pitch, &size);
@@ -6363,6 +6432,11 @@ static void nxBufferLockRange(NxBuffer *b, UINT offset, UINT size, DWORD flags)
 HRESULT IDirect3DVertexBuffer9::Lock(UINT offset, UINT size, void **data, DWORD flags)
 {
     NxBuffer *b = (NxBuffer *)this;
+    if (!b || !b->bits) {
+        if (data)
+            *data = nullptr;
+        return E_OUTOFMEMORY;
+    }
     nxBufferLockRange(b, offset, size, flags);
     *data = (BYTE *)b->bits + offset;
     return D3D_OK;
@@ -6387,6 +6461,11 @@ HRESULT IDirect3DVertexBuffer9::GetDesc(D3DVERTEXBUFFER_DESC *desc)
 HRESULT IDirect3DIndexBuffer9::Lock(UINT offset, UINT size, void **data, DWORD flags)
 {
     NxBuffer *b = (NxBuffer *)this;
+    if (!b || !b->bits) {
+        if (data)
+            *data = nullptr;
+        return E_OUTOFMEMORY;
+    }
     nxBufferLockRange(b, offset, size, flags);
     *data = (BYTE *)b->bits + offset;
     return D3D_OK;

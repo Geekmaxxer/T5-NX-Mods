@@ -5691,10 +5691,9 @@ void __cdecl BG_CalcVehicleTurretWeaponPosOffset(float positionFrac, const Weapo
 
 WeaponVariantDef *__cdecl BG_LoadWeaponVariantDef(const char *name)
 {
-    bool v2; // [esp+4h] [ebp-8h]
-
-    v2 = fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string;
-    if ( v2 || !useFastFile->current.enabled )
+    // Load from fastfiles whenever fastfiles are enabled, matching LinkerMod's
+    // game_mod behavior so mods load weapons from mod.ff/.kbz rather than LoadObj.
+    if ( !useFastFile->current.enabled )
         return BG_LoadWeaponVariantDef_LoadObj((char*)name);
     else
         return BG_LoadWeaponVariantDef_FastFile(name);

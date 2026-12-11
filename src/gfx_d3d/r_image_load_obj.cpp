@@ -50,20 +50,43 @@ static bool Image_UpgradeV6Header(GfxImageFileHeader *hdr, int *fileSize, unsign
     return true;
 }
 
+#ifdef KISAK_NX
+static int Image_NxMaxDimCap()
+{
+#ifdef KISAK_NX2
+    return 2048;
+#else
+    // Switch 1 has a ~3.1 GB heap (shared by KBZ blocks, hunk, vertex buffers,
+    // CPU texture copies, and GLES driver copies): step down cleanly as tracked
+    // image bytes climb so multi-gigabyte mega-mods fit without OOM.
+    const unsigned int tracked = Image_TrackBytes > 0 ? (unsigned int)Image_TrackBytes : 0u;
+    if ( tracked >= (320u * 1024u * 1024u) )
+        return 256;
+    if ( tracked >= (180u * 1024u * 1024u) )
+        return 512;
+    return 1024;
+#endif
+}
+#endif
+
 static void Image_ApplyNxMaxDimensionCap(GfxImage *image, const GfxImageFileHeader *fileHeader)
 {
 #ifdef KISAK_NX
-    if ( (fileHeader->flags & 3) != 0 )
+    // Only bail on non-mipmapped textures (IMG_FLAG_NOMIPMAPS == 2); 2K/4K mod
+    // textures marked IMG_FLAG_NOPICMIP (0x1) still ship valid mip chains.
+    if ( (fileHeader->flags & 2) != 0 )
         return;
-    int maxDim = fileHeader->dimensions[0] > fileHeader->dimensions[1]
-               ? fileHeader->dimensions[0] : fileHeader->dimensions[1];
-    if ( maxDim <= 2048 )
+    const int maxDim = fileHeader->dimensions[0] > fileHeader->dimensions[1]
+                     ? fileHeader->dimensions[0] : fileHeader->dimensions[1];
+    const int maxCap = Image_NxMaxDimCap();
+    if ( maxDim <= maxCap )
         return;
     const int curPicmip = image->picmip.platform[!useFastFile->current.enabled];
     const int mipCount = (int)Image_CountMipmapsForFile(fileHeader);
     int capMips = curPicmip;
-    while ( (maxDim >> capMips) > 2048 && capMips + 1 < mipCount && capMips < 7
-         && fileHeader->fileSizeForPicmip[capMips + 1] > 48 )
+    while ( (maxDim >> capMips) > maxCap && capMips + 1 < mipCount && capMips < 7
+         && fileHeader->fileSizeForPicmip[capMips + 1] > 48
+         && fileHeader->fileSizeForPicmip[capMips + 1] < fileHeader->fileSizeForPicmip[capMips] )
     {
         ++capMips;
     }
@@ -141,7 +164,12 @@ static unsigned int Image_FormatFromDx10Header(GfxImage *image, const GfxImageFi
 
 void __cdecl Image_LoadFromData(GfxImage *image, GfxImageFileHeader *fileHeader, unsigned __int8 *srcData)
 {
-    image->loadedSize = fileHeader->fileSizeForPicmip[image->skippedMipLevels] - 48;
+    int actualMip = image->picmip.platform[!useFastFile->current.enabled];
+    if ( image->skippedMipLevels > actualMip )
+        actualMip = image->skippedMipLevels;
+    if ( actualMip < 0 || actualMip > 7 || fileHeader->fileSizeForPicmip[actualMip] <= 48 )
+        actualMip = image->skippedMipLevels;
+    image->loadedSize = fileHeader->fileSizeForPicmip[actualMip] - 48;
     image->baseSize = fileHeader->fileSizeForPicmip[0] - 48;
     Image_TrackBytes += image->loadedSize;
     image->texture.basemap = 0;
@@ -560,6 +588,62 @@ void __cdecl Image_LoadDxtc(
     {
         __debugbreak();
     }
+#if defined(KISAK_NX) && !defined(KISAK_NX2)
+    // Some community mods ship huge (e.g. 4096x4096) DXT textures with
+    // IMG_FLAG_NOMIPMAPS (flags & 2) set, bypassing picmip selection. Decimate
+    // their 4x4 DXT blocks in-place on Switch 1 to stay within Image_NxMaxDimCap().
+    if ( (fileHeader->flags & 2) != 0
+        && image->mapType != 5
+        && fileHeader->dimensions[2] <= 1
+        && (format == D3DFMT_DXT1 || format == D3DFMT_DXT3 || format == D3DFMT_DXT5) )
+    {
+        const int maxCap = Image_NxMaxDimCap();
+        const int w = fileHeader->dimensions[0];
+        const int h = fileHeader->dimensions[1];
+        const int maxDim = w > h ? w : h;
+        if ( maxDim > maxCap && w >= 8 && h >= 8 )
+        {
+            int shift = 0;
+            while ( (maxDim >> shift) > maxCap && (w >> (shift + 1)) >= 4 && (h >> (shift + 1)) >= 4 )
+                ++shift;
+            if ( shift > 0 )
+            {
+                const int step = 1 << shift;
+                const int oldBx = (w + 3) >> 2;
+                const int oldBy = (h + 3) >> 2;
+                const int newW = w >> shift;
+                const int newH = h >> shift;
+                const int newBx = (newW + 3) >> 2;
+                const int newBy = (newH + 3) >> 2;
+                for ( int by = 0; by < newBy; ++by )
+                {
+                    int srcY = by * step;
+                    if ( srcY >= oldBy )
+                        srcY = oldBy - 1;
+                    for ( int bx = 0; bx < newBx; ++bx )
+                    {
+                        int srcX = bx * step;
+                        if ( srcX >= oldBx )
+                            srcX = oldBx - 1;
+                        const size_t dstOff = static_cast<size_t>(by * newBx + bx) * bytesPerBlock;
+                        const size_t srcOff = static_cast<size_t>(srcY * oldBx + srcX) * bytesPerBlock;
+                        if ( dstOff != srcOff )
+                            memcpy(data + dstOff, data + srcOff, bytesPerBlock);
+                    }
+                }
+                GfxImageFileHeader shrunkHeader = *fileHeader;
+                shrunkHeader.dimensions[0] = static_cast<__int16>(newW);
+                shrunkHeader.dimensions[1] = static_cast<__int16>(newH);
+                Image_TrackBytes -= image->loadedSize;
+                image->loadedSize = newBx * newBy * bytesPerBlock;
+                Image_TrackBytes += image->loadedSize;
+                Image_SetupFromFile(image, &shrunkHeader, format);
+                Image_UploadData(image, format, D3DCUBEMAP_FACE_POSITIVE_X, 0, data);
+                return;
+            }
+        }
+    }
+#endif
     Image_SetupFromFile(image, fileHeader, format);
     if ( image->mapType == 5 )
         faceCount = 6;

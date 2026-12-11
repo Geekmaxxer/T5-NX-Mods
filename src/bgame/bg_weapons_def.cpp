@@ -425,10 +425,7 @@ void __cdecl BG_SetupWeaponMountedVersions(unsigned int weaponIndex, void (__cde
 
 bool __cdecl BG_IsDefaultWeapon(const char *name)
 {
-    bool v2; // [esp+0h] [ebp-8h]
-
-    v2 = fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string;
-    return !v2 && useFastFile->current.enabled && DB_IsXAssetDefault(ASSET_TYPE_WEAPON, name);
+    return useFastFile->current.enabled && DB_IsXAssetDefault(ASSET_TYPE_WEAPON, name);
 }
 
 int __cdecl BG_GetWeaponIndexForName(const char *name)

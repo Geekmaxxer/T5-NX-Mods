@@ -2463,7 +2463,7 @@ void R_StreamUpdate_CombineImportance()
     {
         PROF_SCOPED("R_Stream combine materials");
 
-        for (materialIndex = 0; materialIndex < 0x1000; ++materialIndex)
+        for (materialIndex = 0; materialIndex < 8192; ++materialIndex)
         {
             if (streamFrontendGlob.materialImportance[materialIndex] != 0.0
                 && (streamFrontendGlob.materialPreventBits[materialIndex >> 5] & (1 << (materialIndex & 0x1F))) == 0)
@@ -2520,7 +2520,7 @@ void __cdecl R_StreamUpdateForXModel(const XModel *remoteModel, float distSq)
                 {
                     __debugbreak();
                 }
-                if (materialIndex >= 4096
+                if (materialIndex >= 8192
                     && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_stream.cpp",
                         3532,

@@ -427,7 +427,7 @@ struct MaterialMemory // sizeof=0x8
 struct MaterialList
 {
         unsigned int count;
-        MaterialMemory sorted[4096];
+        MaterialMemory sorted[8192];
 };
 
 struct PerMapMaterialTable // sizeof=0x8

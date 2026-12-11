@@ -55,16 +55,16 @@ extern bool g_minimumFastFileLoaded;                                        // d
 // destructibledef 64, xanim 5100, xmodel 1000, techset 2048, image 4608, lightdef 32,
 // menufile 164, menu 1024, localize 10240, fx 500, rawfile 1024, stringtable 576.
 // These assets are referred to by pointer, so a bigger pool only costs memory
-// (about 7.5 MB on Switch). Not raised: materials (the draw surface keeps a 12-bit
-// sorted index, so 4096 is a hard limit), sounds and weapons (other fixed tables
-// depend on them).
+// (about 7.5 MB on Switch). Unique active materials are still capped at 4096 in
+// rgp.sortedMaterials because draw surfaces hold a 12-bit sorted index, while
+// POOLSIZE_MATERIAL=8192 lets mods and patch/override zones shadow stock assets.
 #define POOLSIZE_XMODELPIECES      256
 #define POOLSIZE_PHYSPRESET        256
 #define POOLSIZE_PHYSCONSTRAINTS   256
 #define POOLSIZE_DESTRUCTIBLEDEF   256
 #define POOLSIZE_XANIM             16384
 #define POOLSIZE_XMODEL            4096
-#define POOLSIZE_MATERIAL          4096
+#define POOLSIZE_MATERIAL          8192
 #define POOLSIZE_TECHSET           4096
 //#define POOLSIZE_IMAGE             4224
 #define POOLSIZE_IMAGE             9216
@@ -4191,6 +4191,7 @@ int __cdecl DB_TryLoadXFileInternal(const char *zoneName, int zoneFlags)
         if ( v2
             || (v3 = strstr(zoneName, "_patch"), v3)
             || (v4 = strstr(zoneName, "default"), v4)
+            || !I_stricmp(zoneName, "dev_mp")
             || loc_language
             && (LanguageNameAbbr = SEH_GetLanguageNameAbbr(loc_language->current.unsignedInt),
                     !I_strnicmp(zoneName, LanguageNameAbbr, 3)) )
@@ -5496,10 +5497,20 @@ char *__cdecl DB_ReferencedFFChecksums()
     return g_zoneNameList;
 }
 
+static void DB_AppendEncodedToken(char *dest, int destSize, const char *src)
+{
+    int len = static_cast<int>(strlen(dest));
+    while ( src && *src && len + 1 < destSize )
+    {
+        dest[len++] = (*src == ' ') ? '|' : *src;
+        ++src;
+    }
+    dest[len] = 0;
+}
+
 char *__cdecl DB_ReferencedFFNameList()
 {
     const char *LanguageNameAbbr; // eax
-    const char *String; // eax
     int i; // [esp+4h] [ebp-8h]
 
     g_zoneNameList[0] = 0;
@@ -5512,20 +5523,21 @@ char *__cdecl DB_ReferencedFFNameList()
             {
                 if ( g_zoneNameList[0] )
                     I_strncat(g_zoneNameList, 2080, " ");
-                if ( g_zoneNames[i].dir == FFD_MOD_DIR )
+                const char *modStr = (g_zoneNames[i].dir == FFD_MOD_DIR) ? fs_gameDirVar->current.string : nullptr;
+                const char *userStr = (g_zoneNames[i].dir == FFD_USER_MAP) ? Dvar_GetString("fs_usermapdir") : nullptr;
+                if ( modStr )
                 {
-                    I_strncat(g_zoneNameList, 2080, fs_gameDirVar->current.string);
-                    I_strncat(g_zoneNameList, 2080, "/");
+                    DB_AppendEncodedToken(g_zoneNameList, 2080, modStr);
+                    DB_AppendEncodedToken(g_zoneNameList, 2080, "/");
                 }
-                else if ( g_zoneNames[i].dir == FFD_USER_MAP )
+                else if ( userStr )
                 {
-                    I_strncat(g_zoneNameList, 2080, "usermaps");
-                    I_strncat(g_zoneNameList, 2080, "/");
-                    String = Dvar_GetString("fs_usermapdir");
-                    I_strncat(g_zoneNameList, 2080, String);
-                    I_strncat(g_zoneNameList, 2080, "/");
+                    DB_AppendEncodedToken(g_zoneNameList, 2080, "usermaps");
+                    DB_AppendEncodedToken(g_zoneNameList, 2080, "/");
+                    DB_AppendEncodedToken(g_zoneNameList, 2080, userStr);
+                    DB_AppendEncodedToken(g_zoneNameList, 2080, "/");
                 }
-                I_strncat(g_zoneNameList, 2080, g_zoneNames[i].name);
+                DB_AppendEncodedToken(g_zoneNameList, 2080, g_zoneNames[i].name);
             }
         }
     }

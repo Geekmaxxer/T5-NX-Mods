@@ -693,6 +693,30 @@ void __cdecl FS_SetRestrictions()
     }
 }
 
+static void FS_AppendEncodedToken(char *dest, int destSize, const char *src)
+{
+    int len = static_cast<int>(strlen(dest));
+    while ( src && *src && len + 1 < destSize )
+    {
+        dest[len++] = (*src == ' ') ? '|' : *src;
+        ++src;
+    }
+    dest[len] = 0;
+}
+
+static auto FS_CopyDecodedToken(const char *src, const char *where)
+{
+    char buf[256];
+    int len = 0;
+    while ( src && *src && len + 1 < static_cast<int>(sizeof(buf)) )
+    {
+        buf[len++] = (*src == '|') ? ' ' : *src;
+        ++src;
+    }
+    buf[len] = 0;
+    return CopyString(buf, where, 11, SCRIPTINSTANCE_SERVER);
+}
+
 char info2_0[16384];
 char info3[16384];
 void __cdecl FS_LoadedIwds(const char **checksums, const char **names)
@@ -710,7 +734,7 @@ void __cdecl FS_LoadedIwds(const char **checksums, const char **names)
             I_strncat(info2_0, 0x4000, v2);
             if ( info3[0] )
                 I_strncat(info3, 0x4000, " ");
-            I_strncat(info3, 0x4000, search->iwd->iwdBasename);
+            FS_AppendEncodedToken(info3, 0x4000, search->iwd->iwdBasename);
         }
     }
     *checksums = info2_0;
@@ -755,9 +779,9 @@ void __cdecl FS_ReferencedIwds(const char **checksums, const char **names)
         I_strncat(info5, 0x4000, v2);
         if ( info8[0] )
             I_strncat(info8, 0x4000, " ");
-        I_strncat(info8, 0x4000, iwd->iwdGamename);
-        I_strncat(info8, 0x4000, "/");
-        I_strncat(info8, 0x4000, iwd->iwdBasename);
+        FS_AppendEncodedToken(info8, 0x4000, iwd->iwdGamename);
+        FS_AppendEncodedToken(info8, 0x4000, "/");
+        FS_AppendEncodedToken(info8, 0x4000, iwd->iwdBasename);
     }
     if ( *(_BYTE *)fs_gameDirVar->current.string )
     {
@@ -773,9 +797,9 @@ void __cdecl FS_ReferencedIwds(const char **checksums, const char **names)
                 I_strncat(info5, 0x4000, v3);
                 if ( info8[0] )
                     I_strncat(info8, 0x4000, " ");
-                I_strncat(info8, 0x4000, search->iwd->iwdGamename);
-                I_strncat(info8, 0x4000, "/");
-                I_strncat(info8, 0x4000, search->iwd->iwdBasename);
+                FS_AppendEncodedToken(info8, 0x4000, search->iwd->iwdGamename);
+                FS_AppendEncodedToken(info8, 0x4000, "/");
+                FS_AppendEncodedToken(info8, 0x4000, search->iwd->iwdBasename);
             }
         }
     }
@@ -862,7 +886,7 @@ char __cdecl FS_PureServerSetLoadedIwds(char *iwdSums, char *iwdNames)
     for ( argIndex = 0; argIndex < v9; ++argIndex )
     {
         v4 = (char *)Cmd_Argv(argIndex);
-        v5 = CopyString(v4, "FS_PureServerSetLoadedIwds", 11, SCRIPTINSTANCE_SERVER);
+        v5 = FS_CopyDecodedToken(v4, "FS_PureServerSetLoadedIwds");
         s0[argIndex] = v5;
     }
     Cmd_EndTokenizedString();
@@ -980,7 +1004,7 @@ int __cdecl FS_ServerSetReferencedFiles(
         for ( ia = 0; ia < d; ++ia )
         {
             v6 = (char *)Cmd_Argv(ia);
-            fs_names[ia] = CopyString(v6, "FS_ServerSetReferencedFiles", 11, SCRIPTINSTANCE_SERVER);
+            fs_names[ia] = FS_CopyDecodedToken(v6, "FS_ServerSetReferencedFiles");
         }
         Cmd_EndTokenizedString();
     }

@@ -47,10 +47,10 @@ struct StreamFrontendGlob
     int extraBufferSize;
     unsigned int frame;
     _BYTE gap14[108];
-    float materialImportance[4096];
-    unsigned int materialImportanceBits[128];
-    unsigned int materialTouchBits[128];
-    unsigned int materialPreventBits[128];
+    float materialImportance[8192];
+    unsigned int materialImportanceBits[256];
+    unsigned int materialTouchBits[256];
+    unsigned int materialPreventBits[256];
     float modelDistance[1000];
     _BYTE gap5620[96];
     unsigned int modelDistanceBits[32];
