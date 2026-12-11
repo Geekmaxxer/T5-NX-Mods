@@ -113,94 +113,136 @@ void __cdecl FS_SV_Rename(char *from, char *to, char *dir)
     }
 }
 
-int __cdecl FS_GetModList(char *listbuf, int bufsize)
+static bool FS_ReadModJsonField(const char *jsonPath, const char *key, char *out, int outSize)
 {
-    char v3; // [esp+3h] [ebp-181h]
-    char *v4; // [esp+8h] [ebp-17Ch]
-    char *v5; // [esp+Ch] [ebp-178h]
-    char v6; // [esp+13h] [ebp-171h]
-    char *v7; // [esp+18h] [ebp-16Ch]
-    char *v8; // [esp+1Ch] [ebp-168h]
-    char v9; // [esp+33h] [ebp-151h]
-    char *v10; // [esp+38h] [ebp-14Ch]
-    char *v11; // [esp+3Ch] [ebp-148h]
-    FILE *file; // [esp+50h] [ebp-134h]
-    int nMods; // [esp+54h] [ebp-130h]
-    int nDescLen; // [esp+58h] [ebp-12Ch]
-    int nDescLena; // [esp+58h] [ebp-12Ch]
-    int descHandle; // [esp+5Ch] [ebp-128h] BYREF
-    const char *basepath; // [esp+60h] [ebp-124h]
-    int dummy; // [esp+64h] [ebp-120h] BYREF
-    char *name; // [esp+68h] [ebp-11Ch]
-    char descPath[256]; // [esp+6Ch] [ebp-118h] BYREF
-    int nPotential; // [esp+170h] [ebp-14h]
-    int nLen; // [esp+174h] [ebp-10h]
-    int nTotal; // [esp+178h] [ebp-Ch]
-    int i; // [esp+17Ch] [ebp-8h]
-    char **pFiles; // [esp+180h] [ebp-4h]
-    char *listbufa; // [esp+18Ch] [ebp+8h]
+    FILE *fp = fopen(jsonPath, "rb");
+    if ( !fp )
+        return false;
+    char buf[4096];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    buf[n] = 0;
 
-    pFiles = 0;
-    *listbuf = 0;
-    nTotal = 0;
-    nPotential = 0;
-    nMods = 0;
-    basepath = fs_homepath->current.string;
-    Com_sprintf(descPath, 0x100u, "%s/%s", basepath, "mods");
-    pFiles = (char **)Sys_ListFiles(descPath, 0, 0, &dummy, 1);
-    nPotential = Sys_CountFileList(pFiles);
-    for ( i = 0; i < nPotential; ++i )
+    char pat[64];
+    Com_sprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(buf, pat);
+    if ( !p )
+        return false;
+    p = strchr(p + strlen(pat), ':');
+    if ( !p )
+        return false;
+    ++p;
+    while ( *p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' )
+        ++p;
+    if ( *p != '"' )
+        return false;
+    ++p;
+    int wi = 0;
+    while ( *p && *p != '"' && wi + 1 < outSize )
     {
-        name = pFiles[i];
-        nLen = strlen(name) + 1;
-        v11 = name;
-        v10 = descPath;
-        do
+        if ( *p == '\\' && p[1] )
         {
-            v9 = *v11;
-            *v10++ = *v11++;
+            ++p;
+            out[wi++] = *p++;
         }
-        while ( v9 );
-        I_strncat(descPath, 256, "/description.txt");
-        if ( FS_SV_FOpenFileRead(descPath, (char*)"mods", &descHandle) > 0 && descHandle )
+        else if ( *p == '\r' || *p == '\n' )
         {
-            file = FS_FileForHandle(descHandle);
-            Com_Memset((unsigned int *)descPath, 0, 256);
-            nDescLen = FS_FileRead(descPath, 0x30u, file);
-            if ( nDescLen >= 0 )
-                descPath[nDescLen] = 0;
-            FS_FCloseFile(descHandle);
+            ++p;
         }
         else
         {
-            Com_Printf(10, "FS_GetModList: failed to open %s\n", descPath);
-            descPath[0] = 0;
+            out[wi++] = *p++;
         }
-        nDescLena = &descPath[strlen(descPath) + 1] - &descPath[1] + 1;
-        if ( nLen + nTotal + nDescLena + 2 >= bufsize )
-            break;
-        v8 = name;
-        v7 = listbuf;
-        do
-        {
-            v6 = *v8;
-            *v7++ = *v8++;
-        }
-        while ( v6 );
-        listbufa = &listbuf[nLen];
-        v5 = descPath;
-        v4 = listbufa;
-        do
-        {
-            v3 = *v5;
-            *v4++ = *v5++;
-        }
-        while ( v3 );
-        listbuf = &listbufa[nDescLena];
-        nTotal += nDescLena + nLen;
-        ++nMods;
     }
-    FS_FreeFileList((const char **)pFiles);
+    out[wi] = 0;
+    return wi > 0;
+}
+
+int __cdecl FS_GetModList(char *listbuf, int bufsize)
+{
+    int nMods = 0;
+    int nTotal = 0;
+    *listbuf = 0;
+
+    const char *roots[2] = {
+        fs_homepath ? fs_homepath->current.string : nullptr,
+        fs_basepath ? fs_basepath->current.string : nullptr
+    };
+    const int MAX_SEEN_MODS = 128;
+    char seenNames[MAX_SEEN_MODS][64];
+    int seenCount = 0;
+
+    for ( int r = 0; r < 2; ++r )
+    {
+        if ( !roots[r] || !roots[r][0] )
+            continue;
+        if ( r == 1 && roots[0] && !I_stricmp(roots[0], roots[1]) )
+            continue;
+
+        char modsDir[260];
+        int dummy = 0;
+        Com_sprintf(modsDir, sizeof(modsDir), "%s/%s", roots[r], "mods");
+        char **pFiles = (char **)Sys_ListFiles(modsDir, 0, 0, &dummy, 1);
+        int nPotential = Sys_CountFileList(pFiles);
+        for ( int i = 0; i < nPotential; ++i )
+        {
+            const char *name = pFiles[i];
+            if ( !name || !name[0] || name[0] == '.' || !I_stricmp(name, "_ds_store") )
+                continue;
+
+            bool duplicate = false;
+            for ( int s = 0; s < seenCount; ++s )
+            {
+                if ( !I_stricmp(seenNames[s], name) )
+                {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if ( duplicate )
+                continue;
+            if ( seenCount < MAX_SEEN_MODS )
+                I_strncpyz(seenNames[seenCount++], name, 64);
+
+            char descPath[254];
+            descPath[0] = 0;
+
+            char metaPath[512];
+            Com_sprintf(metaPath, sizeof(metaPath), "%s/%s/mod.json", modsDir, name);
+            if ( !FS_ReadModJsonField(metaPath, "name", descPath, sizeof(descPath))
+                && !FS_ReadModJsonField(metaPath, "desc", descPath, sizeof(descPath)) )
+            {
+                Com_sprintf(metaPath, sizeof(metaPath), "%s/%s/description.txt", modsDir, name);
+                FILE *fp = fopen(metaPath, "rb");
+                if ( fp )
+                {
+                    size_t nDescLen = fread(descPath, 1, sizeof(descPath) - 1, fp);
+                    fclose(fp);
+                    descPath[nDescLen] = 0;
+                    for ( size_t k = 0; k < nDescLen; ++k )
+                    {
+                        if ( descPath[k] == '\r' || descPath[k] == '\n' )
+                            descPath[k] = ' ';
+                    }
+                }
+            }
+            if ( !descPath[0] )
+                I_strncpyz(descPath, name, sizeof(descPath));
+
+            int nLen = (int)strlen(name) + 1;
+            int nDescLenOut = (int)strlen(descPath) + 1;
+            if ( nLen + nTotal + nDescLenOut + 2 >= bufsize )
+                break;
+
+            memcpy(listbuf, name, nLen);
+            listbuf += nLen;
+            memcpy(listbuf, descPath, nDescLenOut);
+            listbuf += nDescLenOut;
+            nTotal += nLen + nDescLenOut;
+            ++nMods;
+        }
+        FS_FreeFileList((const char **)pFiles);
+    }
     return nMods;
 }
 

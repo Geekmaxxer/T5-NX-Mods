@@ -621,7 +621,7 @@ unsigned __int16 db_hashTable[0x8000/*32768*/];
 XAssetEntryPoolEntry g_assetEntryPool[DB_ASSET_ENTRY_COUNT];
 XZoneName g_zoneNames[33];
 
-XAssetEntry *g_copyInfo[3072];
+XAssetEntry *g_copyInfo[8192];
 unsigned int g_copyInfoCount;
 
 unsigned int g_zoneAllocType;
@@ -2744,9 +2744,11 @@ XAssetEntryPoolEntry *__cdecl DB_LinkXAssetEntry(XAssetEntry *newEntry, int allo
         //     exemption with whichever is real.
 #ifdef KISAK_SP
         if ( !*g_defaultAssetName[type] && type != ASSET_TYPE_RAWFILE && type != ASSET_TYPE_MAP_ENTS
-            && type != ASSET_TYPE_DDL )
+            && type != ASSET_TYPE_DDL
+            && type != ASSET_TYPE_SOUND && type != ASSET_TYPE_SOUND_PATCH && type != ASSET_TYPE_SNDDRIVER_GLOBALS )
 #else
-        if ( !*g_defaultAssetName[type] && type != ASSET_TYPE_RAWFILE && type != ASSET_TYPE_MAP_ENTS )
+        if ( !*g_defaultAssetName[type] && type != ASSET_TYPE_RAWFILE && type != ASSET_TYPE_MAP_ENTS
+            && type != ASSET_TYPE_SOUND && type != ASSET_TYPE_SOUND_PATCH && type != ASSET_TYPE_SNDDRIVER_GLOBALS )
 #endif
         {
             Sys_LeaveCriticalSection(CRITSECT_DBHASH);
@@ -2992,10 +2994,10 @@ void __cdecl DB_DelayedCloneXAsset(XAssetEntry *newEntry)
     }
     else
     {
-        if ( g_copyInfoCount >= 0xC00 )
+        if ( g_copyInfoCount >= 8192 )
         {
             Com_Printf(0, "g_copyInfo exceeded: too many asset overrides in one call to DB_LoadXAssets.\n");
-            for ( i = 0; i < 0xC00; ++i )
+            for ( i = 0; i < 8192; ++i )
             {
                 v9 = DB_GetXAssetName(&g_copyInfo[i]->asset);
                 v3 = DB_GetXAssetTypeName(g_copyInfo[i]->asset.type);
@@ -3040,7 +3042,12 @@ bool __cdecl DB_OverrideAsset(unsigned int newZoneIndex, unsigned int existingZo
         __debugbreak();
     }
     newPriority = DB_GetZonePriority(g_zoneNames[newZoneIndex].flags & 0x17FFFFFF);
-    return newPriority >= DB_GetZonePriority(g_zoneNames[existingZoneIndex].flags & 0x17FFFFFF);
+    int existingPriority = DB_GetZonePriority(g_zoneNames[existingZoneIndex].flags & 0x17FFFFFF);
+    if ( g_zoneNames[newZoneIndex].dir == FFD_MOD_DIR && (g_zoneNames[newZoneIndex].flags & 0x10000) )
+        newPriority = 62;
+    if ( g_zoneNames[existingZoneIndex].dir == FFD_MOD_DIR && (g_zoneNames[existingZoneIndex].flags & 0x10000) )
+        existingPriority = 62;
+    return newPriority >= existingPriority;
 }
 
 void __cdecl DB_GetXAsset(XAssetType type, XAssetHeader header)
@@ -3316,8 +3323,8 @@ void __cdecl DB_LoadXAssets(XZoneInfo *zoneInfo, unsigned int zoneCount, int syn
     int language; // [esp+4h] [ebp-324h] BYREF
     unsigned int k; // [esp+8h] [ebp-320h]
     int maxZones; // [esp+Ch] [ebp-31Ch]
-    XZoneInfo locZoneInfo[10]; // [esp+10h] [ebp-318h] BYREF
-    char zoneName[10][64]; // [esp+88h] [ebp-2A0h] BYREF
+    XZoneInfo locZoneInfo[32]; // [esp+10h] [ebp-318h] BYREF
+    char zoneName[32][64]; // [esp+88h] [ebp-2A0h] BYREF
     unsigned int count; // [esp+310h] [ebp-18h]
     XZone *zone; // [esp+314h] [ebp-14h]
     unsigned int j; // [esp+318h] [ebp-10h]
@@ -3461,8 +3468,8 @@ void __cdecl DB_LoadXAssets(XZoneInfo *zoneInfo, unsigned int zoneCount, int syn
     if ( sync )
         DB_ArchiveAssets();
 
-    maxZones = 10;
-    if ( 2 * zoneCount >= 0xA
+    maxZones = 32;
+    if ( 2 * zoneCount >= 32
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\database\\db_registry.cpp",
                     4783,
@@ -3515,17 +3522,24 @@ void __cdecl DB_LoadXAssets(XZoneInfo *zoneInfo, unsigned int zoneCount, int syn
 
         if ( allocFlags == 0x100 || allocFlags == 0x800 )
         {
+            bool hasPatchZone = false;
             for ( int p = 0; p < 12; ++p )
             {
                 if ( I_strcmp(zoneInfo[k].name, s_dbPatchZoneNames[p]) == 0 )
                 {
-                    locZoneInfo[count].allocFlags = (allocFlags == 0x100) ? 0x400 : 0x2000;
-                    locZoneInfo[count].freeFlags = 0;
-                    Com_sprintf(zoneName[count], 0x40u, "%s_patch", zoneInfo[k].name);
-                    locZoneInfo[count].name = zoneName[count];
-                    ++count;
+                    hasPatchZone = true;
                     break;
                 }
+            }
+            if ( !hasPatchZone && DB_ModZoneExists(va("%s_patch", zoneInfo[k].name)) )
+                hasPatchZone = true;
+            if ( hasPatchZone )
+            {
+                locZoneInfo[count].allocFlags = (allocFlags == 0x100) ? 0x400 : 0x2000;
+                locZoneInfo[count].freeFlags = 0;
+                Com_sprintf(zoneName[count], 0x40u, "%s_patch", zoneInfo[k].name);
+                locZoneInfo[count].name = zoneName[count];
+                ++count;
             }
         }
 
@@ -4147,35 +4161,41 @@ int __cdecl DB_TryLoadXFileInternal(const char *zoneName, int zoneFlags)
     // (retail SP switch arm 0x006324b1 CMP EAX,0x2000000 -> 0x006324bc MOV [EBX],0x1000000).
     // With the MP mask, "frontend" is misclassified as localized and looked for at
     // zone\english\frontend.ff, which does not exist; the file lives at zone\Common\frontend.ff.
+    const bool modActive = fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string;
+    if ( modActive )
+        DB_ModXFileHandle(zoneName, &zoneFile, &zoneDir);
+    if ( zoneFile == (void *)-1 )
+    {
 #ifdef KISAK_SP
-    if ((zoneFlags & 0x1449292) != 0
-        || (DB_BuildOSPath_Unlocalized(zoneName, ".ff", 0x100u, filename), GetFileAttributesA(filename) == -1) )
-    {
-        DB_BuildOSPath(zoneName, ".ff", 0x100u, filename);
-    }
+        if ((zoneFlags & 0x1449292) != 0
+            || (DB_BuildOSPath_Unlocalized(zoneName, ".ff", 0x100u, filename), GetFileAttributesA(filename) == -1) )
+        {
+            DB_BuildOSPath(zoneName, ".ff", 0x100u, filename);
+        }
 #else
-    // Preserve the existing MP tiers, but correct the viewer pair: 0x800
-    // is the base in zone/Common, and 0x1000 is its localized companion.
-    if ((zoneFlags & ((0x2AAAAAA & ~0x800) | 0x1000)) != 0
-        || (DB_BuildOSPath_Unlocalized(zoneName, ".ff", 0x100u, filename), GetFileAttributesA(filename) == -1) )
-    {
-        DB_BuildOSPath(zoneName, ".ff", 0x100u, filename);
-    }
+        // Preserve the existing MP tiers, but correct the viewer pair: 0x800
+        // is the base in zone/Common, and 0x1000 is its localized companion.
+        if ((zoneFlags & ((0x2AAAAAA & ~0x800) | 0x1000)) != 0
+            || (DB_BuildOSPath_Unlocalized(zoneName, ".ff", 0x100u, filename), GetFileAttributesA(filename) == -1) )
+        {
+            DB_BuildOSPath(zoneName, ".ff", 0x100u, filename);
+        }
 #endif
-    zoneFile = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
+        zoneFile = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
+    }
     if ( zoneFile == (void *)-1 )
         DB_ModXFileHandle(zoneName, &zoneFile, &zoneDir);
     if ( zoneFile == (void *)-1 )
     {
-        v2 = strstr(filename, "_load");
+        v2 = strstr(zoneName, "_load");
         if ( v2
-            || (v3 = strstr(filename, "_patch"), v3)
-            || (v4 = strstr(filename, "default"), v4)
+            || (v3 = strstr(zoneName, "_patch"), v3)
+            || (v4 = strstr(zoneName, "default"), v4)
             || loc_language
             && (LanguageNameAbbr = SEH_GetLanguageNameAbbr(loc_language->current.unsignedInt),
-                    I_strnicmp(filename, LanguageNameAbbr, 3)) )
+                    !I_strnicmp(zoneName, LanguageNameAbbr, 3)) )
         {
-            Com_PrintWarning(10, "WARNING: Could not find zone '%s'\n", filename);
+            Com_PrintWarning(10, "WARNING: Could not find zone '%s'\n", zoneName);
             return 0;
         }
         else
@@ -4370,14 +4390,27 @@ int __cdecl DB_TryLoadXFileInternal(const char *zoneName, int zoneFlags)
         if ( nxKbz <= 0 && !strstr(g_zoneNames[g_zoneIndex].name, "_load") )
         {
             Sys_DatabaseCompleted();
-            Com_Error(
-                ERR_DROP,
-                "%s game file: %s/kbz/%s.kbz\n\n"
-                "Convert your Black Ops game files at hderick.github.io/OpenBLOPS-NX/ "
-                "and copy the result to the SD card.",
-                nxKbz == 0 ? "Missing" : "Damaged",
-                Sys_KbzInstallDir(),
-                g_zoneNames[g_zoneIndex].name);
+            if ( zoneFromModFolder )
+            {
+                Com_Error(
+                    ERR_DROP,
+                    "%s mod fastfile: %s (%s.kbz)\n\n"
+                    "Convert the mod's .ff files to .kbz and copy them into the mod folder.",
+                    nxKbz == 0 ? "Missing" : "Damaged",
+                    filename,
+                    g_zoneNames[g_zoneIndex].name);
+            }
+            else
+            {
+                Com_Error(
+                    ERR_DROP,
+                    "%s game file: %s/kbz/%s.kbz\n\n"
+                    "Convert your Black Ops game files at hderick.github.io/OpenBLOPS-NX/ "
+                    "and copy the result to the SD card.",
+                    nxKbz == 0 ? "Missing" : "Damaged",
+                    Sys_KbzInstallDir(),
+                    g_zoneNames[g_zoneIndex].name);
+            }
             return 0;
         }
 #endif
@@ -4568,17 +4601,26 @@ bool __cdecl DB_GetZoneAllocType(int zoneFlags)
     return zoneFlags >= 0x100000;
 }
 
+static bool DB_ProbeFileExists(const char *path)
+{
+    void *h = CreateFileA(path, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
+    if ( h == (void *)-1 )
+        return false;
+    CloseHandle(h);
+    return true;
+}
+
 void __cdecl DB_ModXFileHandle(const char *zoneName, void **zoneFile, FF_DIR *zoneDir)
 {
     const char *String; // eax
     const char *v4; // eax
-    bool v6; // [esp+4h] [ebp-10Ch]
+    bool hasModDir; // [esp+4h] [ebp-10Ch]
     char filename[260]; // [esp+8h] [ebp-108h] BYREF
 
-    v6 = fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string;
-    // a mod's other zones (a custom map such as mods/Kowloon/zombie_kow.ff) load from the mod's
-    // folder too, as with LinkerMod on PC; the retail game only took mod.ff from there
-    if ( v6 && I_stricmp(zoneName, "mod") && DB_FileExists(zoneName, FFD_MOD_DIR) )
+    hasModDir = fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string;
+    // All zones shipped inside an active mod folder (mod..mod7, custom maps,
+    // *_patch_override, and stock zone overrides) take precedence from FFD_MOD_DIR.
+    if ( hasModDir && DB_FileExists(zoneName, FFD_MOD_DIR) )
     {
         DB_BuildOSPath_FromSource(zoneName, FFD_MOD_DIR, 0x100u, filename);
         *zoneFile = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
@@ -4588,24 +4630,14 @@ void __cdecl DB_ModXFileHandle(const char *zoneName, void **zoneFile, FF_DIR *zo
             return;
         }
     }
-    if ( !v6 || I_stricmp(zoneName, "mod") )
+    if ( fs_usermapDir && *(_BYTE *)fs_usermapDir->current.string )
     {
-        if ( fs_usermapDir && *(_BYTE *)fs_usermapDir->current.string )
-        {
-            String = Dvar_GetString("fs_usermapDir");
-            v4 = va("%s\\%s", String, zoneName);
-            DB_BuildOSPath_ForUsermap(v4, 0x100u, filename);
-            *zoneFile = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
-            if ( *zoneFile != (void *)-1 )
-                *zoneDir = FFD_USER_MAP;
-        }
-    }
-    else
-    {
-        DB_BuildOSPath_FromSource(zoneName, FFD_MOD_DIR, 0x100u, filename);
+        String = Dvar_GetString("fs_usermapDir");
+        v4 = va("%s\\%s", String, zoneName);
+        DB_BuildOSPath_ForUsermap(v4, 0x100u, filename);
         *zoneFile = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
         if ( *zoneFile != (void *)-1 )
-            *zoneDir = FFD_MOD_DIR;
+            *zoneDir = FFD_USER_MAP;
     }
 }
 
@@ -4628,21 +4660,41 @@ void __cdecl DB_BuildOSPath_FromSource(const char *zoneName, FF_DIR source, unsi
             {
                 __debugbreak();
             }
-            Com_sprintf(filename, size, "%s\\%s\\%s.ff", fs_homepath->current.string, fs_gameDirVar->current.string, zoneName);
-            // A mod can also sit in the game folder (<game>/mods/<name>/); the home
-            // folder still comes first, as on PC.
+            const char *roots[2] = {
+                fs_homepath->current.string,
+                (fs_basepath && *fs_basepath->current.string) ? fs_basepath->current.string : nullptr
+            };
+            const char *lang = Win_GetLanguage();
+            if ( !lang || !*lang )
+                lang = "english";
+            const char *exts[] = {
+                ".ff",
+#ifdef KISAK_64BIT
+                ".kbz",
+#endif
+            };
+            for ( int r = 0; r < 2; ++r )
             {
-                void *probe = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
-                if ( probe != (void *)-1 )
-                    CloseHandle(probe);
-                else if ( fs_basepath && *fs_basepath->current.string )
-                    Com_sprintf(filename, size, "%s\\%s\\%s.ff", fs_basepath->current.string,
-                                fs_gameDirVar->current.string, zoneName);
+                if ( !roots[r] || !roots[r][0] )
+                    continue;
+                if ( r == 1 && !I_stricmp(roots[0], roots[1]) )
+                    continue;
+                const char *subDirs[3] = { "", "\\zone\\Common", va("\\zone\\%s", lang) };
+                for ( int s = 0; s < 3; ++s )
+                {
+                    for ( size_t e = 0; e < sizeof(exts) / sizeof(exts[0]); ++e )
+                    {
+                        Com_sprintf(filename, size, "%s\\%s%s\\%s%s", roots[r], fs_gameDirVar->current.string, subDirs[s], zoneName, exts[e]);
+                        if ( DB_ProbeFileExists(filename) )
+                            return;
+                    }
+                }
             }
+            Com_sprintf(filename, size, "%s\\%s\\%s.ff", fs_homepath->current.string, fs_gameDirVar->current.string, zoneName);
         }
         else if ( source == FFD_USER_MAP )
         {
-            Com_sprintf(filename, size, "%s\\%s\\%s\\%s.ff", fs_homepath->current.string, "usermaps", zoneName, zoneName);
+            DB_BuildOSPath_ForUsermap(zoneName, size, filename);
         }
         else if ( !Assert_MyHandler(
                                  "C:\\projects_pc\\cod\\codsrc\\src\\database\\db_registry.cpp",
@@ -4663,6 +4715,29 @@ void __cdecl DB_BuildOSPath_FromSource(const char *zoneName, FF_DIR source, unsi
 
 void __cdecl DB_BuildOSPath_ForUsermap(const char *zoneName, unsigned int size, char *filename)
 {
+    const char *roots[2] = {
+        fs_homepath->current.string,
+        (fs_basepath && *fs_basepath->current.string) ? fs_basepath->current.string : nullptr
+    };
+    const char *exts[] = {
+        ".ff",
+#ifdef KISAK_64BIT
+        ".kbz",
+#endif
+    };
+    for ( int r = 0; r < 2; ++r )
+    {
+        if ( !roots[r] || !roots[r][0] )
+            continue;
+        if ( r == 1 && !I_stricmp(roots[0], roots[1]) )
+            continue;
+        for ( size_t e = 0; e < sizeof(exts) / sizeof(exts[0]); ++e )
+        {
+            Com_sprintf(filename, size, "%s\\%s\\%s%s", roots[r], "usermaps", zoneName, exts[e]);
+            if ( DB_ProbeFileExists(filename) )
+                return;
+        }
+    }
     Com_sprintf(filename, size, "%s\\%s\\%s.ff", fs_homepath->current.string, "usermaps", zoneName);
 }
 
@@ -5488,25 +5563,21 @@ char __cdecl DB_FileExists(const char *zoneName, FF_DIR source)
     return 1;
 }
 
+bool DB_ModZoneExists(const char *zoneName)
+{
+    return zoneName && *zoneName && fs_gameDirVar && *fs_gameDirVar->current.string
+        && DB_FileExists(zoneName, FFD_MOD_DIR);
+}
+
 // a map that ships inside the running mod's folder
 bool DB_ModMapExists(const char *mapname)
 {
-    return fs_gameDirVar && *fs_gameDirVar->current.string && DB_FileExists(mapname, FFD_MOD_DIR);
+    return DB_ModZoneExists(mapname);
 }
 
 char __cdecl DB_ModFileExists()
 {
-    char filename[256]; // [esp+4h] [ebp-108h] BYREF
-    void *zoneFile; // [esp+108h] [ebp-4h]
-
-    if ( !fs_gameDirVar || !*(_BYTE *)fs_gameDirVar->current.string )
-        return 0;
-    DB_BuildOSPath_FromSource("mod", FFD_MOD_DIR, 0x100u, filename);
-    zoneFile = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
-    if ( zoneFile == (void *)-1 )
-        return 0;
-    CloseHandle(zoneFile);
-    return 1;
+    return DB_ModZoneExists("mod") ? 1 : 0;
 }
 
 void __cdecl DB_AddUserMapDir(char *zoneName)
@@ -5608,9 +5679,80 @@ void __cdecl DB_LoadFastFilesForPC()
 #endif
 }
 
+static char s_loadedModDir[256] = "";
+
+static int DB_AppendModZones(XZoneInfo *zoneInfo, int zoneCount, int maxZones, int modAllocFlags)
+{
+    static const char *const s_modZoneNames[8] = {
+        "mod", "mod1", "mod2", "mod3", "mod4", "mod5", "mod6", "mod7"
+    };
+    for ( int i = 0; i < 8 && zoneCount < maxZones; ++i )
+    {
+        if ( DB_ModZoneExists(s_modZoneNames[i]) )
+        {
+            zoneInfo[zoneCount].name = s_modZoneNames[i];
+            zoneInfo[zoneCount].allocFlags = modAllocFlags;
+            zoneInfo[zoneCount++].freeFlags = 0;
+        }
+    }
+    const char *cur = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
+    I_strncpyz(s_loadedModDir, cur, sizeof(s_loadedModDir));
+    return zoneCount;
+}
+
+bool DB_ModNeedsReload()
+{
+    const char *cur = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
+    return I_stricmp(s_loadedModDir, cur) != 0;
+}
+
+void DB_ReloadModZones()
+{
+    if ( !useFastFile || !useFastFile->current.enabled )
+    {
+        const char *cur = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
+        I_strncpyz(s_loadedModDir, cur, sizeof(s_loadedModDir));
+        return;
+    }
+
+    DB_SyncXAssets();
+    DB_ReleaseXAssets();
+
+    // Unload from mod tier upward on prim[0] (and UI/frontend on prim[1] if still resident)
+    // in strict PMem LIFO order.
+    XZoneInfo unloadInfo[2];
+    unloadInfo[0].name = nullptr;
+    unloadInfo[0].allocFlags = 0;
+#ifdef KISAK_SP
+    unloadInfo[0].freeFlags = 0x20;
+    unloadInfo[1].name = nullptr;
+    unloadInfo[1].allocFlags = 0;
+    unloadInfo[1].freeFlags = 0x6000000;
+#else
+    unloadInfo[0].freeFlags = 64;
+    unloadInfo[1].name = nullptr;
+    unloadInfo[1].allocFlags = 0;
+    unloadInfo[1].freeFlags = 0x4000000;
+#endif
+    DB_LoadXAssets(unloadInfo, 2u, 0);
+    DB_SyncXAssets();
+
+    XZoneInfo zoneInfo[8];
+#ifdef KISAK_SP
+    int zoneCount = DB_AppendModZones(zoneInfo, 0, 8, 0x20);
+#else
+    int zoneCount = DB_AppendModZones(zoneInfo, 0, 8, 64);
+#endif
+    if ( zoneCount > 0 )
+    {
+        DB_LoadXAssets(zoneInfo, (unsigned int)zoneCount, 0);
+        DB_SyncXAssets();
+    }
+}
+
 void __cdecl DB_LoadGraphicsAssetsForPC()
 {
-    XZoneInfo zoneInfo[6]; // [esp+0h] [ebp-50h] BYREF
+    XZoneInfo zoneInfo[12]; // [esp+0h] [ebp-50h] BYREF
     unsigned int zoneCount; // [esp+4Ch] [ebp-4h]
 
 #ifdef KISAK_SP
@@ -5678,13 +5820,7 @@ void __cdecl DB_LoadGraphicsAssetsForPC()
     zoneInfo[0].name = "patch";
     zoneInfo[0].allocFlags = 8;
     zoneInfo[0].freeFlags = 0;
-    zoneCount = 1;
-    if ( DB_ModFileExists() )
-    {
-        zoneInfo[zoneCount].name = "mod";
-        zoneInfo[zoneCount].allocFlags = 0x20;
-        zoneInfo[zoneCount++].freeFlags = 0;
-    }
+    zoneCount = (unsigned int)DB_AppendModZones(zoneInfo, 1, 12, 0x20);
 #else
     zoneInfo[0].name = "code_post_gfx_mp";
     zoneInfo[0].allocFlags = 1;
@@ -5698,15 +5834,9 @@ void __cdecl DB_LoadGraphicsAssetsForPC()
     zoneInfo[1].name = "patch_mp";
     zoneInfo[1].allocFlags = 16;
     zoneInfo[1].freeFlags = 0;
-    zoneCount = 2;
-    if ( DB_ModFileExists() )
-    {
-        zoneInfo[zoneCount].name = "mod";
-        zoneInfo[zoneCount].allocFlags = 64;
-        zoneInfo[zoneCount++].freeFlags = 0;
-    }
+    zoneCount = (unsigned int)DB_AppendModZones(zoneInfo, 2, 12, 64);
 #endif
-    if ( zoneCount > 6
+    if ( zoneCount > 12
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\database\\db_registry.cpp",
                     6304,

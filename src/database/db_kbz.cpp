@@ -757,8 +757,9 @@ int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone, boo
         char *dst = cand[nCand];
         Sys_KbzNativePath(ffFilename, dst, 512);
         size_t len = strlen(dst);
-        if (len >= 3 && !strcmp(dst + len - 3, ".ff")) { strcpy(dst + len - 3, ".kbz"); nCand++; }
-        else if (len + 5 < 512)                        { strcat(dst, ".kbz"); nCand++; }
+        if (len >= 3 && !I_stricmp(dst + len - 3, ".ff"))       { strcpy(dst + len - 3, ".kbz"); nCand++; }
+        else if (len >= 4 && !I_stricmp(dst + len - 4, ".kbz")) { nCand++; }
+        else if (len + 5 < 512)                                 { strcat(dst, ".kbz"); nCand++; }
     }
     if (besideFirst && nCand == 2) {
         char first[512];

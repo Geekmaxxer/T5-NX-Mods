@@ -1631,24 +1631,44 @@ void __stdcall R_Cinematic_Bink_Free(void *ptr)
 bool __cdecl R_Cinematic_BinkOpen(const char *filename, char playbackFlags, char *errText, unsigned int errTextSize)
 {
     char *cwd; // [esp+4h] [ebp-20Ch]
-    char filepath[2][256]; // [esp+8h] [ebp-208h] BYREF
+    char filepath[6][256]; // [esp+8h] [ebp-208h] BYREF
+    int pathCount = 0;
 
     cwd = Sys_Cwd();
     if ( !cwd && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_cinematic.cpp", 2479, 0, "%s", "cwd") )
         __debugbreak();
-    filepath[1][0] = 0;
     if ( (playbackFlags & 8) != 0 )
     {
-        _snprintf(filepath[0], 0x100u, "bik/%s.%s", filename, "bik");
+        _snprintf(filepath[pathCount++], 0x100u, "bik/%s.%s", filename, "bik");
     }
     else
     {
-        _snprintf(filepath[0], 0x100u, "%s\\main\\video\\%s.%s", cwd, filename, "bik");
-        _snprintf(filepath[1], 0x100u, "%s\\raw\\video\\%s.%s", cwd, filename, "bik");
+        const char *fsGame = Dvar_GetString("fs_game");
+        if ( fsGame && *fsGame )
+        {
+            const char *homePath = Dvar_GetString("fs_homepath");
+            const char *basePath = Dvar_GetString("fs_basepath");
+            if ( homePath && *homePath )
+            {
+                _snprintf(filepath[pathCount++], 0x100u, "%s\\%s\\video\\%s.%s", homePath, fsGame, filename, "bik");
+                _snprintf(filepath[pathCount++], 0x100u, "%s\\%s\\main\\video\\%s.%s", homePath, fsGame, filename, "bik");
+            }
+            if ( basePath && *basePath && (!homePath || I_stricmp(homePath, basePath)) )
+            {
+                _snprintf(filepath[pathCount++], 0x100u, "%s\\%s\\video\\%s.%s", basePath, fsGame, filename, "bik");
+                _snprintf(filepath[pathCount++], 0x100u, "%s\\%s\\main\\video\\%s.%s", basePath, fsGame, filename, "bik");
+            }
+        }
+        _snprintf(filepath[pathCount++], 0x100u, "%s\\main\\video\\%s.%s", cwd, filename, "bik");
+        if ( pathCount < 6 )
+            _snprintf(filepath[pathCount++], 0x100u, "%s\\raw\\video\\%s.%s", cwd, filename, "bik");
     }
-    if ( R_Cinematic_BinkOpenPath(filepath[0], playbackFlags, errText, errTextSize) )
-        return 1;
-    return filepath[1][0] && R_Cinematic_BinkOpenPath(filepath[1], playbackFlags, errText, errTextSize);
+    for ( int i = 0; i < pathCount; ++i )
+    {
+        if ( R_Cinematic_BinkOpenPath(filepath[i], playbackFlags, errText, errTextSize) )
+            return 1;
+    }
+    return 0;
 }
 
 char __cdecl R_Cinematic_BinkOpenPath(

@@ -441,9 +441,14 @@ void LaunchCustomMap(UiContext *dc, const CustomMap &entry)
         Cbuf_AddText(0, va("setclientbeingusedandprimaryandactive\nwait; wait; devmap %s\n", entry.map.c_str()));
         return;
     }
-    // Another mod: load it the way the stock MODS menu does (uiScript RunMod),
-    // then the player picks the map again from this list.
+    // Another mod: queue the mod switch + direct map launch through vid_restart.
     Com_Printf(14, "Custom maps: loading mod '%s' for %s\n", entry.mod.c_str(), entry.map.c_str());
+    Menus_CloseAll(0, dc);
+    ResetLocalSplit();
+    CancelHostSelection();
+    Dvar_SetBoolByName("onlinegame", false); Dvar_SetBoolByName("systemlink", false);
+    Dvar_SetStringByName("g_gametype", "zom");
+    Com_QueueModLaunch(va("setclientbeingusedandprimaryandactive\nwait; wait; devmap %s\n", entry.map.c_str()));
     if (useFastFile->current.enabled)
         DB_SyncXAssets();
     Dvar_SetStringByName("fs_game", va("mods/%s", entry.mod.c_str()));

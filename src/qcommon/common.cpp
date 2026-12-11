@@ -3174,7 +3174,7 @@ void __cdecl Com_LoadLevelFastFiles(char *mapName)
 {
     int ControllerIndex; // eax
     const char *basename; // [esp+44h] [ebp-C4h]
-    XZoneInfo zoneInfo[4]; // [esp+48h] [ebp-C0h] BYREF
+    XZoneInfo zoneInfo[12]; // [esp+48h] [ebp-C0h] BYREF
     char specOpsZoneName[68]; // [esp+78h] [ebp-90h] BYREF
     const char *levelSharedFastFile; // [esp+BCh] [ebp-4Ch]
     char levelPatchZoneName[64]; // [esp+C0h] [ebp-48h] BYREF
@@ -3224,6 +3224,10 @@ void __cdecl Com_LoadLevelFastFiles(char *mapName)
         Dvar_SetBool((dvar_s *)zombiemode, 1);
         Dvar_SetBool((dvar_s *)zombietron, 1);
     }
+    else
+    {
+        Dvar_SetBool((dvar_s *)zombietron, 0);
+    }
     if ( I_stristr(mapName, "zombie_cod5_") )
     {
         Dvar_SetBool((dvar_s *)zombiemode, 1);
@@ -3235,12 +3239,22 @@ void __cdecl Com_LoadLevelFastFiles(char *mapName)
     }
     if ( !Com_IsMenuLevel(mapName) )
         Com_LoadCommonFastFile();
-    levelSharedFastFile = Com_GetLevelSharedFastFile(mapName);
-    if ( levelSharedFastFile )
     {
-        zoneInfo[zoneCount].name = levelSharedFastFile;
-        zoneInfo[zoneCount].allocFlags = 4096;
-        zoneInfo[zoneCount++].freeFlags = 0;
+        const char *sharedZones[8];
+        int sharedCount = 0;
+        extern int Com_GetLevelSharedFastFiles(const char *name, const char **outZones, int maxZones);
+        sharedCount = Com_GetLevelSharedFastFiles(mapName, sharedZones, 8);
+        for ( int s = 0; s < sharedCount && zoneCount < 10; ++s )
+        {
+            zoneInfo[zoneCount].name = sharedZones[s];
+#ifdef KISAK_SP
+            zoneInfo[zoneCount].allocFlags = 0x2000;
+#else
+            zoneInfo[zoneCount].allocFlags = 4096;
+#endif
+            zoneInfo[zoneCount++].freeFlags = 0;
+        }
+        (void)levelSharedFastFile;
     }
     if ( !I_strncmp("so_", mapName, strlen("so_")) )
     {
@@ -3274,6 +3288,24 @@ void __cdecl Com_LoadLevelFastFiles(char *mapName)
         zoneInfo[zoneCount].allocFlags = 0x4000;
 #endif
     zoneInfo[zoneCount++].freeFlags = 0;
+    char levelPatchOverrideName[64];
+    levelPatchOverrideName[0] = 0;
+    if ( !Com_IsMenuLevel(mapName) )
+    {
+        if ( zombiemode->current.enabled && DB_ModZoneExists("common_zombie_patch_override") && zoneCount < 12 )
+        {
+            zoneInfo[zoneCount].name = "common_zombie_patch_override";
+            zoneInfo[zoneCount].allocFlags = 0x10000;
+            zoneInfo[zoneCount++].freeFlags = 0;
+        }
+        Com_sprintf(levelPatchOverrideName, sizeof(levelPatchOverrideName), "%s_patch_override", mapName);
+        if ( DB_ModZoneExists(levelPatchOverrideName) && zoneCount < 12 )
+        {
+            zoneInfo[zoneCount].name = levelPatchOverrideName;
+            zoneInfo[zoneCount].allocFlags = 0x10000;
+            zoneInfo[zoneCount++].freeFlags = 0;
+        }
+    }
     R_BeginRemoteScreenUpdate();
     DB_LoadXAssets(zoneInfo, zoneCount, 0);
     R_EndRemoteScreenUpdate(0);
@@ -3281,48 +3313,111 @@ void __cdecl Com_LoadLevelFastFiles(char *mapName)
 
 int gLevelDependenciesInited = 0;
 int gLevelDependenciesCount;
-char gLevelDependencies[16][2][64];
-char *__cdecl Com_GetLevelSharedFastFile(char *mapName)
-{
-    int i; // [esp+0h] [ebp-4010h]
-    char *data_p; // [esp+4h] [ebp-400Ch] BYREF
-    char loadBuffer[16384]; // [esp+8h] [ebp-4008h] BYREF
-    char *src; // [esp+400Ch] [ebp-4h]
+char gLevelDependencies[64][2][64];
 
-    if ( !gLevelDependenciesInited )
+void Com_ResetLevelDependencies()
+{
+    gLevelDependenciesInited = 0;
+    gLevelDependenciesCount = 0;
+}
+
+static void Com_EnsureLevelDependenciesLoaded()
+{
+    char *data_p;
+    char loadBuffer[16384];
+    char *src;
+
+    if ( gLevelDependenciesInited )
+        return;
+    gLevelDependenciesInited = 1;
+    gLevelDependenciesCount = 0;
+    data_p = Com_LoadInfoString((char*)"level_dependencies.csv", "level_dependency_info", "", loadBuffer);
+    Com_BeginParseSession("level_dependencies.csv");
+    Com_SetCSV(1);
+    while ( 1 )
     {
-        gLevelDependenciesInited = 1;
-        data_p = Com_LoadInfoString((char*)"level_dependencies.csv", "level_dependency_info", "", loadBuffer);
-        Com_BeginParseSession("level_dependencies.csv");
-        Com_SetCSV(1);
-        while ( 1 )
+        src = (char *)Com_Parse((const char **)&data_p);
+        if ( !*src )
+            break;
+        if ( *src != 47 )
         {
-            src = (char *)Com_Parse((const char **)&data_p);
-            if ( !*src )
-                break;
-            if ( *src != 47 )
+            if ( gLevelDependenciesCount >= 64 )
             {
-                if ( gLevelDependenciesCount >= 16 )
-                {
-                    Com_PrintWarning(10, "Failed to load level dependencies: Max is %d\n", 16);
-                }
-                else
-                {
-                    I_strncpyz(gLevelDependencies[gLevelDependenciesCount][0], src, 64);
-                    src = (char *)Com_Parse((const char **)&data_p);
-                    I_strncpyz(gLevelDependencies[gLevelDependenciesCount][1], src, 64);
-                    ++gLevelDependenciesCount;
-                }
+                Com_PrintWarning(10, "Failed to load level dependencies: Max is %d\n", 64);
+            }
+            else
+            {
+                I_strncpyz(gLevelDependencies[gLevelDependenciesCount][0], src, 64);
+                src = (char *)Com_Parse((const char **)&data_p);
+                I_strncpyz(gLevelDependencies[gLevelDependenciesCount][1], src, 64);
+                ++gLevelDependenciesCount;
             }
         }
-        Com_EndParseSession();
     }
-    for ( i = 0; i < gLevelDependenciesCount; ++i )
+    Com_EndParseSession();
+}
+
+int Com_GetLevelSharedFastFiles(const char *mapName, const char **outZones, int maxZones)
+{
+    int found = 0;
+    Com_EnsureLevelDependenciesLoaded();
+    for ( int i = 0; i < gLevelDependenciesCount && found < maxZones; ++i )
+    {
+        if ( !I_strcmp(gLevelDependencies[i][0], mapName) && gLevelDependencies[i][1][0] )
+            outZones[found++] = gLevelDependencies[i][1];
+    }
+    return found;
+}
+
+char *__cdecl Com_GetLevelSharedFastFile(char *mapName)
+{
+    Com_EnsureLevelDependenciesLoaded();
+    for ( int i = 0; i < gLevelDependenciesCount; ++i )
     {
         if ( !I_strcmp(gLevelDependencies[i][0], mapName) )
             return gLevelDependencies[i][1];
     }
     return 0;
+}
+
+static char s_pendingModLaunchCmd[256] = "";
+
+void Com_QueueModLaunch(const char *launchCmd)
+{
+    if ( launchCmd && *launchCmd )
+        I_strncpyz(s_pendingModLaunchCmd, launchCmd, sizeof(s_pendingModLaunchCmd));
+    else
+        s_pendingModLaunchCmd[0] = 0;
+}
+
+void Com_ReloadModSession()
+{
+    char targetFsGame[256];
+    const char *cur = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
+    I_strncpyz(targetFsGame, cur, sizeof(targetFsGame));
+
+    Com_Printf(16, "Com_ReloadModSession: switching mod to '%s'\n", targetFsGame);
+    R_Cinematic_StopPlayback();
+    R_Cinematic_StopPlayback_Now();
+    Com_ShutdownInternal("EXE_DISCONNECTED");
+
+    if ( I_stricmp(Dvar_GetString("fs_game"), targetFsGame) != 0 )
+        Dvar_SetStringByName("fs_game", targetFsGame);
+
+    FS_Restart(0, 0);
+    DB_ReloadModZones();
+
+    if ( !IsDedicatedServer() )
+    {
+        CL_InitRenderer();
+        Com_StartHunkUsers();
+    }
+
+    if ( s_pendingModLaunchCmd[0] )
+    {
+        Cbuf_AddText(0, s_pendingModLaunchCmd);
+        s_pendingModLaunchCmd[0] = 0;
+    }
 }
 
 void Com_LoadCommonFastFile()

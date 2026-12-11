@@ -2268,8 +2268,17 @@ iwd_t *__cdecl FS_LoadZipFile(char *zipfile, const char *basename)
 
     fs_numHeaderLongs = 0;
     uf = (unsigned __int8 *)unzOpen(zipfile);
-    if ( unzGetGlobalInfo(uf, &gi) )
+    if ( !uf || unzGetGlobalInfo(uf, &gi) )
+    {
+        if ( uf )
+            unzClose(uf);
         return 0;
+    }
+    if ( gi.number_entry == 0 )
+    {
+        unzClose(uf);
+        return 0;
+    }
     fs_iwdFileCount += gi.number_entry;
     len = 0;
     unzGoToFirstFile(uf);
@@ -2344,12 +2353,20 @@ iwd_t *__cdecl FS_LoadFakeIwdFile(char *fakeiwdfile, const char *basename)
 
     buf = 0;
     f = FS_FileOpenReadBinary(fakeiwdfile);
+    if ( !f )
+        return 0;
     iwd = 0;
     len = FS_FileGetFileSize(f);
     if ( len >= 8 )
     {
         buf = Z_Malloc(len, "FS_LoadFakeIwdFile1", 3);
-        if ( FS_FileRead(buf, len, f) == len && (int)*buf >= (int)buf[1] )
+        // Never misparse a ZIP/IWD (e.g. an empty 22-byte archive whose PK\x05\x06 EOCD header
+        // would otherwise satisfy the fake-IWD integer comparison).
+        if ( FS_FileRead(buf, len, f) == len
+            && memcmp(buf, "PK", 2) != 0
+            && (int)*buf >= (int)buf[1]
+            && (int)buf[1] >= 0
+            && 8 + 4 * (size_t)buf[1] <= len )
         {
             fs_headerLongs = (int *)(buf + 2);
             iwd = (iwd_t *)Z_Malloc(sizeof(iwd_t), "FS_LoadFakeIwdFile2", 3);
@@ -2548,11 +2565,25 @@ void __cdecl FS_Startup(const char *gameName, bool allow_devraw)
     }
     if ( *(_BYTE *)fs_gameDirVar->current.string
         && !I_stricmp(gameName, "main")
-        && I_stricmp(fs_gameDirVar->current.string, gameName)
-        && *(_BYTE *)fs_basepath->current.string )
+        && I_stricmp(fs_gameDirVar->current.string, gameName) )
     {
-        FS_AddGameDirectory((char *)fs_basepath->current.string, "usermaps", 0, 0);
-        FS_AddGameDirectory((char *)fs_basepath->current.string, fs_gameDirVar->current.string, 0, 0);
+        const bool hasBase = *(_BYTE *)fs_basepath->current.string != 0;
+        const bool hasHome = *(_BYTE *)fs_homepath->current.string != 0
+            && (!hasBase || I_stricmp(fs_homepath->current.string, fs_basepath->current.string) != 0);
+        if ( hasBase )
+        {
+            FS_AddGameDirectory((char *)fs_basepath->current.string, "usermaps", 0, 0);
+            FS_AddGameDirectory((char *)fs_basepath->current.string, va("%s/main", fs_gameDirVar->current.string), 0, 0);
+            FS_AddLocalizedGameDirectory((char *)fs_basepath->current.string, fs_gameDirVar->current.string);
+            FS_AddGameDirectory((char *)fs_basepath->current.string, fs_gameDirVar->current.string, 0, 0);
+        }
+        if ( hasHome )
+        {
+            FS_AddGameDirectory((char *)fs_homepath->current.string, "usermaps", 0, 0);
+            FS_AddGameDirectory((char *)fs_homepath->current.string, va("%s/main", fs_gameDirVar->current.string), 0, 0);
+            FS_AddLocalizedGameDirectory((char *)fs_homepath->current.string, fs_gameDirVar->current.string);
+            FS_AddGameDirectory((char *)fs_homepath->current.string, fs_gameDirVar->current.string, 0, 0);
+        }
     }
     Com_ReadCDKey();
     //BLOPS_NULLSUB();
@@ -2867,6 +2898,7 @@ void __cdecl FS_Restart(int localClientNum, int checksumFeed)
     }
 
     FS_Shutdown();
+    Com_ResetLevelDependencies();
     fs_checksumFeed = checksumFeed;
     FS_ClearIwdReferences();
     FS_ShutDownIwdPureCheckReferences();
@@ -2910,7 +2942,11 @@ void __cdecl FS_Restart(int localClientNum, int checksumFeed)
     }
     if ( I_stricmp(fs_gameDirVar->current.string, lastValidGame) && !Com_SafeMode() )
     {
+#ifdef KISAK_SP
+        v2 = va("exec %s\n", "config.cfg");
+#else
         v2 = va("exec %s\n", "config_mp.cfg");
+#endif
         Cbuf_AddText(0, v2);
     }
     I_strncpyz(lastValidBase, fs_basepath->current.string, 256);

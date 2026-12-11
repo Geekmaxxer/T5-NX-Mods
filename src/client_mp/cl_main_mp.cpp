@@ -1966,6 +1966,11 @@ void __cdecl CL_Vid_Restart_f()
 {
     R_AbortRenderCommands();
     R_SyncRenderThread();
+    if ( DB_ModNeedsReload() )
+    {
+        Com_ReloadModSession();
+        return;
+    }
     R_CheckResizeWindow();
     memcpy(&cls.vidConfig, &vidConfig, sizeof(cls.vidConfig));
     CG_InitScreenDimensions(0);

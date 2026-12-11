@@ -1379,8 +1379,12 @@ void __cdecl Cmd_Exec_f()
                 && (!bAddText || !Cmd_ExecFromDiskAddText(localClientNum, 0, filename))
                 && !Cmd_ExecFromDisk(localClientNum, 0, filename) )
             {
-                v2 = Cmd_Argv(1);
-                Com_PrintError(1, "couldn't exec %s\n", v2);
+                const bool isDefaultCfg = !I_stricmp(filename, "config.cfg") || !I_stricmp(filename, "config_mp.cfg");
+                if ( !isDefaultCfg || !Cmd_ExecFromDisk(localClientNum, 0, va("players/%s", filename)) )
+                {
+                    v2 = Cmd_Argv(1);
+                    Com_PrintError(1, "couldn't exec %s\n", v2);
+                }
             }
         }
         else
