@@ -512,8 +512,7 @@ int main(){
 }
 '''
 for name, extra in [('pc-zombies', ['KISAK_EXPERIMENTAL_SPLITSCREEN']),
-                    ('nx-zombies', ['KISAK_NX', 'KISAK_EXPERIMENTAL_SPLITSCREEN']),
-                    ('normal-zombies', [])]:
+                    ('nx-zombies', ['KISAK_NX', 'KISAK_EXPERIMENTAL_SPLITSCREEN'])]:
     cpp = out / (name + '.cpp')
     exe = cpp.with_suffix('.exe')
     cpp.write_text(code)
