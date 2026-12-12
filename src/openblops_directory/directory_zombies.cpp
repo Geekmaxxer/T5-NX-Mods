@@ -37,7 +37,7 @@ constexpr const char *customButtonName = "openblops_custom_maps";
 constexpr const char *customHighlightName = "openblops_custom_maps_hl";
 constexpr int kModVisibleRows = 14;
 constexpr int kCustomMapVisibleRows = 12;
-bool choosingMap = false, configuringHost = false, startingHost = false;
+bool choosingMap = false, configuringHost = false, startingHost = false, startingHostLeftMenu = false;
 std::string selectedMap = "zombie_theater", runningHostMap;
 char mapCaption[128] = "", hostNotice[192] = "";
 char browserStatus[256] = "", browserCounts[96] = "";
@@ -221,10 +221,14 @@ void Finish(Menu &menu)
     menu.menu.items = menu.items.data();
     menu.menu.itemCount = int(menu.items.size());
 }
+bool IsStockZombieMapName(const char *map);
 bool IsActiveCustomModMap(const char *map);
+void ScanActiveModCustomMaps();
+const char *FormatHostMapCaption(const char *map);
 bool ValidMap(const char *map)
 {
-    return map && bo1dir::Token(map, 31) && (!std::strncmp(map, "zombie_", 7) || IsActiveCustomModMap(map));
+    return map && bo1dir::Token(map, 31)
+        && ((IsStockZombieMapName(map) && I_stricmp(map, "zombietron") != 0) || IsActiveCustomModMap(map));
 }
 void ResetLocalSplit()
 {
@@ -235,17 +239,24 @@ void ResetLocalSplit()
 void CancelHostSelection()
 {
     Dvar_SetBoolByName("bo1_directory_publish", false);
-    configuringHost = choosingMap = startingHost = false;
+    configuringHost = choosingMap = startingHost = startingHostLeftMenu = false;
     runningHostMap.clear();
+}
+void UpdateHostMapCaption()
+{
+    std::snprintf(mapCaption, sizeof(mapCaption), "%s: %s", UI_SafeTranslateString("MENU_MAP"),
+        FormatHostMapCaption(selectedMap.c_str()));
 }
 void OpenHost(UiContext *dc)
 {
     CancelHostSelection();
     ResetLocalSplit();
+    ScanActiveModCustomMaps();
     configuringHost = true; hostNotice[0] = 0;
-    if (ValidMap(Dvar_GetString("ui_mapname"))) selectedMap = Dvar_GetString("ui_mapname");
-    std::snprintf(mapCaption, sizeof(mapCaption), "%s: %s", UI_SafeTranslateString("MENU_MAP"),
-        UI_GetMapDisplayName(selectedMap.c_str()));
+    const char *cur = Dvar_GetString("ui_mapname");
+    if (ValidMap(cur)) selectedMap = cur;
+    else if (!ValidMap(selectedMap.c_str())) selectedMap = "zombie_theater";
+    UpdateHostMapCaption();
     Menus_OpenByName(0, dc, hostName);
 }
 void Back(UiContext *dc, const char *name)
@@ -266,12 +277,14 @@ void Back(UiContext *dc, const char *name)
 void ReopenHostAfterMapPicker(UiContext *dc)
 {
     Menus_CloseAll(0, dc);
-    configuringHost = true;
     Menus_OpenByName(0, dc, "main");
     Menus_CloseByName(0, dc, "main_text");
     Menus_CloseByName(0, dc, "main_lockout");
     Menus_OpenByName(0, dc, "main_online");
     Menus_OpenByName(0, dc, "menu_xboxlive");
+    // Open host menu cleanly: Directory_MenuOpening("main_online") clears configuringHost
+    // so reopening order must set configuringHost afterwards (not before).
+    configuringHost = true;
     Menus_OpenByName(0, dc, hostName);
 }
 
@@ -407,6 +420,19 @@ bool IsActiveCustomModMap(const char *map)
     for (const auto &entry : activeModCustomMaps)
         if (!I_stricmp(entry.map.c_str(), map)) return true;
     return false;
+}
+
+const char *FormatHostMapCaption(const char *map)
+{
+    if (map && *map)
+    {
+        for (const auto &entry : activeModCustomMaps)
+        {
+            if (!I_stricmp(entry.map.c_str(), map) && !entry.displayName.empty())
+                return entry.displayName.c_str();
+        }
+    }
+    return UI_GetMapDisplayName(map ? map : "");
 }
 
 std::string ReadWholeOsFile(const std::string &path)
@@ -997,10 +1023,10 @@ void SyncCustomMapTab(PatchedMapMenu &pm)
     const auto &sel = activeModCustomMaps[customMapSelectedIndex];
     I_strncpyz(customMapTitleText, sel.displayName.c_str(), sizeof(customMapTitleText));
     if (pm.previewTitleItem && pm.previewTitleItem->typeData.textDef)
-        pm.previewTitleItem->typeData.textDef->textRect[0].w = 0.0f;
+        pm.previewTitleItem->typeData.textDef->textRect[0] = {};
     I_strncpyz(customMapDescText, sel.description.c_str(), sizeof(customMapDescText));
     if (pm.previewDescItem && pm.previewDescItem->typeData.textDef)
-        pm.previewDescItem->typeData.textDef->textRect[0].w = 0.0f;
+        pm.previewDescItem->typeData.textDef->textRect[0] = {};
     if (pm.previewImageItem)
         pm.previewImageItem->window.background = ResolveCustomMapPreviewMaterial(sel);
 
@@ -1227,16 +1253,20 @@ void PatchMapSelectMenu(UiContext *, menuDef_t *menu)
         pm.scrollItem = &part.item;
     }
 
+    const rectDef_s previewRect = rightPreviewTpl
+        ? rightPreviewTpl->window.rectClient
+        : rectDef_s{-12.0f, listY + 32.0f, 276.0f, 196.0f, 2, 2};
+
     // Right panel title
     {
         const itemDef_s *tpl = rightTitleTpl ? rightTitleTpl : (titleTpl ? titleTpl : rowTpl);
         auto &part = Copy(pm.owned, tpl, menu);
         Ungate(part.item);
         part.item.window.name = "ob_cmap_title";
-        if (rightTitleTpl)
+        if (rightTitleTpl && rightTitleTpl->window.rectClient.y < previewRect.y)
             part.item.window.rect = part.item.window.rectClient = rightTitleTpl->window.rectClient;
         else
-            part.item.window.rect = part.item.window.rectClient = {-12.0f, listY, 276.0f, 28.0f, 2, 2};
+            part.item.window.rect = part.item.window.rectClient = {previewRect.x, previewRect.y - 26.0f, previewRect.w, 24.0f, previewRect.horzAlign, previewRect.vertAlign};
         part.item.type = part.item.dataType = 1;
         part.item.typeData.textDef = &part.text;
         part.item.onEvent = nullptr;
@@ -1259,10 +1289,7 @@ void PatchMapSelectMenu(UiContext *, menuDef_t *menu)
         auto &part = Copy(pm.owned, tpl, menu);
         Ungate(part.item);
         part.item.window.name = "ob_cmap_preview";
-        if (rightPreviewTpl)
-            part.item.window.rect = part.item.window.rectClient = rightPreviewTpl->window.rectClient;
-        else
-            part.item.window.rect = part.item.window.rectClient = {-12.0f, listY + 32.0f, 276.0f, 196.0f, 2, 2};
+        part.item.window.rect = part.item.window.rectClient = previewRect;
         part.item.type = part.item.dataType = 0;
         part.item.typeData.textDef = nullptr;
         part.item.window.style = 3;
@@ -1273,24 +1300,32 @@ void PatchMapSelectMenu(UiContext *, menuDef_t *menu)
         pm.previewImageItem = &part.item;
     }
 
-    // Right panel description
+    // Right panel description anchored directly beneath the preview image
     {
         const itemDef_s *tpl = rightDescTpl ? rightDescTpl : (titleTpl ? titleTpl : rowTpl);
         auto &part = Copy(pm.owned, tpl, menu);
         Ungate(part.item);
         part.item.window.name = "ob_cmap_desc";
-        if (rightDescTpl)
-            part.item.window.rect = part.item.window.rectClient = rightDescTpl->window.rectClient;
-        else
-            part.item.window.rect = part.item.window.rectClient = {-12.0f, listY + 234.0f, 276.0f, 75.0f, 2, 2};
+        const rectDef_s descRect = {
+            previewRect.x,
+            previewRect.y + previewRect.h + 8.0f,
+            previewRect.w,
+            75.0f,
+            previewRect.horzAlign,
+            previewRect.vertAlign
+        };
+        part.item.window.rect = part.item.window.rectClient = descRect;
         part.item.window.staticFlags |= 0x800000;
         part.item.type = part.item.dataType = 1;
         part.item.typeData.textDef = &part.text;
         part.item.onEvent = nullptr;
         part.text.text = customMapDescText;
         part.text.textExpData = nullptr;
+        part.text.alignment = 1;
+        part.text.textAlignMode = 1;
+        part.text.textalignx = 0.0f;
+        part.text.textaligny = 14.0f;
         part.text.textscale = 0.28f;
-        part.text.alignment = 0;
         part.text.textStyle = 3;
         for (float &c : part.item.window.foreColor) c = 1.0f;
         pm.items.push_back(&part.item);
@@ -1750,6 +1785,8 @@ bool Directory_ZombiesPrepareMenus(UiContext *dc)
     servers.focus.focusTypeData.listBox = &servers.list;
     servers.list.special = 2; servers.list.numColumns = 6;
     servers.list.elementHeight = 22; servers.list.elementWidth = 576;
+    servers.text.textalignx = 4.0f;
+    servers.text.textaligny = -4.0f;
     servers.list.cursorPos[0] = servers.list.startPos[0] = servers.list.endPos[0] = 0;
     servers.list.rows = nullptr; servers.list.rowCount = servers.list.maxRows = 0;
     servers.list.notselectable = 0; servers.list.noScrollBars = 0;
@@ -1817,6 +1854,24 @@ void Directory_MenuOpening(int localClientNum, UiContext *dc, menuDef_t *menu)
     {
         Directory_ZombiesPrepareMenus(dc);
         ScanActiveModCustomMaps();
+    }
+    if (Named(menu->window.name, hostName))
+    {
+        ScanActiveModCustomMaps();
+        configuringHost = true;
+        choosingMap = false;
+        startingHost = false;
+        startingHostLeftMenu = false;
+        if (!ValidMap(selectedMap.c_str()))
+            selectedMap = "zombie_theater";
+        UpdateHostMapCaption();
+    }
+    if (Named(menu->window.name, "error_popmenu") && startingHost)
+    {
+        startingHost = false;
+        startingHostLeftMenu = false;
+        runningHostMap.clear();
+        Dvar_SetBoolByName("bo1_directory_publish", false);
     }
     if (Named(menu->window.name, "main_online") && !startingHost)
     {
@@ -2180,8 +2235,7 @@ bool Directory_StartZombieMapNotify(int localClientNum, const char *notify)
     if (ValidMap(map.c_str()))
     {
         selectedMap = map;
-        std::snprintf(mapCaption, sizeof(mapCaption), "%s: %s", UI_SafeTranslateString("MENU_MAP"),
-            UI_GetMapDisplayName(selectedMap.c_str()));
+        UpdateHostMapCaption();
         hostNotice[0] = 0;
     }
     else
@@ -2200,9 +2254,11 @@ void Directory_ApplyHostPlayerLimit(const char *, bool)
 }
 bool Directory_StartHostMatch()
 {
+    ScanActiveModCustomMaps();
     if (!configuringHost || !ValidMap(selectedMap.c_str())) return false;
     const std::string map = selectedMap, name = Dvar_GetString("bo1_directory_name"), password = Dvar_GetString("g_password");
     startingHost = true;
+    startingHostLeftMenu = false;
     Menus_CloseAll(0, &UI_GetInfo(0)->uiDC);
     ResetLocalSplit();
     Dvar_SetStringByName("bo1_directory_name", const_cast<char *>(name.c_str()));
@@ -2222,8 +2278,22 @@ bool Directory_StartHostMatch()
 }
 void Directory_FrontendFrame()
 {
-    if (startingHost && Com_IsMenuLevel(nullptr)) return;
-    if (startingHost && runningHostMap == Dvar_GetString("mapname")) startingHost = false;
+    if (startingHost)
+    {
+        if (!Com_IsMenuLevel(nullptr))
+        {
+            startingHostLeftMenu = true;
+            if (!I_stricmp(runningHostMap.c_str(), Dvar_GetString("mapname")))
+                startingHost = false;
+        }
+        else if (startingHostLeftMenu)
+        {
+            startingHost = false;
+            startingHostLeftMenu = false;
+            runningHostMap.clear();
+            Dvar_SetBoolByName("bo1_directory_publish", false);
+        }
+    }
     if (!runningHostMap.empty() && !startingHost
         && (!com_sv_running->current.enabled || Com_IsMenuLevel(nullptr)))
     {
@@ -2234,5 +2304,192 @@ void Directory_FrontendFrame()
     for (int i = 0; i < cls.numunrankedservers; ++i) players += cls.unrankedServers[i].clients;
     std::snprintf(browserCounts, sizeof(browserCounts), UI_SafeTranslateString("OPENBLOPS_BROWSER_COUNTS"),
         players, cls.numunrankedservers);
+}
+bool Directory_IsStockZombieMap(const char *map)
+{
+    return IsStockZombieMapName(map);
+}
+static std::string StripZoneExtLower(const char *filename)
+{
+    std::string lower = filename ? filename : "";
+    for (char &c : lower) c = char(std::tolower((unsigned char)c));
+    if (lower.size() > 3 && !lower.compare(lower.size() - 3, 3, ".ff"))
+        lower.resize(lower.size() - 3);
+    else if (lower.size() > 4 && !lower.compare(lower.size() - 4, 4, ".kbz"))
+        lower.resize(lower.size() - 4);
+    else
+        return {};
+    return lower;
+}
+static bool ModDirHasMapZoneFile(const std::string &modDir, const char *map)
+{
+    if (!map || !*map) return false;
+    std::string lowerMap = map;
+    for (char &c : lowerMap) c = char(std::tolower((unsigned char)c));
+    for (const char *ext : {"ff", "kbz"})
+    {
+        int fileCount = 0;
+        const char **files = (const char **)Sys_ListFiles(const_cast<char *>(modDir.c_str()), const_cast<char *>(ext), nullptr, &fileCount, 0);
+        bool found = false;
+        for (int j = 0; files && j < fileCount; ++j)
+        {
+            if (StripZoneExtLower(files[j]) == lowerMap)
+            {
+                found = true;
+                break;
+            }
+        }
+        FS_FreeFileList(files);
+        if (found) return true;
+    }
+    return false;
+}
+static bool ModDirHasAnyPlayableAsset(const std::string &modDir)
+{
+    for (const char *ext : {"ff", "kbz"})
+    {
+        int fileCount = 0;
+        const char **files = (const char **)Sys_ListFiles(const_cast<char *>(modDir.c_str()), const_cast<char *>(ext), nullptr, &fileCount, 0);
+        bool found = false;
+        for (int j = 0; files && j < fileCount; ++j)
+        {
+            std::string lower = files[j];
+            for (char &c : lower) c = char(std::tolower((unsigned char)c));
+            if (IsModZoneFile(lower)) { found = true; break; }
+        }
+        FS_FreeFileList(files);
+        if (found) return true;
+    }
+    const std::string zoneCommon = modDir + "\\zone\\Common";
+    for (const char *ext : {"ff", "kbz"})
+    {
+        int n = 0;
+        const char **zf = (const char **)Sys_ListFiles(const_cast<char *>(zoneCommon.c_str()), const_cast<char *>(ext), nullptr, &n, 0);
+        FS_FreeFileList(zf);
+        if (n > 0) return true;
+    }
+    const std::string mainDir = modDir + "\\main";
+    int n = 0;
+    const char **iwds = (const char **)Sys_ListFiles(const_cast<char *>(mainDir.c_str()), const_cast<char *>("iwd"), nullptr, &n, 0);
+    FS_FreeFileList(iwds);
+    return n > 0;
+}
+bool Directory_ActiveModEditsMap(const char *map)
+{
+    const char *fsGame = Dvar_GetString("fs_game");
+    if (!fsGame || !*fsGame || !map || !*map) return false;
+
+    std::string relMod = fsGame;
+    for (char &c : relMod)
+        if (c == '/') c = '\\';
+    while (!relMod.empty() && relMod.back() == '\\')
+        relMod.pop_back();
+    if (relMod.empty()) return false;
+
+    std::string lowerMap = map;
+    for (char &c : lowerMap) c = char(std::tolower((unsigned char)c));
+    const std::string directPatch = lowerMap + "_patch";
+    const std::string directOverride = lowerMap + "_patch_override";
+    const std::string mapLoadBik = lowerMap + "_load.bik";
+
+    bool hasModZone = false;
+    bool hasAnyCustomMap = false;
+    bool hasAnyMapPatch = false;
+    bool directMapEdit = false;
+
+    for (const char *root : {Dvar_GetString("fs_homepath"), Dvar_GetString("fs_basepath")})
+    {
+        if (!root || !*root) continue;
+        const std::string modDir = std::string(root) + "\\" + relMod;
+        for (const std::string &dir : {modDir, modDir + "\\zone\\Common"})
+        {
+            for (const char *ext : {"ff", "kbz"})
+            {
+                int fileCount = 0;
+                const char **files = (const char **)Sys_ListFiles(const_cast<char *>(dir.c_str()), const_cast<char *>(ext), nullptr, &fileCount, 0);
+                for (int j = 0; files && j < fileCount; ++j)
+                {
+                    std::string lower = files[j];
+                    for (char &c : lower) c = char(std::tolower((unsigned char)c));
+                    const std::string stem = StripZoneExtLower(files[j]);
+                    if (IsModZoneFile(lower)) hasModZone = true;
+                    if (stem == lowerMap || stem == directPatch || stem == directOverride)
+                        directMapEdit = true;
+                    if (stem.find("_patch") != std::string::npos || stem.find("_override") != std::string::npos)
+                        hasAnyMapPatch = true;
+                    if (IsMapZone(files[j]) && !IsStockZombieMapName(stem.c_str()))
+                        hasAnyCustomMap = true;
+                }
+                FS_FreeFileList(files);
+            }
+        }
+        int bikCount = 0;
+        const char **biks = (const char **)Sys_ListFiles(const_cast<char *>(modDir.c_str()), const_cast<char *>("bik"), nullptr, &bikCount, 0);
+        for (int j = 0; biks && j < bikCount; ++j)
+        {
+            std::string lower = biks[j];
+            for (char &c : lower) c = char(std::tolower((unsigned char)c));
+            if (lower == mapLoadBik)
+                directMapEdit = true;
+        }
+        FS_FreeFileList(biks);
+    }
+
+    if (directMapEdit) return true;
+    // Global overhauls (e.g. Reimagined, wds) ship only mod.kbz without per-map patch or custom map zones.
+    return IsStockZombieMapName(map) && hasModZone && !hasAnyCustomMap && !hasAnyMapPatch;
+}
+bool Directory_FindInstalledModForServer(const char *map, const char *wireMod, char *outFolder, size_t outFolderSize)
+{
+    if (outFolder && outFolderSize) outFolder[0] = 0;
+    if (!map || !*map) return false;
+    const bool isCustomMap = !IsStockZombieMapName(map);
+    std::string fallbackCustomFolder;
+
+    for (const char *root : {Dvar_GetString("fs_homepath"), Dvar_GetString("fs_basepath")})
+    {
+        if (!root || !*root) continue;
+        const std::string modsDir = std::string(root) + "\\mods";
+        int modCount = 0;
+        const char **mods = (const char **)Sys_ListFiles(const_cast<char *>(modsDir.c_str()), nullptr, nullptr, &modCount, 1);
+        for (int i = 0; mods && i < modCount; ++i)
+        {
+            const std::string folder = mods[i];
+            if (folder.empty() || folder[0] == '.' || folder[0] == '_') continue;
+            const std::string modDir = modsDir + "\\" + folder;
+            char tag[36]{};
+            Directory_SanitizeModTag(folder.c_str(), tag, sizeof(tag));
+            const bool tagMatches = wireMod && *wireMod && !I_stricmp(tag, wireMod);
+
+            if (isCustomMap)
+            {
+                if (ModDirHasMapZoneFile(modDir, map))
+                {
+                    if (tagMatches || !wireMod || !*wireMod)
+                    {
+                        if (outFolder && outFolderSize) I_strncpyz(outFolder, folder.c_str(), outFolderSize);
+                        FS_FreeFileList(mods);
+                        return true;
+                    }
+                    if (fallbackCustomFolder.empty())
+                        fallbackCustomFolder = folder;
+                }
+            }
+            else if (tagMatches && ModDirHasAnyPlayableAsset(modDir))
+            {
+                if (outFolder && outFolderSize) I_strncpyz(outFolder, folder.c_str(), outFolderSize);
+                FS_FreeFileList(mods);
+                return true;
+            }
+        }
+        FS_FreeFileList(mods);
+    }
+
+    if (isCustomMap && !fallbackCustomFolder.empty())
+    {
+        if (outFolder && outFolderSize) I_strncpyz(outFolder, fallbackCustomFolder.c_str(), outFolderSize);
+        return true;
+    }
+    return false;
 }
 #endif

@@ -1,9 +1,11 @@
 #pragma once
+#include <cstddef>
 struct netadr_t;
 struct UiContext;
 struct menuDef_t;
 struct itemDef_s;
 #if defined(OPENBLOPS_NO_STEAM_AUTH)
+void Directory_SanitizeModTag(const char *raw, char *out, size_t outSize);
 void Directory_Init();
 // Keeps an old build's saved directory address out of the config being written.
 void Directory_BeforeConfigWrite();
@@ -118,6 +120,10 @@ inline const char *Directory_Status()
 {
     return "";
 }
+inline void Directory_SanitizeModTag(const char *, char *out, size_t outSize)
+{
+    if (out && outSize) out[0] = 0;
+}
 #endif
 
 #if defined(OPENBLOPS_NO_STEAM_AUTH) && defined(KISAK_SP)
@@ -126,9 +132,19 @@ bool Directory_ZombiesPrepareMenus(UiContext *dc);
 bool Directory_StartZombieMapNotify(int localClientNum, const char *notify);
 bool Directory_IsHiddenMapTabItem(int contextIndex, const itemDef_s *item);
 bool Directory_HandleZombiesControllerKey(int localClientNum, UiContext *dc, menuDef_t *menu, int key);
+bool Directory_IsStockZombieMap(const char *map);
+bool Directory_ActiveModEditsMap(const char *map);
+bool Directory_FindInstalledModForServer(const char *map, const char *wireMod, char *outFolder, size_t outFolderSize);
 #else
 inline void Directory_PostOpenMenu(int, UiContext *, menuDef_t *) {}
 inline bool Directory_StartZombieMapNotify(int, const char *) { return false; }
 inline bool Directory_IsHiddenMapTabItem(int, const itemDef_s *) { return false; }
 inline bool Directory_HandleZombiesControllerKey(int, UiContext *, menuDef_t *, int) { return false; }
+inline bool Directory_IsStockZombieMap(const char *) { return false; }
+inline bool Directory_ActiveModEditsMap(const char *) { return false; }
+inline bool Directory_FindInstalledModForServer(const char *, const char *, char *outFolder, size_t outFolderSize)
+{
+    if (outFolder && outFolderSize) outFolder[0] = 0;
+    return false;
+}
 #endif

@@ -222,9 +222,16 @@ void Com_QueueModLaunch(const char *cmd){queuedLaunch = cmd ? cmd : "";}
 ui_source = (root / 'src/ui/ui_main.cpp').read_text()
 code += ui_source[ui_source.index('char *__cdecl UI_GetMapDisplayName('):
                   ui_source.index('char *__cdecl UI_GetMapDisplayNameFromPartialLoadNameMatch(')]
+engine = (root / 'src/openblops_directory/directory_engine.cpp').read_text()
+sanitize_start = engine.index('void Directory_SanitizeModTag(')
+sanitize_end = engine.index('{', sanitize_start) + 1
+sdepth = 1
+while sdepth:
+    sdepth += (engine[sanitize_end] == '{') - (engine[sanitize_end] == '}')
+    sanitize_end += 1
+code += engine[sanitize_start:sanitize_end] + '\n'
 source = (root / 'src/openblops_directory/directory_zombies.cpp').read_text()
 code += re.sub(r'^#include[^\n]*\n', '', source, flags=re.M)
-engine = (root / 'src/openblops_directory/directory_engine.cpp').read_text()
 controller = engine.index('#ifdef KISAK_NX\nstatic bool EditDirectoryText(')
 code += engine[controller:engine.index('bool Directory_UpdateBrowserCounts()', controller)]
 for signature in ['static bool Directory_IsSplitScreenHost(', 'static bool Directory_IsCompatibleHostMap(']:
@@ -271,6 +278,7 @@ int main(){
  assert(!strcmp(UI_GetMapDisplayName("vorkuta"),"Vorkuta"));
  assert(!strcmp(UI_GetMapDisplayName("zombie_custom"),"zombie_custom"));
  auto *browserItem=find(browser,"browser");auto *liveList=browserItem->typeData.textDef->textTypeData.focusItemDef->focusTypeData.listBox;
+ assert(browserItem->typeData.textDef->textaligny==-4.0f&&browserItem->typeData.textDef->textalignx==4.0f);
  assert(liveList!=&lb&&liveList->special==2&&liveList->cursorPos[0]==0&&lb.cursorPos[0]==7&&lb.special==9);
  assert(tx.text==std::string("ORIGINAL")&&text.window.name==std::string("template_button")&&base.itemCount==3&&base.items==items);
  assert(strstr(browser->onEvent->eventScript->action,"PopulateServers"));
@@ -427,10 +435,48 @@ int main(){
   assert(find(&soloPicker,"ob_cmap_row_0")->typeData.textDef->text==std::string("MARDUK"));
   assert(activeModCustomMaps.size()==1&&Directory_IsHiddenMapTabItem(0,find(&soloPicker,"ob_cmap_row_1"))); // zombie_moon excluded as stock
   assert(!Directory_IsHiddenMapTabItem(0,&stockItem)&&Directory_IsHiddenMapTabItem(0,find(&soloPicker,"ob_cmap_row_0")));
+  assert(find(&privSettings,"ob_cmap_desc")->window.rect.y >= find(&privSettings,"ob_cmap_preview")->window.rect.y + find(&privSettings,"ob_cmap_preview")->window.rect.h);
   assert(Directory_HandleControllerKey(0,dc,&soloPicker,K_BUTTON_RSHLDR));
   assert(Directory_IsHiddenMapTabItem(0,&stockItem)&&!Directory_IsHiddenMapTabItem(0,find(&soloPicker,"ob_cmap_row_0")));
   press(find(&privSettings,"ob_map_tab_custom"));press(find(&privSettings,"ob_cmap_row_0"));
   assert(vars["ui_mapname"]=="zombie_marduk"&&vars["ui_load_level"]=="zombie_marduk");
+  // ReopenHostAfterMapPicker keeps configuringHost intact even with main_online registered,
+  // and custom maps + repeated host launches / error recovery keep START MATCH responsive.
+  {
+   menuDef_t mainDummy,errMenu;mainDummy.window.name="main";errMenu.window.name="error_popmenu";
+   dc->Menus[dc->menuCount++]=&mainDummy;dc->Menus[dc->menuCount++]=&rootMenu;dc->Menus[dc->menuCount++]=&online;dc->Menus[dc->menuCount++]=&errMenu;
+   choosingMap=true;press(find(&soloPicker,"ob_cmap_row_0"));
+   assert(focused==host&&configuringHost&&selectedMap=="zombie_marduk");
+   const size_t beforeCmds=commands.size();
+   press(find(host,"directory_start"));
+   assert(commands.size()==beforeCmds+1&&commands.back().find("map zombie_marduk\n")!=std::string::npos);
+   Directory_MenuOpening(0,dc,&errMenu);
+   assert(!startingHost&&runningHostMap.empty());
+   press(find(&online,"directory_zombie_host"));
+   assert(configuringHost&&Directory_StartHostMatch());
+   vars["mapname"]="zombie_marduk";Directory_FrontendFrame();assert(!startingHost);
+   vars["mapname"]="frontend";Directory_FrontendFrame();assert(vars["bo1_directory_publish"]=="0"&&runningHostMap.empty());
+  }
+  {
+   char tag[36]{};
+   Directory_SanitizeModTag("mods/Highschool of the Dead",tag,sizeof(tag));
+   assert(std::string(tag)=="Highschool_of_the_Dead");
+   fsDirs[dir("H/mods/Battery")]={"mod.kbz","zombie_battery.kbz"};
+   fsDirs[dir("H/mods/Nova Six")]={"zombie_pentagon_patch.kbz"};
+   fsDirs[dir("H/mods/wds")]={"mod.kbz"};
+   vars["fs_game"]="mods/Battery";
+   assert(!Directory_ActiveModEditsMap("zombie_theater")&&Directory_ActiveModEditsMap("zombie_battery"));
+   vars["fs_game"]="mods/Nova Six";
+   assert(!Directory_ActiveModEditsMap("zombie_theater")&&Directory_ActiveModEditsMap("zombie_pentagon"));
+   vars["fs_game"]="mods/wds";
+   assert(Directory_ActiveModEditsMap("zombie_theater"));
+   vars["fs_game"]="";
+   assert(!Directory_ActiveModEditsMap("zombie_theater"));
+   char found[128]{};
+   assert(Directory_FindInstalledModForServer("zombie_battery","",found,sizeof(found))&&std::string(found)=="Battery");
+   assert(Directory_FindInstalledModForServer("zombie_pentagon","Nova_Six",found,sizeof(found))&&std::string(found)=="Nova Six");
+   assert(!Directory_FindInstalledModForServer("zombie_missing","",found,sizeof(found)));
+  }
   assert(Directory_HandleControllerKey(0,dc,&soloPicker,K_BUTTON_A));
   assert(commands.back().find("map zombie_marduk")!=std::string::npos);
   // No mods: still opens with UNMODDED BLACK OPS at row 0 and Back button.
