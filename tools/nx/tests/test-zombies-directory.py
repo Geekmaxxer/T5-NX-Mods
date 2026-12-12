@@ -468,6 +468,7 @@ int main(){
    char tag[36]{};
    Directory_SanitizeModTag("mods/Highschool of the Dead",tag,sizeof(tag));
    assert(std::string(tag)=="Highschool_of_the_Dead");
+   fsDirs[dir("H/mods")]={"Battery/","Nova Six/","wds/"};
    fsDirs[dir("H/mods/Battery")]={"mod.kbz","zombie_battery.kbz"};
    fsDirs[dir("H/mods/Nova Six")]={"zombie_pentagon_patch.kbz"};
    fsDirs[dir("H/mods/wds")]={"mod.kbz"};
@@ -523,7 +524,7 @@ for name, extra in [('pc-zombies', ['KISAK_EXPERIMENTAL_SPLITSCREEN']),
     subprocess.run([str(exe)], check=True, env=env)
 
 ui_shared = (root / 'src/ui/ui_shared.cpp').read_text()
-focus_start = ui_shared[ui_shared.index('UI_NX_FocusServerBrowserStart('):]
+focus_start = ui_shared[ui_shared.index('UI_NX_FocusServerBrowserStart(int localClientNum, UiContext *dc, menuDef_t *menu)\n{'):]
 focus_start = focus_start[:focus_start.index('\n}')]
 assert 'ServerBrowserRegion::Servers' in focus_start
 assert focus_start.index('ServerBrowserRegion::Servers') < focus_start.index('UI_NX_FocusServerBrowserColumns')

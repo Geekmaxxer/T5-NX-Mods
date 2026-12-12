@@ -2475,7 +2475,11 @@ bool Directory_FindInstalledModForServer(const char *map, const char *wireMod, c
                         fallbackCustomFolder = folder;
                 }
             }
-            else if (tagMatches && ModDirHasAnyPlayableAsset(modDir))
+            // A stock-map mod may ship only the map's patch zone (Nova Six:
+            // zombie_pentagon_patch), which Directory_ActiveModEditsMap counts.
+            else if (tagMatches && (ModDirHasAnyPlayableAsset(modDir)
+                || ModDirHasMapZoneFile(modDir, (std::string(map) + "_patch").c_str())
+                || ModDirHasMapZoneFile(modDir, (std::string(map) + "_patch_override").c_str())))
             {
                 if (outFolder && outFolderSize) I_strncpyz(outFolder, folder.c_str(), outFolderSize);
                 FS_FreeFileList(mods);
