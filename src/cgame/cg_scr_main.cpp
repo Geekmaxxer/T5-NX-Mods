@@ -5857,6 +5857,12 @@ void __cdecl CScr_OpenFile()
     {
         filename = Scr_GetString(0, SCRIPTINSTANCE_CLIENT);
         mode = Scr_GetString(1u, SCRIPTINSTANCE_CLIENT);
+        if ( strstr(filename, "..") )
+        {
+            Com_Printf(24, "OpenFile failed. Relative paths are not allowed!\n");
+            Scr_AddInt(-1, SCRIPTINSTANCE_CLIENT);
+            return;
+        }
         f = g_cs_file == 0 ? &g_cs_file : 0;
         if ( !f )
         {

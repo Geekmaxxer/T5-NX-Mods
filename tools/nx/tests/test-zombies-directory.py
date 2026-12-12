@@ -81,7 +81,7 @@ struct focusItemDef_s {union {listBoxDef_s *listBox;editFieldDef_s *editField;mu
 struct textDef_s {const char *text=nullptr;textExp_s *textExpData=nullptr;rectDef_s textRect[1];struct {focusItemDef_s *focusItemDef=nullptr;} textTypeData;int alignment=0,textAlignMode=0,textStyle=0;float textalignx=0,textaligny=0,textscale=0;};
 struct itemDef_s {windowDef_t window;int type=0,dataType=0,ui3dWindowId=0;const char *dvar=nullptr,*dvarTest=nullptr,*enableDvar=nullptr;int dvarFlags=0;ExpressionStatement visibleExp,forecolorAExp;unsigned long long showBits=0,hideBits=0;void *rectExpData=nullptr,*animInfo=nullptr;menuDef_t *parent=nullptr;GenericEventHandler *onEvent=nullptr;struct {textDef_s *textDef=nullptr;}typeData;};
 struct menuDef_t {windowDef_t window;rectDef_s initialRectInfo;int ui3dWindowId=0,fullScreen=0,cursorItem[1]{},openFadingTime=0,closeFadingTime=0,openSlideDirection=0,closeSlideDirection=0,fadeTimeCounter=0,slideTimeCounter=0,itemCount=0;void *onKey=nullptr;GenericEventHandler *onEvent=nullptr;ExpressionStatement visibleExp,rectXExp,rectYExp;unsigned long long showBits=0,hideBits=0;itemDef_s **items=nullptr;};
-struct UiContext {menuDef_t *Menus[600]{};int menuCount=0,contextIndex=0;};
+struct UiContext {menuDef_t *Menus[600]{};int menuCount=0,openMenuCount=0,contextIndex=0;};
 struct UI {UiContext uiDC;}ui;
 struct {int numunrankedservers=0;struct {int clients=0;}unrankedServers[256];}cls;
 struct {struct {bool enabled=true;}current;}running;
@@ -206,10 +206,17 @@ void Com_PrintWarning(int,const char*,...){}
 bool Item_IsTextField(const itemDef_s *item){return item->type==5;}
 #endif
 menuDef_t *Menus_FindByName(UiContext *dc,const char *n){for(int i=0;i<dc->menuCount;++i)if(!strcmp(dc->Menus[i]->window.name,n))return dc->Menus[i];return nullptr;}
-int Menus_OpenByName(int,UiContext *dc,const char *n){auto *m=Menus_FindByName(dc,n);assert(m);Directory_MenuOpening(0,dc,m);focused=m;opened.emplace_back(n);return 1;}
-void Menus_CloseByName(int,UiContext*,const char *n){if(focused&&!strcmp(focused->window.name,n))focused=nullptr;}
-void Menus_CloseAll(int,UiContext*){
- focused=nullptr;
+// The frontend menus a player passes through before Zombies' online menu.
+std::vector<std::string> openStack{"main","main_online","menu_xboxlive"};
+void syncOpenMenus(UiContext *dc){dc->openMenuCount=int(openStack.size());}
+bool frontendMenu(const char *n){for(const char *f:{"main","main_text","main_lockout","main_online","menu_xboxlive"})if(!strcmp(n,f))return true;return false;}
+int Menus_OpenByName(int,UiContext *dc,const char *n){auto *m=Menus_FindByName(dc,n);assert(m||frontendMenu(n));if(m)Directory_MenuOpening(0,dc,m);focused=m;opened.emplace_back(n);openStack.emplace_back(n);syncOpenMenus(dc);return 1;}
+void Menus_CloseByName(int,UiContext *dc,const char *n){
+ if(focused&&!strcmp(focused->window.name,n))focused=nullptr;
+ openStack.erase(std::remove(openStack.begin(),openStack.end(),std::string(n)),openStack.end());syncOpenMenus(dc);
+}
+void Menus_CloseAll(int,UiContext *dc){
+ focused=nullptr;openStack.clear();syncOpenMenus(dc);
  // The shipped frontend can regain focus during close callbacks.
  vars["onlinegame"]="1";
  vars["g_password"]="callback-reset";
@@ -253,7 +260,7 @@ itemDef_s *find(menuDef_t *m,const char *n){for(int i=0;i<m->itemCount;++i)if(m-
 void press(itemDef_s *i,const char *e="action"){assert(Directory_HandleMenuEvent(0,&ui.uiDC,i,e));}
 void lifecycle(menuDef_t *m,const char *e){itemDef_s i;i.parent=m;Directory_HandleMenuEvent(0,&ui.uiDC,&i,e);}
 int main(){
- auto *dc=&ui.uiDC;
+ auto *dc=&ui.uiDC;syncOpenMenus(dc);
  menuDef_t base;base.window.name="mods_menu";
  Material coop{"menu_background_coop_blurred"};
  itemDef_s frame,text,list;
@@ -484,13 +491,24 @@ int main(){
   assert(custom&&dc->menuCount==menus+1&&find(custom,"custom_map_0")&&strstr(custom->onEvent->eventScript->action,"setFocus custom_map_0"));
   lifecycle(custom,"onESC");assert(!focused);
  }
+ {
+  for(const char *name:{browserName,hostName}){
+   Menus_CloseAll(0,dc);Menus_OpenByName(0,dc,name);opened.clear();
+   lifecycle(Menus_FindByName(dc,name),"onESC");
+   assert((opened==std::vector<std::string>{"main","main_online","menu_xboxlive"}));
+   assert((openStack==std::vector<std::string>{"main","main_online","menu_xboxlive"}));
+  }
+  // With the online menu still open under it, Back just closes the screen.
+  opened.clear();Menus_OpenByName(0,dc,browserName);opened.clear();
+  press(find(browser,"directory_back"));assert(opened.empty()&&dc->openMenuCount==3);
+ }
  vars["bo1_directory_publish"]="1";startingHost=true;runningHostMap="zombie_theater";
  press(find(&rootMenu,"online_button1"));assert(vars["bo1_directory_publish"]=="0"&&!startingHost&&runningHostMap.empty());
  assert(scripts.back().find("next_menu_name menu_xboxlive")!=std::string::npos&&scripts.back().find("xsigninlive")==std::string::npos);
  vars["bo1_directory_publish"]="1";assert(!Directory_HandleMenuEvent(0,dc,&soloEntry,"action"));assert(vars["bo1_directory_publish"]=="0");
  // Frontend zone reload reinstalls independent controls and list state.
  dc->menuCount=1;assert(Directory_ZombiesPrepareMenus(dc));assert(dc->menuCount==4&&Menus_FindByName(dc,browserName)!=browser&&lb.special==9);
- puts("PASS: native Zombies browser/host captions, CUSTOM MAPS row/scan/launch, rows, sorting/join/refresh, password events, private UI state, map selection/cancel, validated co-op launch, capacity and publication lifecycle");
+ puts("PASS: native Zombies browser/host captions, MODS row/scan/load, CUSTOM MAPS tabs, Back menu-stack rebuild, rows, sorting/join/refresh, password events, private UI state, map selection/cancel, validated co-op launch, capacity and publication lifecycle");
 }
 '''
 for name, extra in [('pc-zombies', ['KISAK_EXPERIMENTAL_SPLITSCREEN']),
