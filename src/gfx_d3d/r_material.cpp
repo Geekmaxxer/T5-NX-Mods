@@ -16,6 +16,9 @@
 #include "rb_state.h"
 #include <universal/com_files.h>
 #include <algorithm>
+#include <list>
+#include <string>
+#include <vector>
 #include <qcommon/common.h>
 #include "r_rendercmds.h"
 
@@ -1789,8 +1792,75 @@ void __cdecl Material_LoadBuiltIn(const BuiltInMaterialTable *mtlTable, int mtlT
     }
 }
 
+namespace
+{
+struct ModIwiCacheEntry
+{
+    std::string key;
+    std::string imageName;
+    std::string matName;
+    GfxImage image{};
+    Material material{};
+    std::vector<GfxStateBits> stateBits;
+    std::vector<MaterialTextureDef> textures;
+    std::vector<MaterialConstantDef> constants;
+    const Material *lastTemplate = nullptr;
+};
+
+std::list<ModIwiCacheEntry> s_modIwiCache;
+
+void ApplyModIwiTemplate(ModIwiCacheEntry &entry, const Material *tpl)
+{
+    entry.material = *tpl;
+    entry.material.info.name = entry.matName.c_str();
+    if ( tpl->stateBitsTable && tpl->stateBitsCount > 0 )
+    {
+        entry.stateBits.assign(tpl->stateBitsTable, tpl->stateBitsTable + tpl->stateBitsCount);
+        entry.material.stateBitsTable = entry.stateBits.data();
+    }
+    else
+    {
+        entry.stateBits.clear();
+        entry.material.stateBitsTable = nullptr;
+    }
+    if ( tpl->textureTable && tpl->textureCount > 0 )
+    {
+        entry.textures.assign(tpl->textureTable, tpl->textureTable + tpl->textureCount);
+        entry.textures[0].u.image = &entry.image;
+        entry.material.textureTable = entry.textures.data();
+    }
+    else
+    {
+        entry.textures.clear();
+        entry.material.textureTable = nullptr;
+    }
+    if ( tpl->localConstantTable && tpl->constantCount > 0 )
+    {
+        entry.constants.assign(tpl->localConstantTable, tpl->localConstantTable + tpl->constantCount);
+        entry.material.localConstantTable = entry.constants.data();
+    }
+    else
+    {
+        entry.constants.clear();
+        entry.material.localConstantTable = nullptr;
+    }
+    entry.lastTemplate = tpl;
+}
+
+void Material_ClearModIwiCache()
+{
+    for ( auto &entry : s_modIwiCache )
+    {
+        if ( entry.image.texture.basemap )
+            Image_Release(&entry.image);
+    }
+    s_modIwiCache.clear();
+}
+} // namespace
+
 void __cdecl Material_Shutdown()
 {
+    Material_ClearModIwiCache();
     Material_FreeAll();
     memset(&materialGlobals, 0, sizeof(materialGlobals));
     memset(rg.materialHashTable, 0, sizeof(rg.materialHashTable));
@@ -2001,36 +2071,6 @@ Material *Material_RegisterModIwi(const char *imageName, const char *templateMtl
     if ( existing && !Material_IsDefault(existing) )
         return existing;
 
-    const char *dupName = va("$modiwi_%s", imageName);
-    unsigned __int16 hashIndex = 0;
-    bool exists = false;
-    Material_GetHashIndex(dupName, &hashIndex, &exists);
-    if ( exists )
-    {
-        Material *cached = rg.materialHashTable[hashIndex];
-        if ( cached && cached->textureTable && cached->textureCount >= 1
-            && cached->textureTable[0].u.image && cached->textureTable[0].u.image->texture.basemap )
-        {
-            return cached;
-        }
-    }
-
-    int iwiHandle = 0;
-    const int iwiLen = FS_FOpenFileRead(va("images/%s.iwi", imageName), &iwiHandle);
-    if ( iwiHandle )
-        FS_FCloseFile(iwiHandle);
-    if ( iwiLen <= 0 || !iwiHandle )
-        return nullptr;
-
-    GfxImage *img = Image_FindExisting_LoadObj(imageName);
-    if ( !img )
-        img = Image_Load(const_cast<char *>(imageName), 0, 0);
-    else if ( !img->texture.basemap )
-        Image_LoadFromFile(img, 1);
-
-    if ( !img || !img->texture.basemap )
-        return nullptr;
-
     Material *tpl = nullptr;
     const char *candidates[3] = { templateMtlName, "playlist_coop_zombie", "menu_sp_lobby_frame_outer_ingame" };
     for ( const char *candidate : candidates )
@@ -2053,23 +2093,48 @@ Material *Material_RegisterModIwi(const char *imageName, const char *templateMtl
     if ( !tpl )
         return nullptr;
 
-    if ( exists )
+    const char *fsGameRaw = Dvar_GetString("fs_game");
+    std::string key = fsGameRaw ? fsGameRaw : "";
+    std::replace(key.begin(), key.end(), '\\', '/');
+    key.push_back('|');
+    key.append(imageName);
+
+    for ( auto &entry : s_modIwiCache )
     {
-        Material *cached = rg.materialHashTable[hashIndex];
-        if ( cached && cached->textureTable && cached->textureCount >= 1 )
+        if ( !I_stricmp(entry.key.c_str(), key.c_str()) && entry.image.texture.basemap )
         {
-            cached->textureTable[0].u.image = img;
-            return cached;
+            if ( entry.lastTemplate != tpl )
+                ApplyModIwiTemplate(entry, tpl);
+            return &entry.material;
         }
+    }
+
+    int iwiHandle = 0;
+    const int iwiLen = FS_FOpenFileRead(va("images/%s.iwi", imageName), &iwiHandle);
+    if ( iwiHandle )
+        FS_FCloseFile(iwiHandle);
+    if ( iwiLen <= 0 || !iwiHandle )
+        return nullptr;
+
+    s_modIwiCache.emplace_back();
+    ModIwiCacheEntry &entry = s_modIwiCache.back();
+    entry.key = std::move(key);
+    entry.imageName = imageName;
+    entry.matName = va("$modiwi_%s", imageName);
+    entry.image = {};
+    entry.image.name = entry.imageName.c_str();
+    entry.image.category = 3;
+    entry.image.semantic = 0;
+    entry.image.track = 0;
+
+    if ( !Image_LoadFromFile(&entry.image, 1) || !entry.image.texture.basemap )
+    {
+        s_modIwiCache.pop_back();
         return nullptr;
     }
 
-    Material *dup = Material_Duplicate(tpl, const_cast<char *>(dupName));
-    if ( !dup || !dup->textureTable || dup->textureCount < 1 )
-        return nullptr;
-
-    dup->textureTable[0].u.image = img;
+    ApplyModIwiTemplate(entry, tpl);
     Com_Printf(8, "Material_RegisterModIwi: bound images/%s.iwi\n", imageName);
-    return dup;
+    return &entry.material;
 }
 

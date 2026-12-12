@@ -926,16 +926,16 @@ void ApplyTabVisualState(itemDef_s *tabItem, bool active)
     if (active)
     {
         tabItem->window.backColor[0] = 1.0f; tabItem->window.backColor[1] = 1.0f;
-        tabItem->window.backColor[2] = 1.0f; tabItem->window.backColor[3] = 0.85f;
-        tabItem->window.foreColor[0] = 1.0f; tabItem->window.foreColor[1] = 1.0f;
-        tabItem->window.foreColor[2] = 1.0f; tabItem->window.foreColor[3] = 1.0f;
+        tabItem->window.backColor[2] = 1.0f; tabItem->window.backColor[3] = 0.95f;
+        tabItem->window.foreColor[0] = 0.0f; tabItem->window.foreColor[1] = 0.0f;
+        tabItem->window.foreColor[2] = 0.0f; tabItem->window.foreColor[3] = 1.0f;
     }
     else
     {
-        tabItem->window.backColor[0] = 0.35f; tabItem->window.backColor[1] = 0.35f;
-        tabItem->window.backColor[2] = 0.35f; tabItem->window.backColor[3] = 0.45f;
-        tabItem->window.foreColor[0] = 0.65f; tabItem->window.foreColor[1] = 0.65f;
-        tabItem->window.foreColor[2] = 0.65f; tabItem->window.foreColor[3] = 0.9f;
+        tabItem->window.backColor[0] = 0.08f; tabItem->window.backColor[1] = 0.11f;
+        tabItem->window.backColor[2] = 0.15f; tabItem->window.backColor[3] = 0.72f;
+        tabItem->window.foreColor[0] = 0.85f; tabItem->window.foreColor[1] = 0.85f;
+        tabItem->window.foreColor[2] = 0.85f; tabItem->window.foreColor[3] = 1.0f;
     }
 }
 
@@ -1014,20 +1014,7 @@ const itemDef_s *FindTemplateBackItem(UiContext *dc, menuDef_t *preferred)
     return nullptr;
 }
 
-const itemDef_s *FindTabFrameTemplate(UiContext *dc)
-{
-    menuDef_t *og = Menus_FindByName(dc, "options_graphics");
-    if (!og) return nullptr;
-    for (int i = 0; i < og->itemCount; ++i)
-    {
-        const itemDef_s *it = og->items[i];
-        if (it->window.background && Named(Material_GetName(it->window.background), "menu_mp_tab_frame_inner"))
-            return it;
-    }
-    return nullptr;
-}
-
-void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
+void PatchMapSelectMenu(UiContext *, menuDef_t *menu)
 {
     if (!menu || (!Named(menu->window.name, "levels_zombie") && !Named(menu->window.name, "settings")))
         return;
@@ -1088,16 +1075,54 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
     }
     if (!rowTpl) return;
 
-    const itemDef_s *tabTpl = FindTabFrameTemplate(dc);
+    float listX = -264.0f;
+    float listY = -124.0f;
+    float listW = 200.0f;
+    float rowH = 17.0f;
+    float rowStep = 19.0f;
+    int listHAlign = 2;
+    int listVAlign = 2;
+    bool foundListY = false;
+    float secondY = 0.0f;
+    for (int i = 0; i < pm.stockItemCount; ++i)
+    {
+        const itemDef_s *it = menu->items[i];
+        const auto &r = it->window.rect;
+        if (it->type == 3 && it->typeData.textDef && r.x < -100.0f && r.y >= -145.0f && r.y <= 90.0f
+            && (it->window.staticFlags & 0x100000) == 0)
+        {
+            if (!foundListY || r.y < listY)
+            {
+                if (foundListY)
+                    secondY = listY;
+                listX = r.x;
+                listY = r.y;
+                listW = std::clamp(r.w, 180.0f, 230.0f);
+                rowH = std::clamp(r.h, 15.0f, 20.0f);
+                listHAlign = r.horzAlign;
+                listVAlign = r.vertAlign;
+                foundListY = true;
+            }
+            else if (r.y > listY && (secondY == 0.0f || r.y < secondY))
+            {
+                secondY = r.y;
+            }
+        }
+    }
+    if (foundListY && secondY > listY && secondY - listY <= 26.0f)
+        rowStep = secondY - listY;
 
     auto makeTab = [&](const char *name, const char *label, float x, float w) -> itemDef_s * {
         auto &part = Copy(pm.owned, rowTpl, menu);
         Ungate(part.item);
         part.item.window.name = name;
-        part.item.window.rect = part.item.window.rectClient = {x, -158.0f, w, 15.0f, 2, 2};
+        part.item.window.rect = part.item.window.rectClient = {x, listY - 22.0f, w, 16.0f, listHAlign, listVAlign};
         part.item.window.style = 1;
-        part.item.window.background = tabTpl ? tabTpl->window.background : nullptr;
-        part.item.window.border = 0;
+        part.item.window.background = nullptr;
+        part.item.window.border = 1;
+        part.item.window.borderSize = 1.0f;
+        part.item.window.borderColor[0] = 0.55f; part.item.window.borderColor[1] = 0.65f;
+        part.item.window.borderColor[2] = 0.72f; part.item.window.borderColor[3] = 0.55f;
         part.item.window.dynamicFlags[0] = 4 | 0x10000;
         part.item.type = part.item.dataType = 3;
         part.item.typeData.textDef = &part.text;
@@ -1108,6 +1133,7 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         part.text.textalignx = 0.0f;
         part.text.textaligny = 0.0f;
         part.text.textscale = 0.25f;
+        part.text.textStyle = 0;
         part.item.onEvent = nullptr;
         Event(part, 0, "action", "play uin_navigation_click ;");
         Event(part, 1, "onFocus", "play uin_navigation_over ;");
@@ -1116,8 +1142,8 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         return &part.item;
     };
 
-    pm.tabStock = makeTab("ob_map_tab_stock", "@MENU_MAPS_CAPS", -270.0f, 95.0f);
-    pm.tabCustom = makeTab("ob_map_tab_custom", "CUSTOM MAPS", -172.0f, 125.0f);
+    pm.tabStock = makeTab("ob_map_tab_stock", "@MENU_MAPS_CAPS", listX, 96.0f);
+    pm.tabCustom = makeTab("ob_map_tab_custom", "CUSTOM MAPS", listX + 100.0f, 124.0f);
 
     static const char *const kRowNames[kCustomMapVisibleRows] = {
         "ob_cmap_row_0", "ob_cmap_row_1", "ob_cmap_row_2", "ob_cmap_row_3",
@@ -1129,7 +1155,7 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         auto &part = Copy(pm.owned, rowTpl, menu);
         Ungate(part.item);
         part.item.window.name = kRowNames[r];
-        part.item.window.rect = part.item.window.rectClient = {-270.0f, -125.0f + float(r) * 19.0f, 200.0f, 17.0f, 2, 2};
+        part.item.window.rect = part.item.window.rectClient = {listX, listY + float(r) * rowStep, listW, rowH, listHAlign, listVAlign};
         part.item.window.style = 1;
         part.item.window.background = nullptr;
         part.item.window.border = 0;
@@ -1140,9 +1166,10 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         part.text.textExpData = nullptr;
         part.text.alignment = 0;
         part.text.textAlignMode = 8;
-        part.text.textalignx = 4.0f;
+        part.text.textalignx = 8.0f;
         part.text.textaligny = 0.0f;
         part.text.textscale = 0.28f;
+        part.text.textStyle = 0;
         part.item.onEvent = nullptr;
         Event(part, 0, "action", "play uin_navigation_click ;");
         Event(part, 1, "onFocus", "play uin_navigation_over ; setcolor backcolor 1 1 1 1 ; setcolor forecolor 0 0 0 1 ;");
@@ -1157,7 +1184,7 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         auto &part = Copy(pm.owned, baseText, menu);
         Ungate(part.item);
         part.item.window.name = "ob_cmap_scroll";
-        part.item.window.rect = part.item.window.rectClient = {-270.0f, 108.0f, 200.0f, 16.0f, 2, 2};
+        part.item.window.rect = part.item.window.rectClient = {listX, listY + float(kCustomMapVisibleRows) * rowStep + 4.0f, listW, 16.0f, listHAlign, listVAlign};
         part.item.type = part.item.dataType = 1;
         part.item.typeData.textDef = &part.text;
         part.item.onEvent = nullptr;
@@ -1166,8 +1193,9 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         part.text.textscale = 0.25f;
         part.text.alignment = 0;
         part.text.textAlignMode = 8;
-        part.text.textalignx = 4.0f;
+        part.text.textalignx = 8.0f;
         part.text.textaligny = 0.0f;
+        part.text.textStyle = 3;
         part.item.window.foreColor[0] = 0.8f; part.item.window.foreColor[1] = 0.8f;
         part.item.window.foreColor[2] = 0.8f; part.item.window.foreColor[3] = 1.0f;
         pm.items.push_back(&part.item);
@@ -1180,7 +1208,10 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         auto &part = Copy(pm.owned, tpl, menu);
         Ungate(part.item);
         part.item.window.name = "ob_cmap_title";
-        part.item.window.rect = part.item.window.rectClient = {-20.0f, -125.0f, 279.0f, 30.0f, 2, 2};
+        if (rightTitleTpl)
+            part.item.window.rect = part.item.window.rectClient = rightTitleTpl->window.rectClient;
+        else
+            part.item.window.rect = part.item.window.rectClient = {-12.0f, listY, 276.0f, 28.0f, 2, 2};
         part.item.type = part.item.dataType = 1;
         part.item.typeData.textDef = &part.text;
         part.item.onEvent = nullptr;
@@ -1191,6 +1222,7 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         part.text.textAlignMode = 8;
         part.text.textalignx = 0.0f;
         part.text.textaligny = 0.0f;
+        part.text.textStyle = 3;
         for (float &c : part.item.window.foreColor) c = 1.0f;
         pm.items.push_back(&part.item);
         pm.previewTitleItem = &part.item;
@@ -1202,7 +1234,10 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         auto &part = Copy(pm.owned, tpl, menu);
         Ungate(part.item);
         part.item.window.name = "ob_cmap_preview";
-        part.item.window.rect = part.item.window.rectClient = {-20.0f, -95.0f, 279.0f, 200.0f, 2, 2};
+        if (rightPreviewTpl)
+            part.item.window.rect = part.item.window.rectClient = rightPreviewTpl->window.rectClient;
+        else
+            part.item.window.rect = part.item.window.rectClient = {-12.0f, listY + 32.0f, 276.0f, 196.0f, 2, 2};
         part.item.type = part.item.dataType = 0;
         part.item.typeData.textDef = nullptr;
         part.item.window.style = 3;
@@ -1219,7 +1254,10 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         auto &part = Copy(pm.owned, tpl, menu);
         Ungate(part.item);
         part.item.window.name = "ob_cmap_desc";
-        part.item.window.rect = part.item.window.rectClient = {-18.0f, 110.0f, 274.0f, 75.0f, 2, 2};
+        if (rightDescTpl)
+            part.item.window.rect = part.item.window.rectClient = rightDescTpl->window.rectClient;
+        else
+            part.item.window.rect = part.item.window.rectClient = {-12.0f, listY + 234.0f, 276.0f, 75.0f, 2, 2};
         part.item.window.staticFlags |= 0x800000;
         part.item.type = part.item.dataType = 1;
         part.item.typeData.textDef = &part.text;
@@ -1228,6 +1266,7 @@ void PatchMapSelectMenu(UiContext *dc, menuDef_t *menu)
         part.text.textExpData = nullptr;
         part.text.textscale = 0.28f;
         part.text.alignment = 0;
+        part.text.textStyle = 3;
         for (float &c : part.item.window.foreColor) c = 1.0f;
         pm.items.push_back(&part.item);
         pm.previewDescItem = &part.item;
@@ -1400,7 +1439,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         auto &frame = Copy(customMenu.owned, frameTpl, &customMenu.menu);
         Ungate(frame.item);
         frame.item.window.name = "mods_popup_frame";
-        frame.item.window.rect = frame.item.window.rectClient = {-294.0f, -198.0f, 589.0f, 397.0f, 2, 2};
+        frame.item.window.rect = frame.item.window.rectClient = {-322.0f, -214.0f, 644.0f, 428.0f, 2, 2};
         frame.item.window.style = 3;
         frame.item.window.dynamicFlags[0] = 4 | 0x10000;
         for (float &c : frame.item.window.foreColor) c = 1.0f;
@@ -1413,8 +1452,12 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         auto &bg = customMenu.owned.emplace_back().item;
         bg.parent = &customMenu.menu;
         bg.window.name = "mods_popup_frame";
-        bg.window.rect = bg.window.rectClient = {-294.0f, -198.0f, 589.0f, 397.0f, 2, 2};
+        bg.window.rect = bg.window.rectClient = {-292.0f, -194.0f, 584.0f, 388.0f, 2, 2};
         bg.window.style = 1;
+        bg.window.border = 1;
+        bg.window.borderSize = 1.0f;
+        bg.window.borderColor[0] = 0.35f; bg.window.borderColor[1] = 0.48f;
+        bg.window.borderColor[2] = 0.54f; bg.window.borderColor[3] = 0.85f;
         bg.window.dynamicFlags[0] = 4;
         bg.window.backColor[0] = 0.05f; bg.window.backColor[1] = 0.08f;
         bg.window.backColor[2] = 0.12f; bg.window.backColor[3] = 0.92f;
@@ -1428,7 +1471,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         auto &title = Copy(customMenu.owned, textTpl, &customMenu.menu);
         Ungate(title.item);
         title.item.window.name = "mods_title";
-        title.item.window.rect = title.item.window.rectClient = {-269.0f, -186.0f, 260.0f, 20.0f, 2, 2};
+        title.item.window.rect = title.item.window.rectClient = {-264.0f, -176.0f, 260.0f, 22.0f, 2, 2};
         title.item.window.style = 0;
         title.item.window.background = nullptr;
         title.item.type = title.item.dataType = 1;
@@ -1441,6 +1484,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         title.text.textalignx = 0.0f;
         title.text.textaligny = 0.0f;
         title.text.textscale = 0.42f;
+        title.text.textStyle = 3;
         for (float &c : title.item.window.foreColor) c = 1.0f;
         customMenu.items.push_back(&title.item);
     }
@@ -1460,7 +1504,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         auto &banner = Copy(customMenu.owned, textTpl, &customMenu.menu);
         Ungate(banner.item);
         banner.item.window.name = "mods_loaded_banner";
-        banner.item.window.rect = banner.item.window.rectClient = {-269.0f, -162.0f, 520.0f, 16.0f, 2, 2};
+        banner.item.window.rect = banner.item.window.rectClient = {-264.0f, -151.0f, 528.0f, 16.0f, 2, 2};
         banner.item.window.style = 0;
         banner.item.window.background = nullptr;
         banner.item.type = banner.item.dataType = 1;
@@ -1472,7 +1516,8 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         banner.text.textAlignMode = 8;
         banner.text.textalignx = 0.0f;
         banner.text.textaligny = 0.0f;
-        banner.text.textscale = 0.28f;
+        banner.text.textscale = 0.27f;
+        banner.text.textStyle = 3;
         banner.item.window.foreColor[0] = 0.953f;
         banner.item.window.foreColor[1] = 0.722f;
         banner.item.window.foreColor[2] = 0.212f;
@@ -1489,7 +1534,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         auto &row = Copy(customMenu.owned, textTpl, &customMenu.menu);
         Ungate(row.item);
         row.item.window.name = customNames.back().c_str();
-        row.item.window.rect = row.item.window.rectClient = {-270.0f, -125.0f + float(r) * 19.0f, 225.0f, 17.0f, 2, 2};
+        row.item.window.rect = row.item.window.rectClient = {-264.0f, -124.0f + float(r) * 19.0f, 214.0f, 17.0f, 2, 2};
         row.item.window.style = 1;
         row.item.window.background = nullptr;
         row.item.window.border = 0;
@@ -1500,9 +1545,10 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         row.text.textExpData = nullptr;
         row.text.alignment = 0;
         row.text.textAlignMode = 8;
-        row.text.textalignx = 5.0f;
+        row.text.textalignx = 8.0f;
         row.text.textaligny = 0.0f;
-        row.text.textscale = 0.30f;
+        row.text.textscale = 0.29f;
+        row.text.textStyle = 0;
         row.item.onEvent = nullptr;
         Event(row, 0, "action", "play uin_navigation_click ;");
         Event(row, 1, "onFocus", "play uin_navigation_over ; setcolor backcolor 1 1 1 1 ; setcolor forecolor 0 0 0 1 ;");
@@ -1516,7 +1562,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         auto &scroll = Copy(customMenu.owned, textTpl, &customMenu.menu);
         Ungate(scroll.item);
         scroll.item.window.name = "mods_scroll_indicator";
-        scroll.item.window.rect = scroll.item.window.rectClient = {-270.0f, 146.0f, 225.0f, 16.0f, 2, 2};
+        scroll.item.window.rect = scroll.item.window.rectClient = {-264.0f, 148.0f, 214.0f, 16.0f, 2, 2};
         scroll.item.window.style = 0;
         scroll.item.window.background = nullptr;
         scroll.item.type = scroll.item.dataType = 1;
@@ -1525,10 +1571,11 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         scroll.text.text = modScrollText;
         scroll.text.textExpData = nullptr;
         scroll.text.alignment = 0;
-        scroll.text.textAlignMode = 0;
-        scroll.text.textalignx = 5.0f;
-        scroll.text.textaligny = 14.0f;
+        scroll.text.textAlignMode = 8;
+        scroll.text.textalignx = 8.0f;
+        scroll.text.textaligny = 0.0f;
         scroll.text.textscale = 0.25f;
+        scroll.text.textStyle = 3;
         scroll.item.window.foreColor[0] = 0.78f; scroll.item.window.foreColor[1] = 0.78f;
         scroll.item.window.foreColor[2] = 0.78f; scroll.item.window.foreColor[3] = 1.0f;
         customMenu.items.push_back(&scroll.item);
@@ -1540,7 +1587,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         auto &rtitle = Copy(customMenu.owned, textTpl, &customMenu.menu);
         Ungate(rtitle.item);
         rtitle.item.window.name = "mods_preview_title";
-        rtitle.item.window.rect = rtitle.item.window.rectClient = {15.0f, -128.0f, 250.0f, 28.0f, 2, 2};
+        rtitle.item.window.rect = rtitle.item.window.rectClient = {-12.0f, -126.0f, 276.0f, 28.0f, 2, 2};
         rtitle.item.window.style = 0;
         rtitle.item.window.background = nullptr;
         rtitle.item.type = rtitle.item.dataType = 1;
@@ -1552,7 +1599,8 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         rtitle.text.textAlignMode = 9;
         rtitle.text.textalignx = 0.0f;
         rtitle.text.textaligny = 0.0f;
-        rtitle.text.textscale = 0.46f;
+        rtitle.text.textscale = 0.44f;
+        rtitle.text.textStyle = 3;
         for (float &c : rtitle.item.window.foreColor) c = 1.0f;
         customMenu.items.push_back(&rtitle.item);
         modPreviewTitleItem = &rtitle.item;
@@ -1561,7 +1609,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         auto &icon = customMenu.owned.emplace_back();
         icon.item.parent = &customMenu.menu;
         icon.item.window.name = "mods_preview_icon";
-        icon.item.window.rect = icon.item.window.rectClient = {60.0f, -78.0f, 160.0f, 160.0f, 2, 2};
+        icon.item.window.rect = icon.item.window.rectClient = {51.0f, -72.0f, 150.0f, 150.0f, 2, 2};
         icon.item.window.style = 3;
         icon.item.window.dynamicFlags[0] = 4 | 0x10000;
         for (float &c : icon.item.window.foreColor) c = 1.0f;
@@ -1577,7 +1625,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         auto &desc = Copy(customMenu.owned, textTpl, &customMenu.menu);
         Ungate(desc.item);
         desc.item.window.name = "mods_preview_desc";
-        desc.item.window.rect = desc.item.window.rectClient = {15.0f, 92.0f, 250.0f, 82.0f, 2, 2};
+        desc.item.window.rect = desc.item.window.rectClient = {-12.0f, 88.0f, 276.0f, 82.0f, 2, 2};
         desc.item.window.style = 0;
         desc.item.window.background = nullptr;
         desc.item.window.staticFlags |= 0x800000;
@@ -1591,6 +1639,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         desc.text.textalignx = 0.0f;
         desc.text.textaligny = 14.0f;
         desc.text.textscale = 0.27f;
+        desc.text.textStyle = 3;
         for (float &c : desc.item.window.foreColor) c = 1.0f;
         customMenu.items.push_back(&desc.item);
         modPreviewDescItem = &desc.item;
@@ -1604,9 +1653,13 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
         back.item.window.name = "directory_back";
         if (!backTpl)
         {
-            back.item.window.rect = back.item.window.rectClient = {-294.0f, 178.0f, 80.0f, 20.0f, 2, 2};
+            back.item.window.rect = back.item.window.rectClient = {-264.0f, 198.0f, 90.0f, 20.0f, 2, 2};
             back.text.text = "@PLATFORM_BACK";
+            back.text.textAlignMode = 8;
+            back.text.textalignx = 0.0f;
+            back.text.textaligny = 0.0f;
             back.text.textscale = 0.30f;
+            back.text.textStyle = 3;
         }
         else
         {
@@ -1911,7 +1964,7 @@ bool Directory_IsHiddenMapTabItem(int, const itemDef_s *item)
     // On CUSTOM MAPS tab, keep outer frames, header title, and Back button; hide stock map rows & right panel.
     const auto &r = item->window.rect;
     if (r.w >= 500.0f) return false;
-    if (r.y < -155.0f) return false;
+    if (r.y < -150.0f) return false;
     if (r.y >= 175.0f || Label(item, "@PLATFORM_BACK") || Label(item, "@MENU_BACK")) return false;
     return true;
 }

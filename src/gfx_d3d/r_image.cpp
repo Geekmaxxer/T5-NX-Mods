@@ -267,7 +267,7 @@ GfxImage *__cdecl Image_Alloc(
     if ( !name && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_image.cpp", 512, 0, "%s", "name") )
         __debugbreak();
     v5 = strlen(name);
-    image = (GfxImage *)Hunk_Alloc(v5 + 53, "Image_Alloc", 23);
+    image = (GfxImage *)Hunk_Alloc(sizeof(GfxImage) + v5 + 1, "Image_Alloc", 23);
     if ( !image && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_image.cpp", 521, 1, "%s", "image") )
         __debugbreak();
     image->name = (const char *)&image[1];
