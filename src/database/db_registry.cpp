@@ -4103,10 +4103,6 @@ void DB_TryLoadXFile()
 
 int __cdecl DB_TryLoadXFileInternal(const char *zoneName, int zoneFlags)
 {
-    const char *v2; // eax
-    const char *v3; // eax
-    const char *v4; // eax
-    const char *LanguageNameAbbr; // eax
     unsigned int v7; // eax
     unsigned int startWaitingTime; // [esp+2Ch] [ebp-124h]
     XZone *zone; // [esp+30h] [ebp-120h]
@@ -4187,24 +4183,11 @@ int __cdecl DB_TryLoadXFileInternal(const char *zoneName, int zoneFlags)
         DB_ModXFileHandle(zoneName, &zoneFile, &zoneDir);
     if ( zoneFile == (void *)-1 )
     {
-        v2 = strstr(zoneName, "_load");
-        if ( v2
-            || (v3 = strstr(zoneName, "_patch"), v3)
-            || (v4 = strstr(zoneName, "default"), v4)
-            || !I_stricmp(zoneName, "dev_mp")
-            || loc_language
-            && (LanguageNameAbbr = SEH_GetLanguageNameAbbr(loc_language->current.unsignedInt),
-                    !I_strnicmp(zoneName, LanguageNameAbbr, 3)) )
-        {
-            Com_PrintWarning(10, "WARNING: Could not find zone '%s'\n", zoneName);
-            return 0;
-        }
-        else
-        {
-            Sys_DatabaseCompleted();
-            Com_Error(ERR_DROP, "ERROR: Could not find zone '%s'\n", filename);
-            return 0;
-        }
+        // A missing zone only warns. Retail made most of them fatal, but
+        // installs and mods often lack optional zones (patch_ui, en_<map>,
+        // dev_mp), and a few missing assets beat ending the session.
+        Com_PrintWarning(10, "WARNING: Could not find zone '%s'\n", zoneName);
+        return 0;
     }
     else
     {

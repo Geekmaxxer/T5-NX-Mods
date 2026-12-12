@@ -3528,10 +3528,21 @@ void Com_ReloadModSession()
         Com_BuildProfileConfigName(targetFsGame, incomingCfg, sizeof(incomingCfg));
         if ( Com_PlayersFileExists(incomingCfg) )
         {
-            Cbuf_AddText(0, va("exec \"%s\"\n", incomingCfg));
-            Cbuf_Execute(0, Com_LocalClient_GetControllerIndex(0));
-            if ( I_stricmp(Dvar_GetString("fs_game"), targetFsGame) != 0 )
-                Dvar_SetStringByName("fs_game", targetFsGame);
+            extern bool cmd_insideCBufExecute[MAX_LOCAL_CLIENTS];
+            if ( cmd_insideCBufExecute[0] )
+            {
+                // Called from vid_restart, inside Cbuf_Execute, which can't
+                // nest: run the config right after the current command, ahead
+                // of the rest of the buffer and the queued launch command.
+                Cbuf_InsertText(0, va("exec \"%s\"\n", incomingCfg));
+            }
+            else
+            {
+                Cbuf_AddText(0, va("exec \"%s\"\n", incomingCfg));
+                Cbuf_Execute(0, Com_LocalClient_GetControllerIndex(0));
+                if ( I_stricmp(Dvar_GetString("fs_game"), targetFsGame) != 0 )
+                    Dvar_SetStringByName("fs_game", targetFsGame);
+            }
         }
     }
 
