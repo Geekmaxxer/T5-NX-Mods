@@ -504,3 +504,15 @@ for name, extra in [('pc-zombies', ['KISAK_EXPERIMENTAL_SPLITSCREEN']),
                     '-I' + str(root / 'src'), str(cpp),
                     str(root / 'src/openblops_directory/directory_protocol.cpp'), '-o', str(exe)], check=True, env=env)
     subprocess.run([str(exe)], check=True, env=env)
+
+ui_shared = (root / 'src/ui/ui_shared.cpp').read_text()
+focus_start = ui_shared[ui_shared.index('UI_NX_FocusServerBrowserStart('):]
+focus_start = focus_start[:focus_start.index('\n}')]
+assert 'ServerBrowserRegion::Servers' in focus_start
+assert focus_start.index('ServerBrowserRegion::Servers') < focus_start.index('UI_NX_FocusServerBrowserColumns')
+assert 'UI_NX_SelectListBoxEdge(localClientNum, dc, browser, false)' in focus_start
+
+dir_engine = (root / 'src/openblops_directory/directory_engine.cpp').read_text()
+assert 'PendingJoinStage::AwaitFrontend' in dir_engine
+assert 'PendingJoinStage::Refreshing' in dir_engine
+assert 'pendingJoinFrontendReadyAt' in dir_engine

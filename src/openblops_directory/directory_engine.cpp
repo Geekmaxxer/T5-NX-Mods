@@ -50,8 +50,10 @@ const dvar_t *enabled, *publish, *address, *cohort, *relay, *forceRelay, *public
 std::string selectedAddress, selectedCohort, lastStatus;
 std::string passwordJoinId;
 unsigned passwordJoinGeneration = 0;
+enum class PendingJoinStage { None, AwaitFrontend, Refreshing };
 std::string pendingJoinId, pendingJoinMap, pendingJoinPassword, pendingDirectoryError;
-bool pendingJoinWaitingRefresh = false, pendingJoinBrowserShown = false;
+PendingJoinStage pendingJoinStage = PendingJoinStage::None;
+uint64_t pendingJoinFrontendReadyAt = 0;
 uint64_t pendingJoinStartedAt = 0;
 unsigned lastRevision = ~0u, lastGeneration = 0;
 std::atomic<unsigned> generation{1};
@@ -77,6 +79,7 @@ uint64_t browserRequestedAt = 0;
 cmd_function_s browserCommand, cancelCommand, statusCommand, resumeJoinCommand;
 uint64_t Now();
 bool TryOpenBrowser();
+void ShowDirectoryError(const char *message);
 void OpenBrowser()
 {
     browserRequested = true;
@@ -89,15 +92,16 @@ void ResumePendingJoin()
     Dvar_SetStringByName("password", const_cast<char *>(pendingJoinPassword.c_str()));
     Dvar_SetStringByName("ui_mapname", const_cast<char *>(pendingJoinMap.c_str()));
     Dvar_SetBoolByName("bo1_directory_enabled", true);
-    pendingJoinWaitingRefresh = true;
-    pendingJoinBrowserShown = false;
+    pendingJoinStage = PendingJoinStage::AwaitFrontend;
+    pendingJoinFrontendReadyAt = 0;
     pendingJoinStartedAt = Now();
-    Directory_Refresh(0);
 }
 void Cancel()
 {
     pendingJoinId.clear();
-    pendingJoinWaitingRefresh = false;
+    pendingJoinPassword.clear();
+    pendingJoinStage = PendingJoinStage::None;
+    pendingJoinFrontendReadyAt = 0;
     Directory_CancelJoin();
     Directory_CancelRefresh();
 }
@@ -271,6 +275,18 @@ bool TryOpenBrowser()
         UI_StartServerRefresh(0, ui->uiDC.contextIndex, 1);
     Com_Printf(14, "Directory: opened community Unranked browser\n");
     return true;
+}
+void ShowDirectoryError(const char *message)
+{
+    if (!message || !*message)
+        return;
+    Dvar_SetStringByName("ui_errorMessage", const_cast<char *>(message));
+    Com_PrintWarning(14, "Directory: %s\n", message);
+    auto *ui = UI_GetInfo(0);
+    if (ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "error_popmenu"))
+        Menus_OpenByName(0, &ui->uiDC, "error_popmenu");
+    else
+        pendingDirectoryError = message;
 }
 } // namespace
 void Directory_SanitizeModTag(const char *raw, char *out, size_t outSize)
@@ -747,15 +763,50 @@ void Directory_Frame()
             pendingDirectoryError.clear();
         }
     }
-    if (pendingJoinWaitingRefresh)
+    if (pendingJoinStage == PendingJoinStage::AwaitFrontend)
     {
-        if (!pendingJoinBrowserShown)
+        auto *ui = UI_GetInfo(0);
+        const int ctx = ui ? ui->uiDC.contextIndex : 0;
+#ifdef KISAK_SP
+        const bool frontendReady = ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "mods_menu")
+            && Com_IsMenuLevel(nullptr)
+            && (Menu_IsMenuOpenAndVisible(ctx, "main_text") || Menu_IsMenuOpenAndVisible(ctx, "main")
+                || Menu_IsMenuOpenAndVisible(ctx, "main_online") || Menu_IsMenuOpenAndVisible(ctx, "menu_xboxlive"));
+#else
+        const bool frontendReady = ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "server_browser_unranked");
+#endif
+        if (frontendReady)
         {
-            auto *ui = UI_GetInfo(0);
-            if (ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "mods_menu"))
-                pendingJoinBrowserShown = TryOpenBrowser();
+            if (pendingJoinFrontendReadyAt == 0)
+                pendingJoinFrontendReadyAt = now;
+            if (now - pendingJoinFrontendReadyAt >= 350 && TryOpenBrowser())
+            {
+                if (client && !client->Refreshing())
+                    Directory_Refresh(0);
+                pendingJoinStage = PendingJoinStage::Refreshing;
+                pendingJoinStartedAt = now;
+            }
         }
-        if (client && !client->Refreshing())
+        if (pendingJoinStage == PendingJoinStage::AwaitFrontend && now - pendingJoinStartedAt > 20000)
+        {
+            pendingJoinStage = PendingJoinStage::None;
+            pendingJoinFrontendReadyAt = 0;
+            pendingJoinId.clear();
+            pendingJoinPassword.clear();
+            ShowDirectoryError(Directory_Status());
+        }
+    }
+    else if (pendingJoinStage == PendingJoinStage::Refreshing)
+    {
+        auto *ui = UI_GetInfo(0);
+        if (!ui || !Menu_IsMenuOpenAndVisible(ui->uiDC.contextIndex, "server_browser_unranked"))
+        {
+            pendingJoinStage = PendingJoinStage::None;
+            pendingJoinFrontendReadyAt = 0;
+            pendingJoinId.clear();
+            pendingJoinPassword.clear();
+        }
+        else if (client && !client->Refreshing())
         {
             const auto &rows = client->Rows();
             bool joined = false;
@@ -771,33 +822,23 @@ void Directory_Frame()
                     break;
                 }
             }
-            pendingJoinWaitingRefresh = false;
+            pendingJoinStage = PendingJoinStage::None;
+            pendingJoinFrontendReadyAt = 0;
             pendingJoinId.clear();
             pendingJoinPassword.clear();
             if (!joined)
             {
                 Dvar_SetStringByName("password", "");
-                const char *err = UI_SafeTranslateString("OPENBLOPS_SERVER_GONE");
-                auto *ui = UI_GetInfo(0);
-                Dvar_SetStringByName("ui_errorMessage", const_cast<char *>(err));
-                if (ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "error_popmenu"))
-                    Menus_OpenByName(0, &ui->uiDC, "error_popmenu");
-                else
-                    pendingDirectoryError = err;
+                ShowDirectoryError(UI_SafeTranslateString("OPENBLOPS_SERVER_GONE"));
             }
         }
         else if (now - pendingJoinStartedAt > 20000)
         {
-            pendingJoinWaitingRefresh = false;
+            pendingJoinStage = PendingJoinStage::None;
+            pendingJoinFrontendReadyAt = 0;
             pendingJoinId.clear();
             pendingJoinPassword.clear();
-            const char *err = Directory_Status();
-            auto *ui = UI_GetInfo(0);
-            Dvar_SetStringByName("ui_errorMessage", const_cast<char *>(err));
-            if (ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "error_popmenu"))
-                Menus_OpenByName(0, &ui->uiDC, "error_popmenu");
-            else
-                pendingDirectoryError = err;
+            ShowDirectoryError(Directory_Status());
         }
     }
 }
@@ -848,19 +889,6 @@ void Directory_ConnectionStarted(const char *address)
         connectionNotices.emplace_back(address);
 }
 enum class JoinModAction { Ready, SwitchMod, Error };
-
-static void ShowDirectoryError(const char *message)
-{
-    if (!message || !*message)
-        return;
-    Dvar_SetStringByName("ui_errorMessage", const_cast<char *>(message));
-    Com_PrintWarning(14, "Directory: %s\n", message);
-    auto *ui = UI_GetInfo(0);
-    if (ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "error_popmenu"))
-        Menus_OpenByName(0, &ui->uiDC, "error_popmenu");
-    else
-        pendingDirectoryError = message;
-}
 
 static JoinModAction ResolveJoinModAction(const Row &row, std::string &targetFsGame, std::string &errorMsg)
 {
@@ -991,8 +1019,8 @@ bool Directory_Join(int source, int index)
         pendingJoinId = row.id;
         pendingJoinMap = row.map;
         pendingJoinPassword = row.password ? Dvar_GetString("password") : "";
-        pendingJoinWaitingRefresh = false;
-        pendingJoinBrowserShown = false;
+        pendingJoinStage = PendingJoinStage::None;
+        pendingJoinFrontendReadyAt = 0;
         auto *ui = UI_GetInfo(0);
         if (ui)
             Menus_CloseAll(0, &ui->uiDC);

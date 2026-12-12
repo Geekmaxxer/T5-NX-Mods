@@ -5341,8 +5341,13 @@ static bool UI_NX_FocusServerBrowserColumns(int localClientNum, UiContext *dc, m
 
 static void UI_NX_FocusServerBrowserStart(int localClientNum, UiContext *dc, menuDef_t *menu)
 {
-    if (!UI_NX_FocusServerBrowserColumns(localClientNum, dc, menu)
-        && !UI_NX_FocusServerBrowserControl(localClientNum, dc, menu, ServerBrowserRegion::Servers))
+    if (UI_NX_FocusServerBrowserControl(localClientNum, dc, menu, ServerBrowserRegion::Servers))
+    {
+        if (itemDef_s *browser = Menu_FindItemByName(menu, "browser"))
+            UI_NX_SelectListBoxEdge(localClientNum, dc, browser, false);
+        return;
+    }
+    if (!UI_NX_FocusServerBrowserColumns(localClientNum, dc, menu))
         UI_NX_FocusServerBrowserControl(localClientNum, dc, menu, ServerBrowserRegion::Footer);
 }
 
@@ -5985,6 +5990,11 @@ static bool UI_NX_HandleServerBrowserKey(int localClientNum, UiContext *dc, menu
         const int count = list ? UI_FeederCount(localClientNum, context, list->special, list) : 0;
         if (region == ServerBrowserRegion::Servers)
         {
+            if (list && count > 0 && (list->cursorPos[context] < 0 || list->cursorPos[context] >= count))
+            {
+                list->cursorPos[context] = 0;
+                list->startPos[context] = 0;
+            }
             if (count > 0 && (up ? list->cursorPos[context] > 0 : list->cursorPos[context] < count - 1))
                 Item_ListBox_HandleKey(localClientNum, dc, browser, key, 1, 1);
             else if (up)
@@ -6020,8 +6030,13 @@ static bool UI_NX_HandleServerBrowserKey(int localClientNum, UiContext *dc, menu
         listBoxDef_s *list = Item_GetListBoxDef(current);
         if (!list)
             return true;
-        const int row = list->cursorPos[context];
         const int count = UI_FeederCount(localClientNum, context, list->special, list);
+        if (count > 0 && (list->cursorPos[context] < 0 || list->cursorPos[context] >= count))
+        {
+            list->cursorPos[context] = 0;
+            list->startPos[context] = 0;
+        }
+        const int row = list->cursorPos[context];
         if (row < 0 || row >= count)
             return true;
         UI_FeederSelection(localClientNum, context, list->special, row);
