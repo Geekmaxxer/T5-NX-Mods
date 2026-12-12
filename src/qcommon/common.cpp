@@ -2782,7 +2782,14 @@ void Com_InitDvars()
                                                         0x40u,
                                                         "Force Split Screen to Fullscreen (for HUD)");
     zombietron = _Dvar_RegisterBool("zombietron", 0, 0x40u, "Current game is an zombietron top down game");
+#ifdef KISAK_SP
+    // Dead Ops Arcade is always in the Zombies map list, like FIVE below.
+    // Read-only (0x40) as well, so the "0" older configs and profiles saved
+    // can't hide it again; setting it to 1 still works.
+    zombietron_discovered = _Dvar_RegisterBool("zombietron_discovered", 1, 0x4041u, "Zombietron mode discovered");
+#else
     zombietron_discovered = _Dvar_RegisterBool("zombietron_discovered", 0, 0x4001u, "Zombietron mode discovered");
+#endif
 #ifdef KISAK_SP
     // retail SP 0082bd22 registers this with a default of 1
     zombiefive_discovered = _Dvar_RegisterBool("zombiefive_discovered", 1, 0x4001u, "Zombie Five map discovered");

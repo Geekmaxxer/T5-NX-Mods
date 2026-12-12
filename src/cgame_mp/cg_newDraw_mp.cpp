@@ -7,6 +7,10 @@
 #include <bgame/bg_mantle.h>
 #include <client_mp/cl_cgame_mp.h>
 #include "cg_main_mp.h"
+#include <qcommon/common.h>
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+clientState_s *__cdecl G_GetClientState(unsigned int clientNum); // game_mp/g_main_mp.cpp (Dead Ops HUD)
+#endif
 #ifdef KISAK_SP
 #include <cgame/cg_draw_names.h>
 #endif
@@ -580,6 +584,300 @@ static void CG_DrawZombieScoreRow_SP(int localClientNum, const rectDef_s *rect,
         3);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Dead Ops Arcade's player rows (retail SP CG_DrawPlayerScoreRow 0x00892860, its zombietron layout; from
+// M:\claudeprojects\DEADOPSARCADE src/cg_doa_hud_scores.cpp): lives, bombs, boosters, the counting score, the
+// multiplier bar and "x<n>", the name line with the special weapon's time or the respawn countdown. Dead Ops reuses
+// networked score fields (maps/_zombietron_score.gsc): lives = revives (scoreboardColumns[1]), bombs = assists,
+// boosters = downs ([0]), the meter = headshots ([2]), the multiplier ([3], SetScoreMultiplier).
+// ---------------------------------------------------------------------------------------------------------------
+namespace
+{
+struct DoaHudPop // retail cg_s 0xCE514..: the "pop" when a count goes up, shared by all rows
+{
+    unsigned char lastLives, lastBombs, lastBoosters, lastMultiplier;
+    int endLives, endBombs, endBoosters, endMultiplier;
+    float nameAlpha;
+    bool seeded;
+};
+DoaHudPop s_doaPop;
+int s_doaDisplayedScore[64];
+
+float DoaHud_Pop(const cg_s *cg, unsigned char *last, int *end, int value, float scale)
+{
+    if (*last != (unsigned)value)
+    {
+        if (*last < (unsigned)value)
+            *end = cg->time + 1000;
+        *last = (unsigned char)value;
+    }
+    if (cg->time < *end)
+        scale += (1.0f - fabsf(500.0f - (float)(*end - cg->time)) * 0.002f) * 0.25f;
+    return scale;
+}
+
+// retail CG_LerpDisplayedScore 0x00543270: the shown score counts toward the real one
+int DoaHud_LerpScore(int clientNum, int score)
+{
+    int &shown = s_doaDisplayedScore[clientNum & 63];
+    const int diff = score - shown;
+    if (!diff)
+        return score;
+    double step;
+    if ((unsigned)(diff - 1) < 15)
+        step = 1.0;
+    else if ((unsigned)(diff + 15) < 15)
+        step = -1.0;
+    else
+        step = diff * 0.2 + 1.0;
+    shown += (int)step;
+    if ((shown > score && diff > 0) || (shown < score && diff < 0))
+        shown = score;
+    return shown;
+}
+
+// retail CG_DrawScoreText_Fit 0x00892700: the scale lowered until the text fits, then drawn shadowed
+void DoaHud_Text(const ScreenPlacement *scrPlace, const char *text, float x, float y, float maxW, int horzAlign,
+                 int vertAlign, int align, float scale, const float *color, float rowH, Font_s *font)
+{
+    float w = (float)UI_TextWidth(text, 0, font, scale);
+    if (maxW > 0.0f)
+        while (w > maxW && scale > 0.1f)
+        {
+            scale -= 0.01f;
+            w = (float)UI_TextWidth(text, 0, font, scale);
+        }
+    if (align == 2 && maxW > 0.0f)
+        x += maxW - w;
+    else if (align == 1 && maxW > 0.0f)
+        x += (maxW - w) * 0.5f;
+    const float textY = y + ((float)R_TextHeight(font) * scale + rowH) * cg_scoreboardTextOffset->current.value;
+    UI_DrawText(scrPlace, const_cast<char *>(text), 0x7FFFFFFF, font, x, textY, horzAlign, vertAlign, scale, color, 3);
+}
+
+void DoaHud_Bar(const ScreenPlacement *scrPlace, float x, float y, float w, float frac, int horzAlign, int vertAlign)
+{
+    Material *bg = Material_RegisterHandle("progress_bar_bg_small", 7);
+    if (!bg)
+        return;
+    static const float one[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    // retail: "fg" at full width first, then "bg" cut to the progress
+    CL_DrawStretchPic(scrPlace, x, y, w, 4.0f, horzAlign, vertAlign, 0.0f, 0.0f, 1.0f, 1.0f, one,
+                      Material_RegisterHandle("progress_bar_fg_small", 7));
+    CL_DrawStretchPic(scrPlace, x, y, w * frac, 4.0f, horzAlign, vertAlign, 0.0f, 0.0f, frac, 1.0f, one, bg);
+}
+
+// One player's row, arguments as retail passes them: the row rectangle (rowW wide; extraY moves the multiplier bar
+// below it), the player's color for the bar, and isLocal (drawn larger; owner draw 354 passes false for all)
+void CG_DrawDeadOpsScoreRow(int localClientNum, int clientNum, const clientInfo_t *ci, const float *playerColor,
+                            float rowX, float rowY, float rowW, float extraY, int horzAlign, int vertAlign, bool isLocal)
+{
+    const cg_s *cg = CG_GetLocalClientGlobals(localClientNum);
+    const ScreenPlacement *scrPlace = &scrPlaceView[localClientNum];
+    DoaHudPop *pop = &s_doaPop;
+    if (!pop->seeded)
+    {
+        pop->seeded = true;
+        pop->lastLives = 3;
+        pop->lastBombs = 1;
+        pop->lastBoosters = 2;
+        pop->lastMultiplier = 1;
+        pop->endBoosters = pop->endBombs = pop->endLives = pop->endMultiplier = cg->time;
+    }
+
+    const score_s *score = &ci->score;
+    const int lives = score->scoreboardColumns[1];
+    const int bombs = score->assists;
+    const int boosters = score->scoreboardColumns[0];
+    const int meter = score->scoreboardColumns[2];
+    // The multiplier's net field is 10 bits (kept for crossplay), the value 13: on the host it is read from the
+    // server's client state
+    int packedMultiplier = score->scoreboardColumns[3];
+    if (com_sv_running && com_sv_running->current.enabled && clientNum >= 0 && clientNum < 4)
+        packedMultiplier = G_GetClientState(clientNum)->score.scoreboardColumns[3];
+
+    const float rowH = (float)cg_scoreboardItemHeight->current.integer - (isLocal ? 0.0f : 3.0f) + 9.0f;
+    const float barColor[4] = { playerColor[0], playerColor[1], playerColor[2], 1.0f }; // full alpha in Dead Ops
+    const char *barName = clientNum == 0 ? "scorebar_zom_1" : clientNum == 1 ? "scorebar_zom_2"
+                        : clientNum == 2 ? "scorebar_zom_3" : "scorebar_zom_4";
+    UI_DrawHandlePic(scrPlace, rowX, rowY, rowW - (isLocal ? 0.0f : 20.0f), rowH, horzAlign, vertAlign, barColor,
+                     Material_RegisterHandle(barName, 7));
+
+    Font_s *font = UI_GetFontHandle(scrPlace, cg_scoreboardFont->current.integer, 0.35f);
+    static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    const float baseScale = isLocal ? 0.04f : -0.05f;
+    const float firstX = rowX;
+    // retail column table .rdata 0x00A60680: lives, bombs, boosters, score, multiplier, name (widths of the row)
+    static const struct { int type; float widthFrac; int align; } columns[6] = {
+        { 10, 0.1f, 0 }, { 8, 0.1f, 0 }, { 9, 0.3f, 0 }, { 2, 0.4f, 2 }, { 12, 0.1f, 0 }, { 11, 0.0f, 0 } };
+    float x = rowX;
+    float y = rowY;
+    for (const auto &col : columns)
+    {
+        const float colW = col.widthFrac * rowW;
+        float scale = baseScale;
+        switch (col.type)
+        {
+        case 2: // score
+            DoaHud_Text(scrPlace, va("%i", DoaHud_LerpScore(clientNum, score->score)), x - 10.0f, y, colW, horzAlign,
+                        vertAlign, col.align, baseScale + 0.45f, white, rowH, font);
+            break;
+        case 8: // bombs
+            scale = DoaHud_Pop(cg, &pop->lastBombs, &pop->endBombs, bombs, scale);
+            DoaHud_Text(scrPlace, va("%i", bombs), x + 14.0f, y, colW, horzAlign, vertAlign, col.align, scale + 0.35f,
+                        white, rowH, font);
+            UI_DrawHandlePic(scrPlace, x + 16.0f, y, rowH, rowH, horzAlign, vertAlign, white,
+                             Material_RegisterHandle("hud_zombie_bomb", 7));
+            break;
+        case 9: // boosters
+            scale = DoaHud_Pop(cg, &pop->lastBoosters, &pop->endBoosters, boosters, scale);
+            DoaHud_Text(scrPlace, va("%i", boosters), x + 20.0f, y, colW, horzAlign, vertAlign, col.align,
+                        scale + 0.35f, white, rowH, font);
+            UI_DrawHandlePic(scrPlace, x + 20.0f, y, rowH, rowH, horzAlign, vertAlign, white,
+                             Material_RegisterHandle("hud_lightning_bolt", 7));
+            break;
+        case 10: // lives
+            scale = DoaHud_Pop(cg, &pop->lastLives, &pop->endLives, lives, scale);
+            DoaHud_Text(scrPlace, va("%i", lives), x + 10.0f, y, colW, horzAlign, vertAlign, col.align, scale + 0.35f,
+                        white, rowH, font);
+            UI_DrawHandlePic(scrPlace, x + 11.0f, y, rowH, rowH, horzAlign, vertAlign, white,
+                             Material_RegisterHandle("stance_stand", 7));
+            break;
+        case 12: // multiplier bar and x<n>
+        {
+            const float progress = (float)(packedMultiplier >> 4) * (1.0f / 512.0f);
+            const int multiplier = (packedMultiplier & 0xF) + 1;
+            y = vertAlign == 10 ? y - 4.0f : y + extraY;
+            DoaHud_Bar(scrPlace, firstX + 5.0f, y - 2.0f, rowW - 58.0f, progress > 1.0f ? 1.0f : progress, horzAlign,
+                       vertAlign);
+            scale = DoaHud_Pop(cg, &pop->lastMultiplier, &pop->endMultiplier, multiplier, scale);
+            DoaHud_Text(scrPlace, va("x%i", multiplier), x - 30.0f, y - 15.0f, 25.0f, horzAlign, vertAlign, col.align,
+                        scale + 0.35f, white, rowH, font);
+            break;
+        }
+        case 11: // name, special weapon time / respawn countdown
+        {
+            const centity_s *cent = CG_GetEntity(localClientNum, clientNum);
+            const bool waitingToRespawn = ((cent->nextState.lerp.eFlags >> 22) & 1) != 0;
+            const float frac = (float)meter * 0.001f;
+            const float barW = rowW - 58.0f;
+            if (!meter)
+            {
+                if (vertAlign == 10)
+                    y -= 25.0f;
+            }
+            else
+            {
+                y += vertAlign == 10 ? -14.0f : 3.0f;
+                if (!waitingToRespawn)
+                {
+                    if (Material *bullets = Material_RegisterHandle("hud_bullets_rifle_full", 7))
+                    {
+                        float c = frac + 0.3f;
+                        c = c < 0.0f ? 0.0f : c > 1.0f ? 1.0f : c;
+                        const float tint[4] = { 1.0f, c, c, 1.0f };
+                        CL_DrawStretchPic(scrPlace, firstX + 5.0f, y, barW * frac, 11.0f, horzAlign, vertAlign, 0.0f,
+                                          0.0f, frac * 0.5f, 1.0f, tint, bullets);
+                    }
+                }
+                else
+                {
+                    y += 3.0f;
+                    DoaHud_Bar(scrPlace, firstX + 5.0f, y, barW, frac, horzAlign, vertAlign);
+                }
+                y += 2.0f;
+                if (vertAlign == 10)
+                    y -= 25.0f;
+            }
+            const float step = (float)cg->frametime * 0.0002f;
+            pop->nameAlpha += cg_drawFriendlyNames->current.enabled ? step : -step;
+            pop->nameAlpha = pop->nameAlpha < 0.0f ? 0.0f : pop->nameAlpha > 1.0f ? 1.0f : pop->nameAlpha;
+            float nameColor[4] = { 1.0f, 1.0f, 1.0f, pop->nameAlpha };
+            char name[64];
+            I_strncpyz(name, ci->name, sizeof(name));
+            if (waitingToRespawn && meter)
+            {
+                const char *reviving = SEH_LocalizeTextMessage("GAME_REVIVING", "scoreboard", LOCMSG_SAFE);
+                I_strncat(name, sizeof(name), " ");
+                I_strncat(name, sizeof(name), reviving ? reviving : "GAME_REVIVING");
+                nameColor[3] = 1.0f;
+            }
+            DoaHud_Text(scrPlace, name, firstX + 5.0f, y, rowW, horzAlign, vertAlign, col.align, baseScale + 0.35f,
+                        nameColor, rowH, font);
+            break;
+        }
+        }
+        x += colW;
+    }
+}
+} // namespace
+
+// Dead Ops Arcade's HUD, owner draw 354 (menu "zombietronscores"; retail SP 0x0041FB80): one row per player, each in
+// its own screen corner (player 1 top left, 2 top right, 3 bottom left, 4 bottom right) in the player's color, and
+// the hud_firstplace icon beside the leader's row. Retail draws it only while cl_scoreDraw is set (the scripts set it)
+// and cl_paused is 0.
+void CG_DrawDeadOpsPlayers(int localClientNum, const rectDef_s *rect)
+{
+    const cg_s *cg = CG_GetLocalClientGlobals(localClientNum);
+    const snapshot_s *snapshot = cg->nextSnap;
+    if (!snapshot || snapshot->numClients < 1)
+        return;
+    static const dvar_s *scoreDraw;
+    if (!scoreDraw)
+        scoreDraw = Dvar_FindVar("cl_scoreDraw");
+    if (!scoreDraw || !scoreDraw->current.integer || (cl_paused && cl_paused->current.integer))
+        return;
+
+    // The leader: the one player with the highest score above 0 (none on a tie)
+    int leader = -1, best = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        const clientInfo_t *ci = &cg->bgs.clientinfo[i];
+        if (!ci->infoValid || ci->score.score < best)
+            continue;
+        leader = ci->score.score == best ? -1 : ci->clientNum;
+        best = ci->score.score;
+    }
+
+    static const float colors[4][4] = {
+        { 0.35f, 1.0f, 0.35f, 1.0f }, // player 1: green
+        { 0.37f, 0.37f, 1.0f, 1.0f }, // player 2: blue
+        { 1.0f, 0.1f, 0.1f, 1.0f },   // player 3: red
+        { 0.7f, 0.7f, 0.2f, 1.0f },   // player 4: yellow
+    };
+    for (int i = 0; i < 4; ++i)
+    {
+        const clientInfo_t *ci = &cg->bgs.clientinfo[i];
+        if (!ci->infoValid)
+            continue;
+        const int clientNum = ci->clientNum;
+        float x = 5.0f, y = 5.0f;
+        int horzAlign = 8, vertAlign = 8; // left, top
+        if (i == 1 || i == 3)
+        {
+            x = -rect->w;
+            horzAlign = 10; // right
+        }
+        if (i == 2 || i == 3)
+        {
+            y = -rect->h;
+            vertAlign = 10; // bottom
+        }
+        CG_DrawDeadOpsScoreRow(localClientNum, clientNum, ci, colors[clientNum & 3], x, y, rect->w, rect->h,
+                               horzAlign, vertAlign, false);
+
+        Material *firstPlace = Material_RegisterHandle("hud_firstplace", 7);
+        if (firstPlace && clientNum == leader && snapshot->numClients > 1)
+        {
+            x = horzAlign == 8 ? rect->w - 20.0f + x : x - 45.0f;
+            if (vertAlign == 10)
+                y -= 12.0f;
+            UI_DrawHandlePic(&scrPlaceView[localClientNum], x, y, 45.0f, 45.0f, horzAlign, vertAlign, colorWhite,
+                             firstPlace);
+        }
+    }
+}
+
 void CG_DrawZombiePlayerScores_SP(int localClientNum, const rectDef_s *rect)
 {
     const cg_s *game = CG_GetLocalClientGlobals(localClientNum);
@@ -736,6 +1034,11 @@ void __cdecl CG_OwnerDraw(
             case 351:
                 CG_DrawDemoControls(localClientNum, &rect, material, color);
                 break;
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+            case 354: // retail SP 0x0041FB80: Dead Ops' player rows (menu zombietronscores)
+                CG_DrawDeadOpsPlayers(localClientNum, &rect);
+                break;
+#endif
             case 376:
                 CG_CompassDrawFlicker(localClientNum, COMPASS_TYPE_PARTIAL, &parentRect, &rect, color, material);
                 break;
@@ -917,10 +1220,18 @@ $LN38_2:
                     draw_tank_turret_component(localClientNum, &rect, material, color, _tank_component_gunner_seat);
                 return;
             case 95:
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+                if ( zombietron->current.enabled ) // Dead Ops: no tank HUD (retail owner draw 95)
+                    return;
+#endif
                 if ( !v12 )
                     draw_tank_body_component(localClientNum, &rect, material, color, _tank_component_core);
                 return;
             case 96:
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+                if ( zombietron->current.enabled ) // Dead Ops: no tank HUD (retail owner draw 96)
+                    return;
+#endif
                 if ( !v12 )
                     draw_tank_turret_component(localClientNum, &rect, material, color, _tank_component_turret);
                 return;

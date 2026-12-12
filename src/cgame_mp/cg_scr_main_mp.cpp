@@ -1548,8 +1548,44 @@ static void __cdecl CScr_IsSpectatingMethod_SP(scr_entref_t entref)
 }
 #endif // KISAK_SP
 
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+// Dead Ops Arcade: ShowScores / HideScores(localClientNum) (retail 0x00894720 / 0x00894790) - the scoreboard forced
+// open at a round's end score screen (clientscripts/_zombietron.csc)
+static void CScr_SetShowScores(const char *name, int show)
+{
+    if (Scr_GetNumParam(SCRIPTINSTANCE_CLIENT) != 1)
+    {
+        Scr_Error(SCRIPTINSTANCE_CLIENT, va("%s() called with wrong params.\n", name), false);
+        return;
+    }
+    const int localClientNum = Scr_GetInt(0, SCRIPTINSTANCE_CLIENT);
+    if (localClientNum < 0 || localClientNum >= 1)
+    {
+        Scr_Error(SCRIPTINSTANCE_CLIENT,
+                  va("Trying to get a local client index for a client '%d' that is not a local client.", localClientNum),
+                  false);
+        return;
+    }
+    CG_GetLocalClientGlobals(0)->showScores = show;
+}
+
+static void __cdecl CScr_ShowScores()
+{
+    CScr_SetShowScores("ShowScores", 1);
+}
+
+static void __cdecl CScr_HideScores()
+{
+    CScr_SetShowScores("HideScores", 0);
+}
+#endif
+
 BuiltinFunctionDef client_project_functions[] =
 {
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+  { "showscores", &CScr_ShowScores, 0 },
+  { "hidescores", &CScr_HideScores, 0 },
+#endif
   { "getgridfrompos", &CScr_GetGridFromPos, 0 },
   { "compassscale", &CScr_CompassScale, 0 },
   { "resetcompassscale", &CScr_ResetCompassScale, 0 },
@@ -3654,7 +3690,11 @@ static void __cdecl CScr_SetUniqueClientScripts_SP(ScriptFunctions *functions)
     // SP reuses cscr_data_t's dogSoundNotify slot (+0x2c) for the generic
     // "sound_notify" callback; there is no _dogs script in the SP list at all.
     cg_scr_data.dogSoundNotify        = CScr_SetScriptAndLabel(functions, "clientscripts/_callbacks", "sound_notify", 0);
-    cg_scr_sp_data.zombieEyeCallback  = CScr_SetScriptAndLabel(functions, "clientscripts/_zombiemode", "zombie_eye_callback", 0);
+    // Dead Ops: from clientscripts/_zombietron (retail CScr_SetUniqueClientScripts 0x00408EE0)
+    cg_scr_sp_data.zombieEyeCallback  = CScr_SetScriptAndLabel(functions,
+                                            zombietron && zombietron->current.enabled ? "clientscripts/_zombietron"
+                                                                                      : "clientscripts/_zombiemode",
+                                            "zombie_eye_callback", 0);
     cg_scr_sp_data.weaponDeathEffects = CScr_SetScriptAndLabel(
                                             functions,
                                             "clientscripts/_callbacks",

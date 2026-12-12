@@ -1834,7 +1834,8 @@ static bool CG_AddPacketEntities_SP(int localClientNum)
             {
                 const int entityNum = cg->nextSnap->entities[i].number;
                 centity_s *cent = CG_GetEntity(localClientNum, entityNum);
-                if (cent->nextState.eType == ET_MG42)
+                // (retail SP eType 0x0D is the vehicle = the port's ET_VEHICLE, as flame_system.cpp maps it; was ET_MG42)
+                if (cent->nextState.eType == ET_VEHICLE)
                 {
                     CG_AddPacketEntity(localClientNum, entityNum);
                     CG_CheckEntEvents(localClientNum, cent);

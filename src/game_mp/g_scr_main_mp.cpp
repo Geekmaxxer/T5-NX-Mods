@@ -21415,8 +21415,112 @@ static void __cdecl GScr_ResetAILimit_SP()
 }
 #endif // KISAK_SP
 
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+// Dead Ops Arcade: GetDvarVector(dvar) on the server (retail 0x007F0380; the client's is CScr_GetDvarVector)
+static void __cdecl GScr_GetDvarVector()
+{
+    const dvar_s *dvar = Scr_GetType(0, SCRIPTINSTANCE_SERVER) == 6
+                             ? Dvar_FindVar(Scr_GetInt(0, SCRIPTINSTANCE_SERVER))
+                             : Dvar_FindVar(Scr_GetString(0, SCRIPTINSTANCE_SERVER));
+    if (!dvar)
+    {
+        Scr_Error("Invalid Dvar passed into GetDvarVec", 0);
+        return;
+    }
+    if (dvar->type != DVAR_TYPE_FLOAT_3)
+        Scr_Error("dvar is not a vector in but GetDvarVec has been called on it", 0);
+    Scr_AddVector(const_cast<float *>(dvar->current.vector), SCRIPTINSTANCE_SERVER);
+}
+
+// Dead Ops Arcade: Fire(entity, attacker) (retail 0x00472990) - the entity fires the weapon SetWeapon gave it, from its
+// origin along its angles, as the attacker (the double-shot pickup's orb fires with the player)
+static void __cdecl GScr_Fire()
+{
+    gentity_s *ent = Scr_GetEntity(0);
+    gentity_s *attacker = Scr_GetEntity(1);
+    const unsigned int weapon = ent->s.weapon;
+    weaponParms wp;
+    Weapon_SetWeaponParamsWeapon(&wp, weapon);
+    AngleVectors(ent->r.currentAngles, wp.forward, nullptr, nullptr);
+    for (int axis = 0; axis != 3; ++axis)
+    {
+        wp.muzzleTrace[axis] = ent->r.currentOrigin[axis];
+        wp.right[axis] = wp.up[axis] = 0.0f;
+    }
+    float targetOffset[3] = { 0.0f, 0.0f, 0.0f };
+    if (wp.weapDef->weapType == WEAPTYPE_GRENADE || wp.weapDef->weapType == WEAPTYPE_MINE)
+        Scr_Error("Fire() does not work with grenade-type weapons.\n", 0);
+    const float spread = wp.weapDef->weapClass == WEAPCLASS_SPREAD ? wp.weapDef->fHipSpreadStandMin : 0.0f;
+    switch (wp.weapDef->weapType)
+    {
+    case WEAPTYPE_BULLET:
+        Bullet_Fire(attacker, spread, &wp, ent, level.time);
+        break;
+    case WEAPTYPE_GAS:
+        Weapon_Flamethrower_Fire(ent, &wp);
+        break;
+    case WEAPTYPE_PROJECTILE:
+        switch (wp.weapDef->weapClass)
+        {
+        case WEAPCLASS_GRENADE:
+            Weapon_GrenadeLauncher_Fire(attacker, weapon, 0, &wp);
+            break;
+        case WEAPCLASS_PISTOL:
+        case WEAPCLASS_ROCKETLAUNCHER:
+        case WEAPCLASS_TURRET:
+            Weapon_RocketLauncher_Fire(attacker, weapon, 0.0f, &wp, vec3_origin, nullptr, targetOffset);
+            break;
+        default:
+            Scr_Error("Fire(): Unhandled projectile weapClass.\n", 0);
+            break;
+        }
+        break;
+    default:
+        Scr_Error(va("Fire(): Unhandled weapType \"%s\".\n", BG_GetWeaponTypeName(wp.weapDef->weapType)), 0);
+        break;
+    }
+    G_AddEvent(ent, EV_FIRE_WEAPON, 0);
+}
+
+// Dead Ops Arcade loads maps/_createcam.gsc (a developer camera tool), which calls the engine's camera-curve system -
+// not in the port yet (retail getcurve 0x007F8030, buildcurve 0x007F80E0, startcurve 0x007F7F50, addnodetocurve
+// 0x007F8070, freecurve 0x007F8050, drawcurve 0x007F7F90, setcurvenotifyent 0x007F7EC0). Stubs until it is decompiled:
+// they let the scripts compile; getcurve gives curve 0
+static void __cdecl GScr_CurveStub() {}
+static void __cdecl GScr_GetCurveStub()
+{
+    Scr_AddInt(0, SCRIPTINSTANCE_SERVER);
+}
+
+// Dead Ops Arcade: SetWeapon(entity, weaponName) (retail 0x0052CD10) - the weapon a pickup model shows
+static void __cdecl GScr_SetWeapon()
+{
+    gentity_s *ent = Scr_GetEntity(0);
+    const char *weaponName = Scr_GetString(1, SCRIPTINSTANCE_SERVER);
+    const int weaponIndex = G_GetWeaponIndexForName(const_cast<char *>(weaponName));
+    if (!weaponIndex)
+    {
+        Scr_Error(SCRIPTINSTANCE_SERVER, va("SetWeapon called with unknown weapon name %s\n", weaponName), false);
+        return;
+    }
+    ent->s.weapon = (unsigned char)weaponIndex;
+}
+#endif
+
 BuiltinFunctionDef functions[] =
 {
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+  { "setweapon", GScr_SetWeapon, 0 },
+  { "getdvarvector", GScr_GetDvarVector, 0 },
+  { "fire", GScr_Fire, 0 },
+  { "getcurve", GScr_GetCurveStub, 0 },
+  { "buildcurve", GScr_CurveStub, 0 },
+  { "startcurve", GScr_CurveStub, 0 },
+  { "addnodetocurve", GScr_CurveStub, 0 },
+  { "freecurve", GScr_CurveStub, 0 },
+  { "drawcurve", GScr_CurveStub, 0 },
+  { "setcurvenotifyent", GScr_CurveStub, 0 },
+#endif
   { "createprintchannel", GScr_CreatePrintChannel, 1 },
   { "setprintchannel", GScr_printChannelSet, 1 },
   { "print", print_0, 1 },

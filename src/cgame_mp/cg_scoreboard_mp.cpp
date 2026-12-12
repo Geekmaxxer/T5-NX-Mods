@@ -1226,7 +1226,11 @@ double __cdecl CG_DrawScoreboard_ListColumnHeaders(
     int fieldCount; // [esp+40h] [ebp-4h] BYREF
 
     scale = 0.315f;
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+    if ( CG_IsShowingZombieMap() && !zombietron->current.enabled ) // (Dead Ops keeps 0.315: retail 0x00891130)
+#else
     if ( CG_IsShowingZombieMap() )
+#endif
     {
         v5 = scale * 1.5;
         scale = v5;
