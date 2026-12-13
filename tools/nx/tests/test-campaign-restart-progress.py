@@ -28,6 +28,7 @@ functions = [function(path, name) for path, name in [
     ('qcommon/common.cpp', 'Com_BuildProfileConfigName'),
     ('qcommon/common.cpp', 'Com_GetCurrentProfileConfigName'),
     ('qcommon/common.cpp', 'Com_WriteConfigToFile'),
+    ('qcommon/common.cpp', 'Com_WriteConfigToFileAsync_NX'),
     ('qcommon/common.cpp', 'Com_WriteConfiguration'),
     ('qcommon/common.cpp', 'Com_WriteConfig_f'),
     ('game_mp/g_scr_main_mp.cpp', 'GScr_SetMissionDvar_SP'),
@@ -132,8 +133,40 @@ int FS_FOpenFileWriteToDir(char* filename,char* directory,const char*) {
  assert(!strcmp(filename,"config.cfg") && !strcmp(directory,"players"));
  config=fopen(configPath.c_str(),"wb");assert(config);++writes;return 1;
 }
-void FS_Printf(int,char* format,...) {
- va_list args;va_start(args,format);vfprintf(config,format,args);va_end(args);
+constexpr int FS_NX_CAPTURE_HANDLE = -77777;
+std::string* nxCaptureBuf = nullptr;
+void FS_NX_BeginWriteCapture(std::string* out) { assert(!nxCaptureBuf); nxCaptureBuf = out; }
+void FS_NX_EndWriteCapture() { nxCaptureBuf = nullptr; }
+void FS_NX_InvalidateDirCacheForPath(const char*) { }
+void FS_BuildOSPath(const char* base, const char* game, const char* qpath, char* ospath) {
+ assert(!strcmp(game,"players") && !strcmp(qpath,"config.cfg"));
+ snprintf(ospath, 256, "%s/%s/%s", base ? base : "", game, qpath);
+}
+void NX_FlushConfigWrites() { }
+void NX_ResetConfigWriteCache() { }
+void NX_QueueConfigWrite(const char*, const char* data, size_t size) {
+ assert(mainThread && "config writes must not run on the script/server thread");
+ FILE* out = fopen(configPath.c_str(), "wb");
+ assert(out);
+ if (size) assert(fwrite(data, 1, size, out) == size);
+ fclose(out);
+ ++writes;
+}
+void FS_Printf(int f,char* format,...) {
+ va_list args;va_start(args,format);
+ if (f == FS_NX_CAPTURE_HANDLE && nxCaptureBuf) {
+  va_list copy;va_copy(copy,args);
+  int n=vsnprintf(nullptr,0,format,copy);
+  va_end(copy);
+  if (n>0) {
+   size_t pos=nxCaptureBuf->size();
+   nxCaptureBuf->resize(pos+(size_t)n);
+   vsnprintf(nxCaptureBuf->data()+pos,(size_t)n+1,format,args);
+  }
+ } else {
+  vfprintf(config,format,args);
+ }
+ va_end(args);
 }
 void FS_FCloseFile(int) { fclose(config);config=nullptr; }
 bool IsDedicatedServer() { return false; }
