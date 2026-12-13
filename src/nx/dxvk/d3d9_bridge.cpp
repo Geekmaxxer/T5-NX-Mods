@@ -282,6 +282,9 @@ extern "C" void NX_DxvkConfigure(const char* executable) {
                     ";dxvk.numShaderCompilerThreads=1;dxvk.shaderCompilationMethod=async;d3d9.deviceLocalConstantBuffers=False"
                     ";d3d9.floatEmulation=False;d3d9.strictPow=False;d3d9.evictManagedOnUnlock=True"
                     , 0);
+            } else if (!std::strstr(buf, "d3d9.evictManagedOnUnlock")
+                && !std::strstr(buf, "# user")) {
+                setenv("DXVK_CONFIG", "d3d9.evictManagedOnUnlock=True", 0);
             }
         }
     }

@@ -3,6 +3,9 @@
 #include <stdio.h> // FILE?
 #include <win32/win_common.h>
 #include <universal/dvar.h>
+#ifdef KISAK_NX
+#include <string>
+#endif
 
 enum FS_SERVER_COMPARE_RESULT : __int32
 {                                       // XREF: ?FS_CompareWithServerFiles@@YA?AW4FS_SERVER_COMPARE_RESULT@@PADHH@Z/r
@@ -166,6 +169,12 @@ struct FsNxWorkerFile { unsigned char *archive; unsigned char *entry; unsigned s
 bool FS_NX_OpenWorkerFile(const char *filename, FsNxWorkerFile *out);
 int FS_NX_ReadWorkerFile(FsNxWorkerFile *file, void *buffer, int len);
 void FS_NX_CloseWorkerFile(FsNxWorkerFile *file);
+#endif
+#ifdef KISAK_NX
+static constexpr int FS_NX_CAPTURE_HANDLE = -1;
+void FS_NX_BeginWriteCapture(std::string *out);
+void FS_NX_EndWriteCapture();
+void FS_NX_InvalidateDirCacheForPath(const char *ospath);
 #endif
 char __cdecl FS_SanitizeFilename(const char *filename, char *sanitizedName, int sanitizedNameSize);
 bool __cdecl FS_IsBackupSubStr(const char *filenameSubStr);

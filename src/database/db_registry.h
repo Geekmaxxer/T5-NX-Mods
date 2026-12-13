@@ -354,6 +354,7 @@ void DB_StreamCompletePreload();
 void DB_UnarchiveAssets();
 void __cdecl DB_Cleanup();
 int __cdecl DB_GetImageIndex(const GfxImage *image);
+bool __cdecl DB_IsImageIndexStreamable(const GfxImage *image);
 XAssetPoolEntry<GfxImage> *__cdecl DB_GetImageAtIndex(unsigned int index);
 int __cdecl DB_GetMaterialIndex(const Material *material);
 XAssetPoolEntry<Material> *__cdecl DB_GetMaterialAtIndex(unsigned int index);

@@ -551,6 +551,14 @@ BOOL SetThreadPriority(HANDLE handle, int priority)
     return TRUE;
 }
 
+BOOL NX_SetThreadHorizonPriority(HANDLE handle, unsigned int prio)
+{
+    if (prio < 28u) prio = 28u;
+    if (prio > 59u) prio = 59u;
+    svcSetThreadPriority(nxThreadKernelHandle(handle), (u32)prio);
+    return TRUE;
+}
+
 int GetThreadPriority(HANDLE) { return THREAD_PRIORITY_NORMAL; }
 
 DWORD_PTR SetThreadAffinityMask(HANDLE handle, DWORD_PTR mask)

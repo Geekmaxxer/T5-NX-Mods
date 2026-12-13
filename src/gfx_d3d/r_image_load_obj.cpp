@@ -10,6 +10,7 @@
 #include "r_pixelcost_load_obj.h"
 #include "r_outdoor.h"
 #include "r_dvars.h"
+#include <database/db_registry.h>
 
 const BuiltinImageConstructorTable constructorTable[12] =
 {
@@ -783,7 +784,7 @@ LABEL_15:
             if ( v5 == readSize )
             {
                 FS_FCloseFile(fileHandle);
-                streamedMipLevels = Image_GetPcStreamedMips(&fileHeader);
+                streamedMipLevels = DB_IsImageIndexStreamable(image) ? Image_GetPcStreamedMips(&fileHeader) : 0;
                 image->streaming = streamedMipLevels != 0;
                 if ( !image->streaming || loadHighmip )
                 {
@@ -968,7 +969,7 @@ char __cdecl _Image_LoadFromFileWithReader(
                         if ( v4 == readSize )
                         {
                             FS_FCloseFile(fileHandle);
-                            streamedMipLevels = Image_GetPcStreamedMips(&fileHeader);
+                            streamedMipLevels = DB_IsImageIndexStreamable(image) ? Image_GetPcStreamedMips(&fileHeader) : 0;
                             image->streaming = streamedMipLevels != 0;
                             if ( !image->streaming || loadHighmip )
                             {
@@ -1164,7 +1165,8 @@ static bool Image_Kbz_ReadFileWith(GfxImage *image, KbzImageFileData *out, NxIma
     // Streamed images load cut down to 128 texels and wait for the streamer to
     // bring the high mips in. With r_stream 0 nothing streams, so load every mip
     // now and let picmip choose the quality, as the texture menu intends.
-    unsigned __int8 streamedMipLevels = r_stream->current.integer ? Image_GetPcStreamedMips(&fileHeader) : 0;
+    unsigned __int8 streamedMipLevels = (r_stream->current.integer && DB_IsImageIndexStreamable(image))
+                                      ? Image_GetPcStreamedMips(&fileHeader) : 0;
     image->streaming = streamedMipLevels != 0;
     if ( image->streaming )
     {
