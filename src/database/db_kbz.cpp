@@ -173,12 +173,12 @@ static unsigned buildTechniqueSet(XAssetHeader h, KbzBuildCtx &)
         for (unsigned pass_i = 0; pass_i < tech->passCount; ++pass_i) {
             MaterialPass *pass = &tech->passArray[pass_i];
 
-            if (pass->vertexShader && !pass->vertexShader->prog.vs) {
+            if (pass->vertexShader && !pass->vertexShader->prog.vs && pass->vertexShader->prog.loadDef.program) {
                 Load_CreateMaterialVertexShader(&pass->vertexShader->prog.loadDef,
                                                 pass->vertexShader);
                 ++built;
             }
-            if (pass->pixelShader && !pass->pixelShader->prog.ps) {
+            if (pass->pixelShader && !pass->pixelShader->prog.ps && pass->pixelShader->prog.loadDef.program) {
                 fixFrostShader(*pass->pixelShader);
                 Load_CreateMaterialPixelShader(&pass->pixelShader->prog.loadDef,
                                                pass->pixelShader);
@@ -191,6 +191,15 @@ static unsigned buildTechniqueSet(XAssetHeader h, KbzBuildCtx &)
         }
     }
     return built;
+}
+
+static unsigned buildMaterialTechniqueSet(XAssetHeader h, KbzBuildCtx &ctx)
+{
+    Material *m = h.material;
+    if (!m || !m->techniqueSet) return 0;
+    XAssetHeader ts;
+    ts.techniqueSet = m->techniqueSet;
+    return buildTechniqueSet(ts, ctx);
 }
 static const size_t   kFileBatchBytes  = 32u << 20;
 static const unsigned kFileBatchImages = 32;
@@ -459,8 +468,9 @@ static unsigned buildGfxWorld(XAssetHeader h, KbzBuildCtx &)
 }
 
 static const KbzBuildStep kBuildSteps[] = {
-    { ASSET_TYPE_TECHNIQUE_SET, buildTechniqueSet, "shader/vertex-decl objects" },
-    { ASSET_TYPE_GFXWORLD,      buildGfxWorld,     "world vertex buffers" },
+    { ASSET_TYPE_TECHNIQUE_SET, buildTechniqueSet,         "shader/vertex-decl objects" },
+    { ASSET_TYPE_MATERIAL,      buildMaterialTechniqueSet, "material shader/vertex-decl objects" },
+    { ASSET_TYPE_GFXWORLD,      buildGfxWorld,             "world vertex buffers" },
 };
 static void buildRuntimeObjects(const char *path,
                                 const std::vector<KbzRegistered> &registered,
@@ -731,6 +741,10 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
         slots.redirect(h.data, added.data);
         KbzRegistered rec = { (XAssetType)type, added };
         registered.push_back(rec);
+        if ((XAssetType)type == ASSET_TYPE_TECHNIQUE_SET && added.data != h.data) {
+            KbzRegistered origRec = { (XAssetType)type, h };
+            registered.push_back(origRec);
+        }
     }
     if (imagesVisited)
         Com_Printf(16, "KBZ: '%s' built %u textures over %u images BEFORE registration (including overrides)\n",

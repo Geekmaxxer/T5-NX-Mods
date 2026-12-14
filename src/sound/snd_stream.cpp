@@ -1532,6 +1532,18 @@ char __cdecl Snd_FileClose(snd_stream_file *file)
     return 1;
 }
 
+static bool Snd_StreamFileIsActive(const char *filename)
+{
+    if ( !filename || !filename[0] || !g_snd_streams )
+        return false;
+    for ( unsigned int k = 0; k < SND_STREAM_COUNT; ++k )
+    {
+        if ( g_snd_streams[k].in_use && !_stricmp(g_snd_streams[k].filename, filename) )
+            return true;
+    }
+    return false;
+}
+
 char __cdecl Snd_ReadBuffer(char *filename, unsigned int start_offset, unsigned int size, snd_buffer *buffer)
 {
     signed __int32 v5; // eax
@@ -1544,12 +1556,16 @@ char __cdecl Snd_ReadBuffer(char *filename, unsigned int start_offset, unsigned 
     int oldest_age; // [esp+128h] [ebp-10h]
     snd_stream_file *file; // [esp+12Ch] [ebp-Ch]
     int oldest; // [esp+130h] [ebp-8h]
+    int oldest_inactive;
+    int oldest_inactive_age;
     snd_stream_file *free_file; // [esp+134h] [ebp-4h]
 
     free_file = 0;
     file = 0;
     oldest = 0;
     oldest_age = g_snd_stream_files[0].age;
+    oldest_inactive = -1;
+    oldest_inactive_age = 0;
     for ( i = 0; i < 0xA; ++i )
     {
         if ( g_snd_stream_files[i].handle )
@@ -1558,6 +1574,12 @@ char __cdecl Snd_ReadBuffer(char *filename, unsigned int start_offset, unsigned 
             {
                 file = &g_snd_stream_files[i];
                 break;
+            }
+            if ( !Snd_StreamFileIsActive(g_snd_stream_files[i].filename)
+                && (oldest_inactive < 0 || g_snd_stream_files[i].age < oldest_inactive_age) )
+            {
+                oldest_inactive = i;
+                oldest_inactive_age = g_snd_stream_files[i].age;
             }
         }
         else
@@ -1572,7 +1594,7 @@ char __cdecl Snd_ReadBuffer(char *filename, unsigned int start_offset, unsigned 
     }
     if ( !file && !free_file )
     {
-        free_file = &g_snd_stream_files[oldest];
+        free_file = &g_snd_stream_files[oldest_inactive >= 0 ? oldest_inactive : oldest];
         Snd_FileClose(free_file);
     }
     if ( file )

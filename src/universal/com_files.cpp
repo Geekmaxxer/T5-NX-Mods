@@ -95,6 +95,28 @@ static void FS_NX_ClearDirCache()
     s_nxDirCache.clear();
 }
 #endif
+#ifdef KISAK_NX
+static thread_local std::string *s_nxWriteCapture = nullptr;
+
+void FS_NX_BeginWriteCapture(std::string *out)
+{
+    s_nxWriteCapture = out;
+}
+
+void FS_NX_EndWriteCapture()
+{
+    s_nxWriteCapture = nullptr;
+}
+
+void FS_NX_InvalidateDirCacheForPath(const char *ospath)
+{
+#ifdef __SWITCH__
+    FS_NX_InvalidateDirForPath(ospath);
+#else
+    (void)ospath;
+#endif
+}
+#endif
 #include <qcommon/common.h>
 
 #include <qcommon/unzip.h>
@@ -1425,6 +1447,14 @@ unsigned int __cdecl FS_Read(unsigned __int8 *buffer, unsigned int len, int h)
 
 unsigned int __cdecl FS_Write(char *buffer, unsigned int len, int h)
 {
+#ifdef KISAK_NX
+    if (h == FS_NX_CAPTURE_HANDLE && s_nxWriteCapture)
+    {
+        if (buffer && len)
+            s_nxWriteCapture->append(buffer, len);
+        return len;
+    }
+#endif
     int tries; // [esp+4h] [ebp-14h]
     unsigned int remaining; // [esp+8h] [ebp-10h]
     int written; // [esp+10h] [ebp-8h]

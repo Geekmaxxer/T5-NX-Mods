@@ -1,4 +1,5 @@
 #include "db_registry.h"
+#include <cstdint>
 #include <setjmp.h>
 #ifdef KISAK_SP
 #include <universal/com_stringtable_obj.h>
@@ -5426,6 +5427,22 @@ int __cdecl DB_GetImageIndex(const GfxImage *image)
     unsigned int index = ((char *)image - (char *)g_GfxImagePool.entries) / sizeof(GfxImage);
     bcassert(index, ARRAY_COUNT(g_GfxImagePool.entries));
     return index;
+}
+
+bool __cdecl DB_IsImageIndexStreamable(const GfxImage *image)
+{
+    if ( !image )
+        return false;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(g_GfxImagePool.entries);
+    const uintptr_t ptr = reinterpret_cast<uintptr_t>(image);
+    if ( ptr < base )
+        return false;
+    const uintptr_t diff = ptr - base;
+    const size_t stride = sizeof(g_GfxImagePool.entries[0]);
+    if ( (diff % stride) != 0 )
+        return false;
+    // StreamFrontendGlob bitsets and arrays in r_stream.h are fixed at 4096 entries.
+    return (diff / stride) < 4096u;
 }
 
 XAssetPoolEntry<GfxImage> *__cdecl DB_GetImageAtIndex(unsigned int index)
