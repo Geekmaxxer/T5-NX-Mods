@@ -12,7 +12,7 @@ parser.add_argument('build',type=Path)
 parser.add_argument('--name',default='KisakBlack')
 parser.add_argument('--console', choices=('switch', 'switch2'), default='switch')
 parser.add_argument('--nro',type=Path,help='Path to the packaged NRO if it is outside the ELF build directory')
-parser.add_argument('--mesa-version', default='26.2.7')
+parser.add_argument('--mesa-version', default='26.3.1')
 parser.add_argument('--nm',default='/opt/devkitpro/devkitA64/bin/aarch64-none-elf-nm.exe')
 args=parser.parse_args()
 elf=args.build/'KisakBlack.elf'

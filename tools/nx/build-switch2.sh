@@ -3,8 +3,8 @@
 # devkitPro MSYS2 with the ounce-devkit installed in $DEVKITPRO (libounce and
 # its CMake toolchain; https://github.com/ouncebrew/ounce-devkit).
 # The renderer is the Switch 1 build's native DXVK Sarek (tools/nx/build-sarek.sh)
-# over Mesa NVK from the Switch 2 Horizon Mesa 26.2.7 SDK, unpacked in
-# build-nx/deps/mesa-26.2.7-switch2. DXVK Sarek and its COM headers must be
+# over Mesa NVK from the Switch 2 Horizon Mesa 26.3.1 SDK, unpacked in
+# build-nx/deps/mesa-26.3.1-switch2. DXVK Sarek and its COM headers must be
 # prepared in build-nx/deps too (prepare-sarek.py, prepare-dxvk.py).
 # ICON=<256x256 JPEG> gives the NROs a homebrew menu icon.
 set -euo pipefail
@@ -17,9 +17,9 @@ if [[ ! -f "$toolchain" ]]; then
   echo "No Switch 2 devkit in $DEVKITPRO: install https://github.com/ouncebrew/ounce-devkit" >&2
   exit 1
 fi
-mesa_sdk="$PWD/build-nx/deps/mesa-26.2.7-switch2/opt/devkitpro/portlibs/switch2"
+mesa_sdk="$PWD/build-nx/deps/mesa-26.3.1-switch2/opt/devkitpro/portlibs/switch2"
 if [[ ! -f "$mesa_sdk/lib/libmesa_vulkan.a" ]]; then
-  echo "No Switch 2 Mesa SDK: run tools/nx/prepare-dxvk.py --console switch2 with the 26.2.7 Switch 2 archive" >&2
+  echo "No Switch 2 Mesa SDK: run tools/nx/prepare-dxvk.py --console switch2 with the 26.3.1 Switch 2 archive" >&2
   exit 1
 fi
 jobs=${JOBS:-6}

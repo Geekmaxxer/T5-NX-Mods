@@ -20,12 +20,12 @@ root=Path(__file__).resolve().parents[2]
 deps=root/'build-nx/deps'
 commit='b1a1c99ab52b687cf950d62c88bc2fa316b41663'
 sdk_hashes = {
-    'switch': '6c919eb1bbb7df5729940b5b4ecaa5e0daaa05bd06ebde9f5b676ce6c3eff04b',
-    'switch2': 'e5cf87483ff242b1082e27af5a49fadc71279c55a5f0663986b8b4d76d404971',
+    'switch': '4d33714708da929d3142fa105f3cbe5e077c3556af37b9d1edf0e2b4ad19f03c',
+    'switch2': '8ddb44134226073f3cfd57ca00893229474605bbee2959fd64dd86b7050cc961',
 }
 switch2 = args.console == 'switch2'
 sdk_hash = sdk_hashes[args.console]
-mesa = deps / ('mesa-26.2.7-switch2' if switch2 else 'mesa-26.2.7')
+mesa = deps / ('mesa-26.3.1-switch2' if switch2 else 'mesa-26.3.1')
 libraries = mesa / 'opt/devkitpro/portlibs' / args.console / 'lib'
 vulkan_archive = libraries / ('libmesa_vulkan.a' if switch2 else 'libvulkan.a')
 def git(*params):
@@ -49,4 +49,4 @@ if not vulkan_archive.is_file():
 assert vulkan_archive.is_file(), 'Unexpected Mesa SDK layout'
 lock = deps / ('renderer-switch2-lock.json' if switch2 else 'renderer-lock.json')
 lock.write_text(json.dumps({'console':args.console,'dxvk':commit,'submodules':modules,'mesa_sha256':sdk_hash},indent=2)+'\n')
-print(f'Pinned local DXVK source and Mesa 26.2.7 SDK ready for {args.console}')
+print(f'Pinned local DXVK source and Mesa 26.3.1 SDK ready for {args.console}')
