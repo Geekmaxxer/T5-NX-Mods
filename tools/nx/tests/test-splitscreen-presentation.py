@@ -193,6 +193,10 @@ run('fx',fx)
 # including trails and the host's depth-hacked muzzle particles.
 for sig in ['void __cdecl FX_DrawSpriteEffect(', 'void __cdecl FX_DrawNonSpriteEffect(', 'void __cdecl FX_DrawTrailsForEffect(']:
  body=function('src/EffectsCore/fx_draw.cpp',sig)
- assert 'FX_SplitGuestEffectVisible(system, effect)' in body[:900]
+ assert 'FX_SplitGuestEffectVisibleFast(system, effect)' in body[:900]
+# The fast gate only skips the full check when it would return true anyway.
+fast=(root/'src/EffectsCore/fx_shared_guest.h').read_text()
+fast=fast[fast.index('FX_SplitGuestEffectVisibleFast('):]
+assert '!g_nxHasGuestMuzzles && !FX_SplitGuestIsDrawing()' in fast and 'return FX_SplitGuestEffectVisible(system, effect);' in fast
 assert 'CL_SplitGuestSetFxCamera();' in function('src/EffectsCore/fx_update.cpp','void __cdecl FX_BeginUpdate(')
 print('PASS: all native FX draw classes use the ownership gate and FX spawn visibility receives both cameras')
