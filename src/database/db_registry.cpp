@@ -4103,9 +4103,9 @@ void DB_TryLoadXFile()
 
 int __cdecl DB_TryLoadXFileInternal(const char *zoneName, int zoneFlags)
 {
-    char *v2; // eax
-    char *v3; // eax
-    char *v4; // eax
+    const char *v2; // eax
+    const char *v3; // eax
+    const char *v4; // eax
     const char *LanguageNameAbbr; // eax
     unsigned int v7; // eax
     unsigned int startWaitingTime; // [esp+2Ch] [ebp-124h]

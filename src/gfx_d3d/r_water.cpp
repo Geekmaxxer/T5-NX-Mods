@@ -155,7 +155,7 @@ void __cdecl R_ReleaseWaterStaging(GfxImage *image)
 {
     if (!image)
         return;
-    while (__atomic_load_n(&g_waterLock, __ATOMIC_ACQUIRE) != 0)
+    while (_InterlockedExchangeAdd(&g_waterLock, 0u) != 0)
         Sleep(0);
     for (int i = 0; i < kMaxPendingWaterUploads; ++i)
     {

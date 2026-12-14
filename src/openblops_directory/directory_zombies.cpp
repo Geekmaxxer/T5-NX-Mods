@@ -863,7 +863,7 @@ void SyncModsPopupState()
         modScrollOffset = modSelectedIndex;
     if (modSelectedIndex >= modScrollOffset + kModVisibleRows)
         modScrollOffset = modSelectedIndex - kModVisibleRows + 1;
-    const int maxScroll = std::max(0, int(installedMods.size()) - kModVisibleRows);
+    const int maxScroll = (std::max)(0, int(installedMods.size()) - kModVisibleRows);
     modScrollOffset = std::clamp(modScrollOffset, 0, maxScroll);
 
     for (int r = 0; r < kModVisibleRows; ++r)
@@ -1001,7 +1001,7 @@ void SyncCustomMapTab(PatchedMapMenu &pm)
         customMapScrollOffset = customMapSelectedIndex;
     if (customMapSelectedIndex >= customMapScrollOffset + kCustomMapVisibleRows)
         customMapScrollOffset = customMapSelectedIndex - kCustomMapVisibleRows + 1;
-    const int maxScroll = std::max(0, int(activeModCustomMaps.size()) - kCustomMapVisibleRows);
+    const int maxScroll = (std::max)(0, int(activeModCustomMaps.size()) - kCustomMapVisibleRows);
     customMapScrollOffset = std::clamp(customMapScrollOffset, 0, maxScroll);
 
     for (int r = 0; r < kCustomMapVisibleRows; ++r)
@@ -1341,8 +1341,8 @@ void PatchMapSelectMenu(UiContext *, menuDef_t *menu)
 
 void LaunchCustomMapFromMapMenu(UiContext *dc, menuDef_t *menu, const ActiveCustomMap &entry)
 {
-    Dvar_SetStringByName("ui_load_level", entry.map.c_str());
-    Dvar_SetStringByName("ui_mapname", entry.map.c_str());
+    Dvar_SetStringByName("ui_load_level", const_cast<char *>(entry.map.c_str()));
+    Dvar_SetStringByName("ui_mapname", const_cast<char *>(entry.map.c_str()));
     if (Named(menu->window.name, "settings"))
     {
         Cbuf_AddText(0, "xupdatepartystate\n");
@@ -1390,7 +1390,7 @@ void SwitchMapSelectTab(UiContext *dc, menuDef_t *menu, bool customTab)
     if (customMapsTabActive)
     {
         const int targetRow = std::clamp(customMapSelectedIndex - customMapScrollOffset, 0,
-            std::min(kCustomMapVisibleRows, int(activeModCustomMaps.size())) - 1);
+            (std::min)(kCustomMapVisibleRows, int(activeModCustomMaps.size())) - 1);
         if (pm->rowItems[targetRow])
             Item_RunScript(0, dc, pm->rowItems[targetRow], va("play uin_navigation_over ; setFocus ob_cmap_row_%d ;", targetRow));
     }
@@ -1591,7 +1591,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
     }
 
     // 3. Scrollable left list (up to 14 visible rows, index 0 = UNMODDED BLACK OPS)
-    const int visibleRows = std::min(kModVisibleRows, int(installedMods.size()));
+    const int visibleRows = (std::min)(kModVisibleRows, int(installedMods.size()));
     for (int r = 0; r < visibleRows; ++r)
     {
         customNames.push_back("custom_map_" + std::to_string(r));
@@ -1738,7 +1738,7 @@ void OpenCustomMaps(UiContext *dc, bool rescan = true)
     }
 
     SyncModsPopupState();
-    const int initialRow = std::clamp(modSelectedIndex - modScrollOffset, 0, std::max(0, visibleRows - 1));
+    const int initialRow = std::clamp(modSelectedIndex - modScrollOffset, 0, (std::max)(0, visibleRows - 1));
     std::snprintf(modOpenAction, sizeof(modOpenAction), "setFocus custom_map_%d ;", initialRow);
     customMenu.open.action = modOpenAction;
     Finish(customMenu);
@@ -1891,7 +1891,7 @@ void Directory_PostOpenMenu(int localClientNum, UiContext *dc, menuDef_t *menu)
     if (customMapsTabActive)
     {
         const int targetRow = std::clamp(customMapSelectedIndex - customMapScrollOffset, 0,
-            std::min(kCustomMapVisibleRows, int(activeModCustomMaps.size())) - 1);
+            (std::min)(kCustomMapVisibleRows, int(activeModCustomMaps.size())) - 1);
         if (pm->rowItems[targetRow])
             Item_SetFocus(localClientNum, dc, pm->rowItems[targetRow],
                 pm->rowItems[targetRow]->window.rect.x, pm->rowItems[targetRow]->window.rect.y);
@@ -2056,7 +2056,7 @@ bool Directory_IsHiddenMapTabItem(int, const itemDef_s *item)
         if (!std::strncmp(name, "ob_cmap_row_", 12))
         {
             const int row = std::atoi(name + 12);
-            const int visibleCount = std::max(0, std::min(kCustomMapVisibleRows, int(activeModCustomMaps.size()) - customMapScrollOffset));
+            const int visibleCount = (std::max)(0, (std::min)(kCustomMapVisibleRows, int(activeModCustomMaps.size()) - customMapScrollOffset));
             return row < 0 || row >= visibleCount;
         }
         if (Named(name, "ob_cmap_scroll"))
@@ -2120,7 +2120,7 @@ bool Directory_HandleZombiesControllerKey(int localClientNum, UiContext *dc, men
             {
                 const int oldScroll = modScrollOffset;
                 SyncModsPopupState();
-                const int targetRow = std::clamp(modSelectedIndex - modScrollOffset, 0, std::min(kModVisibleRows, int(installedMods.size())) - 1);
+                const int targetRow = std::clamp(modSelectedIndex - modScrollOffset, 0, (std::min)(kModVisibleRows, int(installedMods.size())) - 1);
                 if (modRowItems[targetRow])
                 {
                     if (oldScroll != modScrollOffset)
@@ -2212,7 +2212,7 @@ bool Directory_HandleZombiesControllerKey(int localClientNum, UiContext *dc, men
                 const int oldScroll = customMapScrollOffset;
                 SyncCustomMapTab(*pm);
                 const int targetRow = std::clamp(customMapSelectedIndex - customMapScrollOffset, 0,
-                    std::min(kCustomMapVisibleRows, int(activeModCustomMaps.size())) - 1);
+                    (std::min)(kCustomMapVisibleRows, int(activeModCustomMaps.size())) - 1);
                 if (pm->rowItems[targetRow])
                 {
                     if (oldScroll != customMapScrollOffset)

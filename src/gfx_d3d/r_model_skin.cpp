@@ -10,7 +10,7 @@
 #endif
 
 #if defined(__aarch64__) && !defined(_MSC_VER)
-static inline float32x4_t R_TransformSkelMatVec(const float * __restrict__ in1, const DObjSkelMat * __restrict__ mat)
+static inline float32x4_t R_TransformSkelMatVec(const float * __restrict in1, const DObjSkelMat * __restrict mat)
 {
     const float32x4_t r0 = vld1q_f32(mat->axis[0]);
     const float32x4_t r1 = vld1q_f32(mat->axis[1]);
@@ -22,8 +22,8 @@ static inline float32x4_t R_TransformSkelMatVec(const float * __restrict__ in1, 
 static inline void MatrixTransformBasisOnlyInline(
                 PackedUnitVec normal,
                 PackedUnitVec tangent,
-                const DObjSkelMat * __restrict__ mat,
-                GfxPackedVertex * __restrict__ vert)
+                const DObjSkelMat * __restrict mat,
+                GfxPackedVertex * __restrict vert)
 {
     const float32x4_t r0 = vld1q_f32(mat->axis[0]);
     const float32x4_t r1 = vld1q_f32(mat->axis[1]);
@@ -60,7 +60,7 @@ static inline void MatrixTransformBasisOnlyInline(
 }
 #endif
 
-static inline void R_TransformSkelMatFast(const float * __restrict__ in1, const DObjSkelMat * __restrict__ mat, float * __restrict__ out)
+static inline void R_TransformSkelMatFast(const float * __restrict in1, const DObjSkelMat * __restrict mat, float * __restrict out)
 {
 #if defined(__aarch64__) && !defined(_MSC_VER)
     const float32x4_t r0 = vld1q_f32(mat->axis[0]);
@@ -276,11 +276,11 @@ void __cdecl MatrixTransformVertexAndBasis(
 }
 
 void __cdecl R_SkinXSurfaceWeight1(
-                const GfxPackedVertex * __restrict__ vertsIn,
-                const unsigned __int16 * __restrict__ vertexBlend,
+                const GfxPackedVertex * __restrict vertsIn,
+                const unsigned __int16 * __restrict vertexBlend,
                 int vertCount,
-                const DObjSkelMat * __restrict__ boneMatrix,
-                GfxPackedVertex * __restrict__ vertsOut)
+                const DObjSkelMat * __restrict boneMatrix,
+                GfxPackedVertex * __restrict vertsOut)
 {
     int vertIndex;
 
@@ -322,11 +322,11 @@ void __cdecl R_SkinXSurfaceWeight1(
 }
 
 void __cdecl R_SkinXSurfaceWeight2(
-                const GfxPackedVertex * __restrict__ vertsIn,
-                const unsigned __int16 * __restrict__ vertexBlend,
+                const GfxPackedVertex * __restrict vertsIn,
+                const unsigned __int16 * __restrict vertexBlend,
                 int vertCount,
-                const DObjSkelMat * __restrict__ boneMatrix,
-                GfxPackedVertex * __restrict__ vertsOut)
+                const DObjSkelMat * __restrict boneMatrix,
+                GfxPackedVertex * __restrict vertsOut)
 {
     int vertIndex;
 
@@ -374,11 +374,11 @@ void __cdecl R_SkinXSurfaceWeight2(
 }
 
 void __cdecl R_SkinXSurfaceWeight3(
-                const GfxPackedVertex * __restrict__ vertsIn,
-                const unsigned __int16 * __restrict__ vertexBlend,
+                const GfxPackedVertex * __restrict vertsIn,
+                const unsigned __int16 * __restrict vertexBlend,
                 int vertCount,
-                const DObjSkelMat * __restrict__ boneMatrix,
-                GfxPackedVertex * __restrict__ vertsOut)
+                const DObjSkelMat * __restrict boneMatrix,
+                GfxPackedVertex * __restrict vertsOut)
 {
     int vertIndex;
 

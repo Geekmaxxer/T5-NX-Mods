@@ -361,8 +361,8 @@ void __cdecl SetPixelColorLightGridVec4_PC(unsigned __int8 *v, const float *colo
 }
 
 static inline void R_DecodeLightGridColorsScaled(
-                const GfxCompressedLightGridColors * __restrict__ colors,
-                GfxDecodedLightGridColors * __restrict__ decodedColors,
+                const GfxCompressedLightGridColors * __restrict colors,
+                GfxDecodedLightGridColors * __restrict decodedColors,
                 float scaleY)
 {
     constexpr float kFourOver63 = 4.0f / 63.0f;
@@ -421,7 +421,7 @@ void __cdecl R_DecodeLightGridColors(
 }
 
 static inline void R_SumLightGridColorsWeighted(
-                const GfxCompressedLightGridColors * __restrict__ colors,
+                const GfxCompressedLightGridColors * __restrict colors,
                 float weight,
                 float outSum[3])
 {

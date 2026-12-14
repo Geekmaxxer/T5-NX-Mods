@@ -21143,7 +21143,7 @@ static void __cdecl GScr_SetMissionDvar_SP()
                 Dvar_SetStringByName(dvarName, merged);
                 break;
             }
-            Dvar_SetStringByName(dvarName, value);
+            Dvar_SetStringByName(dvarName, (char *)value);
             break;
         }
         default:
