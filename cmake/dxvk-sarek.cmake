@@ -8,7 +8,7 @@ execute_process(COMMAND "${NX_HOST_PYTHON}" "${NX_PROJECT_ROOT}/tools/nx/patch-d
 set(NX_DXVK_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/dxvk-generated")
 file(MAKE_DIRECTORY "${NX_DXVK_GENERATED}")
 file(WRITE "${NX_DXVK_GENERATED}/version.h" "#define DXVK_VERSION \"1.14.1-kisak-horizon\"\n")
-set(NX_MESA_RELEASE "26.3.1")
+set(NX_MESA_RELEASE "26.2.7")
 file(WRITE "${NX_DXVK_GENERATED}/nx_renderer_build.h"
     "#define NX_RENDERER_LABEL \"DXVK Sarek 1.14.1 0c0e8f6\"\n#define NX_RENDERER_CACHE \"dxvk-sarek-1.14.1\"\n#define NX_RENDERER_CONFIG \"dxvk-sarek.conf\"\n#define NX_MESA_VERSION \"${NX_MESA_RELEASE}\"\n")
 set(NX_SAREK_SOURCES)

@@ -323,11 +323,11 @@ if(NX_DXVK)
     # Mesa NVK from each console's Horizon Mesa SDK in build-nx/deps. The
     # Switch 2 one also needs zstd, expat and zlib from the Switch 1 portlibs.
     if(NINTENDO_SWITCH2)
-        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.3.1-switch2/opt/devkitpro/portlibs/switch2"
-            CACHE PATH "Switch 2 Horizon Mesa 26.3.1 SDK")
+        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.2.7-switch2/opt/devkitpro/portlibs/switch2"
+            CACHE PATH "Switch 2 Horizon Mesa 26.2.7 SDK")
     else()
-        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.3.1/opt/devkitpro/portlibs/switch"
-            CACHE PATH "Unified Horizon Mesa 26.3.1 SDK")
+        set(NX_MESA_SDK "${CMAKE_SOURCE_DIR}/build-nx/deps/mesa-26.2.7/opt/devkitpro/portlibs/switch"
+            CACHE PATH "Unified Horizon Mesa 26.2.7 SDK")
         # The unified SDK can include the optional CUDA binary importer.
         # The D3D9 renderer does not enable it and devkitPro omits libelf.
         find_library(NX_MESA_LIBELF NAMES elf HINTS "${NX_MESA_SDK}/lib")
@@ -339,8 +339,8 @@ if(NX_DXVK)
         endif()
     endif()
     find_package(Vulkan REQUIRED CONFIG PATHS "${NX_MESA_SDK}/lib/cmake/Vulkan" NO_DEFAULT_PATH)
-    if(NOT Vulkan_VERSION VERSION_EQUAL "26.3.1")
-        message(FATAL_ERROR "Use a Mesa 26.3.1 Horizon SDK for this console, or configure a fresh build directory")
+    if(NOT Vulkan_VERSION VERSION_EQUAL "26.2.7")
+        message(FATAL_ERROR "Use a Mesa 26.2.7 Horizon SDK for this console, or configure a fresh build directory")
     endif()
     target_link_libraries(${BIN_NAME} PRIVATE nx_d3d9_bridge Vulkan::Vulkan)
     if(NINTENDO_SWITCH2)
