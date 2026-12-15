@@ -1,5 +1,8 @@
 #ifdef KISAK_NX
 #include <nx/nx_stall_scope.h>
+#ifdef KISAK_SP
+#include <nx/nx_mod_hooks.h>
+#endif
 #endif
 #include "sv_main_mp.h"
 #ifdef KISAK_SP
@@ -1591,7 +1594,13 @@ int __cdecl SV_Frame(int controllerIndex, int msec)
         if ( !sv_pure->current.enabled && fs_numServerIwds )
             FS_ShutdownServerIwdNames();
         if ( SV_CheckPaused() )
+        {
             SV_WaitServer();
+#if defined(KISAK_NX) && defined(KISAK_SP)
+            if ( NX_Mod_ZmsActive() && g_nxModHost.zms.onFrame )
+                g_nxModHost.zms.onFrame(true);
+#endif
+        }
         else
             SV_FrameInternal(controllerIndex, msec);
         return msec;

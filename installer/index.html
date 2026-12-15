@@ -43,6 +43,52 @@
         <p>Your game files stay on this device.</p>
         <button id="zip" type="button" disabled>Save as ZIP</button>
         <button id="install" class="primary" type="button" disabled>Install to folder</button>
+        <button id="pack-nsp" type="button" hidden>Build Multi-Title LZ4 NSP</button>
+      </div>
+    </section>
+    <section id="nsp-panel" class="setup" aria-label="Multi-Title LZ4 NSP Packing" hidden>
+      <div class="step">
+        <div><h2>Pack Mode</h2><p>Combined all-in-one NSP, split (shared Switch 1/2 Assets DLC + tiny Launcher NSPs), launchers-only update, or shared Assets DLC only.</p></div>
+        <select id="nsp-pack-mode" aria-label="Pack Mode">
+          <option value="all">All-in-One Combined NSP (SP + MP + Shared DLC)</option>
+          <option value="split">Split NSPs (Shared Assets DLC + Launcher NSPs)</option>
+          <option value="launchers">Launchers-Only NSP (~42 MiB SP + MP, no game assets needed)</option>
+          <option value="assets">Shared Assets DLC NSP Only (Switch 1 &amp; Switch 2)</option>
+        </select>
+      </div>
+      <div class="step">
+        <div><h2>Local BO1 Folder Path</h2><p>Full path on this PC (contains main/, zone/, localization.txt, and optional mods/; not needed for Launchers-Only).</p></div>
+        <input id="nsp-game-dir" type="text" placeholder="C:\Games\Call of Duty Black Ops">
+      </div>
+      <div class="step">
+        <div><h2>Output NSP Path</h2><p>Destination .nsp file path (packs SP + MP + shared Horizon 12.0+ LZ4 DLC).</p></div>
+        <input id="nsp-out-path" type="text" placeholder="C:\Output\OpenBLOPS-NX-Complete-LZ4.nsp">
+      </div>
+      <div class="step">
+        <div><h2>Switch prod.keys Path</h2><p>Your dumped Nintendo Switch prod.keys file (stays local on this PC).</p></div>
+        <input id="nsp-keys-path" type="text" placeholder="C:\Users\...\prod.keys">
+      </div>
+      <div class="step">
+        <div><h2>Packer Options <span class="optional">(optional)</span></h2><p>Lossless KBZZ (Zstd) compresses .kbz zones natively on Switch; optionally unlock all 4 CPU cores or exclude mods/.</p></div>
+        <div class="buttons">
+          <label><input id="nsp-kbzz" type="checkbox" checked> Compress .kbz with KBZZ (Zstd)</label>
+          <label>Zstd level <input id="nsp-kbz-level" type="number" min="1" max="19" value="9" style="width:4em"></label>
+          <label><input id="nsp-all-cores" type="checkbox"> Enable all 4 CPU cores</label>
+          <label><input id="nsp-no-mods" type="checkbox"> Exclude mods/ (clean base NSP)</label>
+        </div>
+      </div>
+      <div class="step">
+        <div><h2>Atmosphere NSO Mods <span class="optional">(optional)</span></h2><p>Verifies exact Build ID match and exports ready-to-drop atmosphere/ folder next to the NSP.</p></div>
+        <select id="nsp-with-subsdks" aria-label="Atmosphere NSO Mods">
+          <option value="none">None</option>
+          <option value="zmsaver">ZMSaver (SP subsdk1)</option>
+          <option value="animated-camos">Animated Camos (SP + MP subsdk0)</option>
+          <option value="both">Both (ZMSaver + Animated Camos)</option>
+        </select>
+      </div>
+      <div class="action">
+        <p id="nsp-status">Powered by local serve.py + tools/nx/pack-nsp.py.</p>
+        <button id="nsp-run" class="primary" type="button">Pack LZ4 NSP</button>
       </div>
     </section>
     <section id="result" class="result" aria-label="Installation progress" hidden>

@@ -47,6 +47,7 @@
 #include <cgame/cg_sound.h>
 #ifdef KISAK_NX
 #include <algorithm>
+#include <nx/nx_mod_hooks.h>
 #include "ui_keyboard.h"
 #endif
 #if defined(KISAK_SP) || defined(KISAK_NX)
@@ -1626,6 +1627,9 @@ void __cdecl Menus_CloseAll(int localClientNum, UiContext *dc)
     for ( i = 0; i < dc->menuCount; ++i )
         Menus_Close(localClientNum, dc, dc->Menus[i]);
     dc->blurMenuStackIndex = -1;
+#ifdef KISAK_NX
+    NX_Mod_UiOnCloseMenus();
+#endif
 }
 
 void __cdecl Menus_CloseAllBehindMain(int localClientNum, UiContext *dc)
@@ -3073,6 +3077,9 @@ bool __cdecl Item_IsConditionSatisfied(
 
 void __cdecl Item_RunEventScript(int localClientNum, UiContext *dc, itemDef_s *item, const char *eventName)
 {
+#ifdef KISAK_NX
+    if (NX_Mod_UiRunEventScript(localClientNum, dc, item, eventName)) return;
+#endif
 #if defined(KISAK_NX) && defined(OPENBLOPS_NO_STEAM_AUTH)
     if (Directory_UpdateMenuEvent(localClientNum, dc, item, eventName)) return;
 #endif
@@ -3124,6 +3131,9 @@ void __cdecl Item_RunScript(int localClientNum, UiContext *dc, itemDef_s *item, 
                 }
                 if ( !bRan )
                 {
+#ifdef KISAK_NX
+                    if ( !NX_Mod_UiHandleAction(localClientNum, dc, command) )
+#endif
                     UI_RunMenuScript(localClientNum, dc->contextIndex, &p, s);
                 }
             }
@@ -4044,6 +4054,8 @@ static const char *UI_NX_SettingsCategoryMenu(const menuDef_t *menu)
     for (const char *page : settingsCategoryMenus)
         if (!I_stricmp(menu->window.name, page))
             return page;
+    if (NX_Mod_UiIsCustomSettingsPage(menu))
+        return menu->window.name;
     return nullptr;
 }
 
@@ -4289,14 +4301,10 @@ static bool UI_NX_IsFriendsMenu(const menuDef_t *menu)
         || !I_stricmp(name, "menu_invites"));
 }
 
-static bool UI_NX_IsFriendsTab(itemDef_s *item)
+static const char *UI_NX_MenuTextReference(const textDef_s *label)
 {
-    if (item->type != 3 || !UI_NX_IsFriendsMenu(item->parent))
-        return false;
-
-    const textDef_s *label = Item_GetTextDef(item);
     if (!label)
-        return false;
+        return nullptr;
 
     const char *reference = label->text;
     if (!reference && label->textExpData)
@@ -4312,6 +4320,14 @@ static bool UI_NX_IsFriendsTab(itemDef_s *item)
             }
         }
     }
+    return reference;
+}
+
+static bool UI_NX_IsFriendsTab(itemDef_s *item)
+{
+    if (item->type != 3 || !UI_NX_IsFriendsMenu(item->parent))
+        return false;
+    const char *reference = UI_NX_MenuTextReference(Item_GetTextDef(item));
     return reference && (!I_stricmp(reference, "@MENU_FRIENDS_CAPS")
         || !I_stricmp(reference, "@MENU_TAB_PLAYERS_CAPS")
         || !I_stricmp(reference, "@MENU_TAB_GAME_INVITES_CAPS"));
@@ -4952,6 +4968,7 @@ void __cdecl Menus_Open(int localClientNum, UiContext *dc, menuDef_t *menu)
     UI_NX_AddFrameRateOption(menu);
     UI_NX_RemoveDisplayOptions(menu);
     UI_NX_PrepareSettingsMenu(dc, menu);
+    NX_Mod_UiPreparePauseMenu(dc, menu);
     UI_NX_LayoutClassFooter(menu);
 #endif
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
@@ -6127,7 +6144,8 @@ void    Menu_HandleKey(int localClientNum, UiContext *dc, menuDef_t *menu, int k
         return;
     }
 #ifdef KISAK_NX
-    if (UI_NX_HandleTitleKey(localClientNum, dc, menu, key, down)
+    if (NX_Mod_UiHandleKey(localClientNum, dc, menu, key, down)
+        || UI_NX_HandleTitleKey(localClientNum, dc, menu, key, down)
         || UI_NX_HandleFriendsTabKey(localClientNum, dc, menu, key, down)
         || UI_NX_HandleServerBrowserKey(localClientNum, dc, menu, key, down))
         return;
@@ -9885,6 +9903,10 @@ char    Menu_Paint(
         }
     }
 
+#ifdef KISAK_NX
+    NX_Mod_UiBeforeMenuPaint(menu);
+#endif
+
     {
         PROF_SCOPED("Menu_AnyItemsVisible");
         anyItemVisible = 0;
@@ -10021,6 +10043,7 @@ char    Menu_Paint(
 #ifdef KISAK_NX
         if (preview)
             preview->window.rect = previewRect;
+        NX_Mod_UiAfterMenuPaint(dc, menu);
 #endif
     }
     
@@ -10641,7 +10664,7 @@ void __cdecl Item_Paint(int localClientNum, UiContext *dc, itemDef_s *item)
                     item->window.background = Material_RegisterHandle(lowerCaseName, item->imageTrack);
                 }
 #ifdef KISAK_NX
-                if (UI_NX_IsControlsCategory(item))
+                if (UI_NX_IsControlsCategory(item) || NX_Mod_UiIsSyntheticCategory(item))
                 {
                     const rectDef_s &bounds = item->window.rect;
                     const float alpha = item->window.foreColor[3];
@@ -10650,6 +10673,10 @@ void __cdecl Item_Paint(int localClientNum, UiContext *dc, itemDef_s *item)
                         selected ? 1.0f : 0.0f, alpha * (selected ? 1.0f : 0.38f)};
                     UI_FillRect(&scrPlaceView[dc->contextIndex], bounds.x, bounds.y, bounds.w, bounds.h,
                         bounds.horzAlign, bounds.vertAlign, fill);
+                }
+                else
+                {
+                    NX_Mod_UiPaintItemBg(dc, item);
                 }
 #endif
 #ifdef KISAK_NX
@@ -10969,6 +10996,7 @@ void __cdecl Item_Text_Paint(int localClientNum, UiContext *dc, itemDef_s *item)
 #endif
 #ifdef KISAK_NX
         const float originalScale = textDefPtr->textscale;
+        const int originalTextStyle = textDefPtr->textStyle;
         const int classFooterSlot = UI_NX_ClassFooterSlot(item);
         const bool fitSettingsLabel = (item->type == 1 || item->type == 3) && UI_NX_IsSettingsMenu(item->parent);
         const bool fitPortLabel = textDefPtr->text && !strncmp(textDefPtr->text, "@OPENBLOPS_", 11);
@@ -10978,11 +11006,20 @@ void __cdecl Item_Text_Paint(int localClientNum, UiContext *dc, itemDef_s *item)
 #else
             false;
 #endif
-        if ((fitSettingsLabel || fitPortLabel || fitBotLabel || classFooterSlot >= 0)
+        bool modFitText = false;
+        float modExtraPad = 0.0f;
+        bool modDrawArrows = false;
+        bool modMapSwitcherArrows = false;
+        NX_Mod_UiStyleItemText(dc, item, &modFitText, &modExtraPad, color, &textDefPtr->textStyle,
+            &modDrawArrows, &modMapSwitcherArrows);
+        if ((fitSettingsLabel || fitPortLabel || fitBotLabel || modFitText || classFooterSlot >= 0)
             && !(item->window.staticFlags & 0x800000) && item->window.rect.w >= 32.0f)
         {
             Font_s *labelFont = Item_GetFont(dc->contextIndex, item);
-            float padding = fabsf(textDefPtr->textalignx) + 3.0f;
+            float padding = (modFitText ? fabsf(textDefPtr->textalignx) + 8.0f : fabsf(textDefPtr->textalignx) + 3.0f)
+                + modExtraPad;
+            if (modMapSwitcherArrows)
+                padding += 2.0f * UI_TextHeight(labelFont, originalScale) + 12.0f;
 #ifdef KISAK_MP
             if (botChoice)
                 padding += UI_TextHeight(labelFont, originalScale) + 3.0f;
@@ -11004,7 +11041,8 @@ void __cdecl Item_Text_Paint(int localClientNum, UiContext *dc, itemDef_s *item)
                 textDefPtr->textRect[0].w = 0.0f;
             }
         }
-        if (UI_NX_IsControlsCategory(item) && Window_HasFocus(dc->contextIndex, &item->window))
+        if ((UI_NX_IsControlsCategory(item) || NX_Mod_UiIsSyntheticCategory(item))
+            && Window_HasFocus(dc->contextIndex, &item->window))
             color[0] = color[1] = color[2] = 0.0f;
 #endif
 #ifdef KISAK_SP
@@ -11059,6 +11097,8 @@ void __cdecl Item_Text_Paint(int localClientNum, UiContext *dc, itemDef_s *item)
                 drawArrows = false;
             if (UI_NX_IsClassListFaction(item))
                 drawArrows = true;
+            if (modDrawArrows)
+                drawArrows = true;
             if (UI_NX_IsFriendsShortcut(item))
                 textX = std::min(textX, rect->x + rect->w - textRect->w);
             float clippedWidth = 0.0f;
@@ -11087,6 +11127,12 @@ void __cdecl Item_Text_Paint(int localClientNum, UiContext *dc, itemDef_s *item)
                 v4 = UI_TextWidth(textPtr, 64, font, textDefPtr->textscale);
                 rightArrowX = (float)v4 + textRect->x;
 #ifdef KISAK_NX
+                if (modMapSwitcherArrows)
+                {
+                    leftArrowX = textX;
+                    textX += arrowSize + 4.0f;
+                    rightArrowX = textX + static_cast<float>(v4) + 4.0f;
+                }
                 if (clippedWidth > 0.0f)
                     rightArrowX = textRect->x + clippedWidth;
 #endif
@@ -11195,6 +11241,7 @@ void __cdecl Item_Text_Paint(int localClientNum, UiContext *dc, itemDef_s *item)
         }
 #ifdef KISAK_NX
         textDefPtr->textscale = originalScale;
+        textDefPtr->textStyle = originalTextStyle;
 #endif
 #ifdef KISAK_SP
         if (bigSkipPrompt)
@@ -13054,6 +13101,10 @@ void __cdecl Menu_PaintAll(int localClientNum, UiContext *dc)
         if (showVisibleList)
             Menu_PaintAll_DrawVisibleList(visibleList, dc);
     }
+#ifdef KISAK_NX
+    NX_Mod_UiTick(localClientNum, dc);
+    NX_Mod_UiPaintOverlay(localClientNum, dc);
+#endif
 }
 
 int __cdecl GetBlurFocus(int localClientNum, UiContext *dc)
@@ -13340,6 +13391,10 @@ bool UI_NX_IsHiddenAimAssistHighlight(int contextIndex, const itemDef_s *item)
         choice = "options_graphics_frame_limit";
     else if ( !I_stricmp(item->window.name, "openblops_host_maxplayers_hl") )
         choice = "openblops_host_maxplayers";
+#ifdef KISAK_NX
+    else if ( NX_Mod_UiIsHiddenHighlight(item, &choice) )
+        ;
+#endif
     else
         return false;
     const menuDef_t *menu = item->parent;
@@ -13479,7 +13534,8 @@ static float UI_NX_LayoutSettingsRows(menuDef_t *menu, float sidebarRight)
         const rectDef_s &rect = item->window.rectClient;
         if (!inSettingsColumn(rect))
             continue;
-        if (item->dvar && ((item->type >= 8 && item->type <= 11) || Item_IsTextField(item)))
+        if ((item->dvar && ((item->type >= 8 && item->type <= 11) || Item_IsTextField(item)))
+            || NX_Mod_UiIsCustomSettingsRow(item))
             rowPositions.push_back(rect.y);
         else if (const textDef_s *label = Item_GetTextDef(item);
                  label && label->text && !I_stricmp(label->text, "@MENU_APPLY"))
@@ -13598,7 +13654,8 @@ static bool UI_NX_AddControlsCategory(menuDef_t *menu)
             break;
     }
 
-    const int count = menu->itemCount - (tabsEnd - tabsStart) + 1;
+    const bool addZmsTab = g_nxModHost.zms.registered && NX_Mod_ZmsActive();
+    const int count = menu->itemCount - (tabsEnd - tabsStart) + (addZmsTab ? 2 : 1);
     itemDef_s **items = static_cast<itemDef_s **>(UI_NX_MenuAlloc(menu, count * sizeof(*items)));
     if (!items)
         return false;
@@ -13623,6 +13680,20 @@ static bool UI_NX_AddControlsCategory(menuDef_t *menu)
     controls->window.background = nullptr;
     controls->window.dynamicFlags[0] = 4;
 
+    itemDef_s *zmsaver = nullptr;
+    const float multiplayerY = menu->items[multiplayer]->window.rectClient.y;
+    if (addZmsTab)
+    {
+        zmsaver = UI_NX_CloneItem(menu, controls, "nx_settings_zmsaver", multiplayerY - controlsY, false);
+        if (!zmsaver)
+            return false;
+        static GenericEventScript openZMSaver{.action = "play uin_navigation_click ; close self ; open options_zmsaver ;"};
+        static GenericEventHandler zmsaverAction{"action", &openZMSaver, &onFocus};
+        zmsaver->onEvent = &zmsaverAction;
+        zmsaver->typeData.textDef->text = "ZMSaver";
+        UI_NX_MoveItem(controls, step);
+    }
+
     int output = 0;
     for (int i = 0; i < menu->itemCount; ++i)
     {
@@ -13632,7 +13703,16 @@ static bool UI_NX_AddControlsCategory(menuDef_t *menu)
             continue;
         itemDef_s *item = menu->items[i];
         const rectDef_s &row = item->window.rectClient;
-        if (UI_NX_UsesSettingsColumn(row, category) && row.y >= controlsY)
+        if (addZmsTab)
+        {
+            if (i == multiplayer)
+                items[output++] = zmsaver;
+            if (UI_NX_UsesSettingsColumn(row, category) && row.y >= multiplayerY)
+                UI_NX_MoveItem(item, step);
+            if (UI_NX_UsesSettingsColumn(row, category) && row.y >= controlsY + step)
+                UI_NX_MoveItem(item, step);
+        }
+        else if (UI_NX_UsesSettingsColumn(row, category) && row.y >= controlsY)
             UI_NX_MoveItem(item, step);
         items[output++] = item;
     }
@@ -13779,7 +13859,10 @@ static void UI_NX_PlaceSpeakerConfigText(menuDef_t *menu)
 
 static void UI_NX_PrepareSettingsMenu(UiContext *dc, menuDef_t *menu)
 {
-    if (!UI_NX_IsSettingsMenu(menu) || UI_NX_FindItem(menu, settingsControlsItem, nullptr))
+    if (!UI_NX_IsSettingsMenu(menu))
+        return;
+    NX_Mod_UiPrepareSettingsMenu(dc, menu);
+    if (UI_NX_FindItem(menu, settingsControlsItem, nullptr))
         return;
     if (!I_stricmp(menu->window.name, "options_gamepad"))
     {
@@ -13798,6 +13881,66 @@ static void UI_NX_PrepareSettingsMenu(UiContext *dc, menuDef_t *menu)
     UI_NX_RemoveDisplayOptions(menu);
     UI_NX_AddControlsCategory(menu);
     UI_NX_PlaceSpeakerConfigText(menu);
+}
+
+extern "C" bool NX_UiIsSettingsMenu(const menuDef_t *menu)
+{
+    return UI_NX_IsSettingsMenu(menu);
+}
+
+extern "C" itemDef_s *NX_UiFindItem(menuDef_t *menu, const char *name, int *index)
+{
+    return UI_NX_FindItem(menu, name, index);
+}
+
+extern "C" itemDef_s *NX_UiFindItemByDvar(menuDef_t *menu, const char *dvar)
+{
+    return UI_NX_FindItemByDvar(menu, dvar);
+}
+
+extern "C" itemDef_s *NX_UiCloneItem(menuDef_t *menu, const itemDef_s *src, const char *name, float dy, bool isChoice)
+{
+    return UI_NX_CloneItem(menu, src, name, dy, isChoice);
+}
+
+extern "C" void *NX_UiMenuAlloc(const menuDef_t *menu, size_t size)
+{
+    return UI_NX_MenuAlloc(menu, size);
+}
+
+extern "C" void NX_UiFreeMenuAllocations(const menuDef_t *menu)
+{
+    UI_NX_FreeMenuAllocations(menu);
+}
+
+extern "C" const char *NX_UiMenuTextReference(const textDef_s *label)
+{
+    return UI_NX_MenuTextReference(label);
+}
+
+extern "C" itemDef_s *NX_UiFindItemByText(menuDef_t *menu, const char *text)
+{
+    return UI_NX_FindItemByText(menu, text);
+}
+
+extern "C" void NX_UiMoveItem(itemDef_s *item, float dy)
+{
+    UI_NX_MoveItem(item, dy);
+}
+
+extern "C" itemDef_s *NX_UiMoveMenuFocus(int localClientNum, UiContext *dc, menuDef_t *menu, int step)
+{
+    return UI_NX_MoveMenuFocus(localClientNum, dc, menu, step);
+}
+
+extern "C" bool NX_UiHandleTitleKey(int localClientNum, UiContext *dc, menuDef_t *menu, int key, int down)
+{
+    return UI_NX_HandleTitleKey(localClientNum, dc, menu, key, down);
+}
+
+extern "C" bool NX_UiItemHasActionCommand(const itemDef_s *item, const char *command)
+{
+    return UI_NX_ItemHasActionCommand(item, command);
 }
 #endif
 

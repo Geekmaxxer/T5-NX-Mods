@@ -1,5 +1,9 @@
 // Load prelinked 64-bit zones and construct their runtime assets.
 #include "db_kbz.h"
+#ifdef KISAK_NX
+#include <nx/nx_mod_hooks.h>
+#include <nx/nx_vfs.h>
+#endif
 #include "db_kbz_storage.h"
 #include "db_kbz_weapons.h"
 #include <cstdio>
@@ -764,8 +768,27 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
 }
 int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone, bool besideFirst)
 {
-    char cand[2][512];
+#ifdef KISAK_NX
+    if (NX_Mod_AcSkipZone(zoneName))
+        return 1;
+#endif
+    char cand[4][512];
     int nCand = 0;
+#ifdef KISAK_NX
+    if (!besideFirst)
+    {
+        if (const char *profile = NX_Mod_AcZoneProfile(zoneName))
+        {
+            char rel[256];
+            snprintf(rel, sizeof(rel), "kbz/animatedcamos/%s/%s.kbz", profile, zoneName);
+            if (NX_VfsResolveReadPath(rel, cand[nCand], sizeof(cand[0])))
+                ++nCand;
+        }
+    }
+    if (NX_VfsResolveZoneKbz(zoneName, ffFilename, besideFirst, cand[nCand], sizeof(cand[0])))
+        ++nCand;
+#endif
+    const int stockStart = nCand;
     snprintf(cand[nCand++], 512, "%s/kbz/%s.kbz", Sys_KbzInstallDir(), zoneName);
     {
         char *dst = cand[nCand];
@@ -775,11 +798,11 @@ int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone, boo
         else if (len >= 4 && !I_stricmp(dst + len - 4, ".kbz")) { nCand++; }
         else if (len + 5 < 512)                                 { strcat(dst, ".kbz"); nCand++; }
     }
-    if (besideFirst && nCand == 2) {
+    if (besideFirst && nCand - stockStart == 2) {
         char first[512];
-        memcpy(first, cand[0], sizeof(first));
-        memcpy(cand[0], cand[1], sizeof(first));
-        memcpy(cand[1], first, sizeof(first));
+        memcpy(first, cand[stockStart], sizeof(first));
+        memcpy(cand[stockStart], cand[stockStart + 1], sizeof(first));
+        memcpy(cand[stockStart + 1], first, sizeof(first));
     }
 
     for (int i = 0; i < nCand; ++i) {

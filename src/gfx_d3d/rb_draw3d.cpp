@@ -1,4 +1,7 @@
 #include "rb_draw3d.h"
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <nx/nx_mod_hooks.h>
+#endif
 #include "r_dvars.h"
 #include "r_state.h"
 #include "rb_backend.h"
@@ -1318,6 +1321,12 @@ void __cdecl RB_StandardPostEffects(GfxViewInfo *viewInfo)
   R_SetRenderTargetSize(&gfxCmdBufSourceState, R_RENDERTARGET_SCENE);
   R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_SCENE);
   RB_DrawSunPostEffects(viewInfo->localClientNum, viewInfo->sunVisibility);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+  if ( viewInfo->localClientNum == 0 && !viewInfo->isMissileCamera
+      && NX_Mod_ZmsActive() && g_nxModHost.zms.captureThumbnail )
+      g_nxModHost.zms.captureThumbnail(gfxRenderTargets[R_RENDERTARGET_SCENE].surface.color,
+                                       &viewInfo->cullViewInfo.sceneViewport);
+#endif
 }
 
 void __cdecl R_SetResolvedScene(GfxCmdBufContext context)

@@ -48,6 +48,9 @@ extern bool g_minimumFastFileLoaded;                                        // d
 #include <client/cl_keys.h>
 #include <win32/win_input.h>
 #include <client_mp/cl_scrn_mp.h>
+#ifdef KISAK_NX
+#include <nx/nx_vfs.h>
+#endif
 
 
 // Mods and custom maps (often built with LinkerMod, which raises these on PC) load
@@ -3111,6 +3114,20 @@ void __cdecl DB_BuildOSPath(const char *zoneName, const char *ext, unsigned int 
     if (!v5[0])
         v5 = Sys_DefaultInstallPath();
 #endif
+#ifdef KISAK_NX
+    {
+        char rel[260];
+        Com_sprintf(rel, sizeof(rel), "zone/%s/%s%s", languageName, zoneName, ext);
+        if ( NX_VfsResolveReadPath(rel, filename, size) )
+            return;
+        if ( !I_stricmp(ext, ".ff") )
+        {
+            Com_sprintf(rel, sizeof(rel), "kbz/%s.kbz", zoneName);
+            if ( NX_VfsResolveReadPath(rel, filename, size) )
+                return;
+        }
+    }
+#endif
     Com_sprintf(filename, size, "%s\\zone\\%s\\%s%s", v5, languageName, zoneName, ext);
 }
 
@@ -3148,6 +3165,14 @@ void __cdecl DB_BuildOSPath_Unlocalized(const char *zoneName, const char *ext, u
     v4 = Dvar_GetString("fs_b");
     if (!v4[0])
         v4 = Sys_DefaultInstallPath();
+#endif
+#ifdef KISAK_NX
+    {
+        char rel[260];
+        Com_sprintf(rel, sizeof(rel), "zone/Common/%s%s", zoneName, ext);
+        if ( NX_VfsResolveReadPath(rel, filename, size) )
+            return;
+    }
 #endif
     Com_sprintf(filename, size, "%s\\zone\\Common\\%s%s", v4, zoneName, ext);
 }
@@ -4645,13 +4670,53 @@ void __cdecl DB_BuildOSPath_FromSource(const char *zoneName, FF_DIR source, unsi
             {
                 __debugbreak();
             }
+            const char *lang = Win_GetLanguage();
+            if ( !lang || !*lang )
+                lang = "english";
+#ifdef KISAK_NX
+            {
+                const char *subDirs[3] = { "", "/zone/Common", va("/zone/%s", lang) };
+                const char *nxExts[2] = { ".kbz", ".ff" };
+                // Tier 1: romfs:/ (cached discovery index, including transparent .lz4)
+                for ( int s = 0; s < 3; ++s )
+                {
+                    for ( int e = 0; e < 2; ++e )
+                    {
+                        char rel[260];
+                        Com_sprintf(rel, sizeof(rel), "%s%s/%s%s",
+                                    fs_gameDirVar->current.string, subDirs[s], zoneName, nxExts[e]);
+                        if ( NX_VfsFindInRomfsIndex(rel, filename, size) )
+                            return;
+                    }
+                }
+                // Tier 2: assets:/ (LZ4 AddOnContent DLC NCA), Tier 3: sdmc:/ (fs_homepath)
+                const char *nxRoots[2] = {
+                    NX_VfsHasAssets() ? "assets:" : nullptr,
+                    fs_homepath->current.string
+                };
+                for ( int r = 0; r < 2; ++r )
+                {
+                    if ( !nxRoots[r] || !nxRoots[r][0] )
+                        continue;
+                    for ( int s = 0; s < 3; ++s )
+                    {
+                        for ( int e = 0; e < 2; ++e )
+                        {
+                            Com_sprintf(filename, size, "%s/%s%s/%s%s",
+                                        nxRoots[r], fs_gameDirVar->current.string, subDirs[s], zoneName, nxExts[e]);
+                            if ( DB_ProbeFileExists(filename) )
+                                return;
+                        }
+                    }
+                }
+                Com_sprintf(filename, size, "%s/%s/%s.ff", fs_homepath->current.string, fs_gameDirVar->current.string, zoneName);
+                return;
+            }
+#endif
             const char *roots[2] = {
                 fs_homepath->current.string,
                 (fs_basepath && *fs_basepath->current.string) ? fs_basepath->current.string : nullptr
             };
-            const char *lang = Win_GetLanguage();
-            if ( !lang || !*lang )
-                lang = "english";
             const char *exts[] = {
                 ".ff",
 #ifdef KISAK_64BIT
@@ -4700,6 +4765,35 @@ void __cdecl DB_BuildOSPath_FromSource(const char *zoneName, FF_DIR source, unsi
 
 void __cdecl DB_BuildOSPath_ForUsermap(const char *zoneName, unsigned int size, char *filename)
 {
+#ifdef KISAK_NX
+    {
+        const char *nxExts[2] = { ".kbz", ".ff" };
+        for ( int e = 0; e < 2; ++e )
+        {
+            char rel[260];
+            Com_sprintf(rel, sizeof(rel), "usermaps/%s%s", zoneName, nxExts[e]);
+            if ( NX_VfsFindInRomfsIndex(rel, filename, size) )
+                return;
+        }
+        const char *nxRoots[2] = {
+            NX_VfsHasAssets() ? "assets:" : nullptr,
+            fs_homepath->current.string
+        };
+        for ( int r = 0; r < 2; ++r )
+        {
+            if ( !nxRoots[r] || !nxRoots[r][0] )
+                continue;
+            for ( int e = 0; e < 2; ++e )
+            {
+                Com_sprintf(filename, size, "%s/usermaps/%s%s", nxRoots[r], zoneName, nxExts[e]);
+                if ( DB_ProbeFileExists(filename) )
+                    return;
+            }
+        }
+        Com_sprintf(filename, size, "%s/usermaps/%s.ff", fs_homepath->current.string, zoneName);
+        return;
+    }
+#endif
     const char *roots[2] = {
         fs_homepath->current.string,
         (fs_basepath && *fs_basepath->current.string) ? fs_basepath->current.string : nullptr

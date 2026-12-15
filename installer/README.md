@@ -21,11 +21,24 @@ affect the map or mode that uses that zone.
 
 ## Mods and custom maps
 
-Optionally choose a **mod folder** too: a PC mod or custom map folder that
-contains `mod.ff` (for example `mods/Nuketown`). It is installed to
-`switch/OpenBLOPS-NX/mods/<folder name>/` with a converted `.kbz` beside each
-of its zones, and it appears under **CUSTOM MAPS** in Zombies. Log files the PC
-game wrote into the folder are left out.
+Any PC mods already located inside your chosen Black Ops folder's `mods/` directory are automatically discovered and converted alongside base zones. Optionally choose an extra **mod folder** too: a PC mod or custom map folder that contains `mod.ff` (for example `mods/Nuketown`). It is installed to `switch/OpenBLOPS-NX/mods/<folder name>/` with a converted `.kbz` beside each of its zones, and it appears under **MODS** in Zombies. Log files the PC game wrote into the folder are left out.
+
+## Multi-Title Horizon 12.0+ LZ4 + KBZZ NSP Packing (Local Bridge)
+
+When served locally via `python installer/serve.py` (or `python installer/serve.py --skip-refresh` when using locally built NSOs), the installer exposes a loopback-only `/api/pack-nsp` endpoint backed by `tools/nx/pack-nsp.py` and `tools/nx/nsppack/nsppack.exe`. Click **Build Multi-Title LZ4 NSP** to pack directly from your local PC Black Ops folder with full support for:
+
+- **Pack Modes:**
+  - **All-in-One Combined NSP (`all`):** SP + MP Home Screen titles + shared Horizon 12.0+ LZ4 Assets DLC (`0100B01015001001`) in a single `.nsp`.
+  - **Split NSPs (`split`):** One console-agnostic Shared Assets DLC NSP (`0100B01015001001`, shared by Switch 1 & Switch 2) plus tiny ~42 MiB per-console Launcher NSP(s).
+  - **Launchers-Only NSP (`launchers`):** Packs only the ~42 MiB SP + MP executables (no BO1 game folder needed) for fast engine updates without reinstalling the Assets DLC.
+  - **Shared Assets DLC Only (`assets`):** Packs only the shared KBZZ + LZ4 Assets DLC archive (no NSOs needed).
+- **Packer Options:**
+  - **Compress `.kbz` with KBZZ (Zstd):** Enabled by default at level 9 (with content checksum & strict round-trip verification; `nsppack` stores incompressible KBZZ blocks raw inside the DLC NCA to avoid double decompression).
+  - **Enable all 4 CPU cores:** Optional `main.npdm` KAC `Cores=0..3` unlock (safe dynamic runtime fallback to `0..2` on kernels that restrict Core 3).
+  - **Exclude `mods/`:** Produces a clean unmodified base NSP without any `mods/` content.
+  - **Atmosphère NSO Mods:** Verifies exact 20-byte Build ID match and exports a ready-to-copy `atmosphere/` folder for **ZMSaver** (`subsdk1`), **Animated Camos** (`subsdk0` + KBZZ/OPLZ RomFS), or **Both** next to your output NSP.
+
+You can also run the same workflow from PowerShell via `.\tools\nx\pack-nsp.ps1` (including `-CompressOverride` for post-install KBZZ / OPLZ `.lz4` override compression). See [README-SWITCH.md](../README-SWITCH.md) for full CLI examples.
 
 Choose only a mod folder, without the Black Ops folder, to add it to an
 existing install: the ZIP or folder then holds just `mods/<folder name>/`.

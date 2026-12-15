@@ -11,6 +11,9 @@ const modInput = element('mod-files');
 const destinationButton = element('destination');
 const installButton = element('install');
 const zipButton = element('zip');
+const packNspButton = element('pack-nsp');
+const nspPanel = element('nsp-panel');
+const nspRunButton = element('nsp-run');
 const progress = element('progress');
 const errors = element('errors');
 const controls = [consoleSelect, sourceButton, modButton, modClearButton, destinationButton, installButton, zipButton];
@@ -48,7 +51,11 @@ function updateButtons() {
 function sourceReady(name) {
   element('source-label').textContent = name;
   const zones = sourceEntries.filter(({ parts }) => parts[0].toLowerCase() === 'zone' && /\.ff$/i.test(parts.at(-1))).length;
-  status(`Game folder ready (${zones} zones). ${destination ? 'Choose Save as ZIP or Install to folder.'
+  const embeddedMods = new Set(sourceEntries
+    .filter(({ parts }) => parts.length >= 3 && parts[0].toLowerCase() === 'mods')
+    .map(({ parts }) => parts[1])).size;
+  const modSummary = embeddedMods ? ` + ${embeddedMods} mod folder${embeddedMods === 1 ? '' : 's'}` : '';
+  status(`Game folder ready (${zones} zones${modSummary}). ${destination ? 'Choose Save as ZIP or Install to folder.'
     : 'Choose Save as ZIP, or a destination to install to a folder.'}`);
 }
 
@@ -81,13 +88,18 @@ async function pickSource() {
     const folder = await showDirectoryPicker({ id: 'openblops-read', mode: 'read' });
     status('Reading the game folder…');
     const entries = [];
-    for (const name of ['main', 'zone']) {
+    for (const name of ['main', 'zone', 'mods']) {
       try { entries.push(...await listFiles(await folder.getDirectoryHandle(name), [name])); } catch {}
     }
     try {
       const file = await folder.getFileHandle('localization.txt');
       entries.push({ parts: ['localization.txt'], getFile: () => file.getFile() });
     } catch {}
+    for await (const [name, handle] of folder.entries()) {
+      if (handle.kind === 'file' && /\.bmp$/i.test(name)) {
+        entries.push({ parts: [name], getFile: () => handle.getFile() });
+      }
+    }
     sourceEntries = checkSource(entries);
     sourceHandle = folder;
     sourceReady(folder.name);
@@ -389,11 +401,21 @@ async function install(toZip) {
       for (const [name, entry] of conversionJobs(zoneFiles)) jobs.push({ output: ['kbz', name], entry });
       assets.push(...mainFiles.filter(({ parts }) => !/\.(log|dmp|mdmp)$/i.test(parts.at(-1))));
       assets.push({ parts: ['localization.txt'], getFile: localization.getFile });
+      assets.push(...game.filter(({ parts }) => parts.length === 1 && /\.bmp$/i.test(parts[0])));
       // The Switch build loads every zone from kbz/; the .ff only has to exist
       // (where it sits picks the zone's language, and DLC maps are found by it).
       // An empty file in its place saves the 3+ GB of zone data.
       placeholders.push(...zoneFiles.filter(({ parts }) => /\.ff$/i.test(parts.at(-1))));
       assets.push(...zoneFiles.filter(({ parts }) => !/\.ff$/i.test(parts.at(-1))));
+      // Auto-discover and convert any mods/ folders inside the chosen PC BO1 install.
+      const embeddedModFiles = under('mods').filter(({ parts }) => parts.length >= 3 && !skippedModFile(parts.at(-1)));
+      for (const entry of embeddedModFiles) {
+        if (!/\.ff$/i.test(entry.parts.at(-1))) assets.push(entry);
+        else {
+          placeholders.push(entry);
+          jobs.push({ output: [...entry.parts.slice(0, -1), entry.parts.at(-1).replace(/\.ff$/i, '.kbz')], entry });
+        }
+      }
     }
     if (mod) {
       // A mod's zones load from the .kbz beside each .ff (DB_TryLoadKbz looks
@@ -497,6 +519,73 @@ if (canPickFolders) {
   destinationButton.disabled = true;
   element('destination-label').textContent = 'Folder install needs desktop Chrome or Edge. Use Save as ZIP here.';
 }
+async function checkNspBridge() {
+  if (!packNspButton) return;
+  try {
+    const res = await fetch('./api/pack-nsp', { method: 'GET', cache: 'no-cache' });
+    if (res.ok) {
+      packNspButton.hidden = false;
+    }
+  } catch {}
+}
+
+if (packNspButton && nspPanel) {
+  packNspButton.addEventListener('click', () => {
+    nspPanel.hidden = !nspPanel.hidden;
+  });
+}
+
+if (nspRunButton) {
+  nspRunButton.addEventListener('click', async () => {
+    const packMode = element('nsp-pack-mode')?.value || 'all';
+    const gameDir = element('nsp-game-dir')?.value?.trim() || '';
+    const outPath = element('nsp-out-path')?.value?.trim();
+    const keysPath = element('nsp-keys-path')?.value?.trim();
+    if ((packMode !== 'launchers' && !gameDir) || !outPath || !keysPath) {
+      element('nsp-status').textContent = packMode === 'launchers'
+        ? 'Enter Output NSP Path and Switch prod.keys Path.'
+        : 'Enter Local BO1 Folder, Output NSP Path, and Switch prod.keys Path.';
+      return;
+    }
+    nspRunButton.disabled = true;
+    element('nsp-status').textContent = packMode === 'launchers'
+      ? 'Packing SP + MP Launcher NSP...'
+      : 'Packing Horizon 12.0+ KBZZ+LZ4 NSP... (this may take a few minutes)';
+    try {
+      const res = await fetch('./api/pack-nsp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          platform: consoleSelect.value === 'switch2' ? 'switch2' : 'switch1',
+          packMode,
+          gameDir,
+          outPath,
+          keysPath,
+          kbzz: element('nsp-kbzz') ? Boolean(element('nsp-kbzz').checked) : true,
+          kbzZstdLevel: Number(element('nsp-kbz-level')?.value || 9),
+          allCores: Boolean(element('nsp-all-cores')?.checked),
+          noMods: Boolean(element('nsp-no-mods')?.checked),
+          withSubsdks: element('nsp-with-subsdks')?.value || 'none',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        element('nsp-status').textContent = `Pack failed: ${data.error || res.statusText}`;
+      } else if (Array.isArray(data.outputs) && data.outputs.length > 1) {
+        const summary = data.outputs.map((o) => `${o.name} (${o.size})`).join(', ');
+        element('nsp-status').textContent = `Success! Built ${summary}.`;
+      } else {
+        element('nsp-status').textContent = `Success! Built ${data.outPath} (${data.sizeGib} GiB).`;
+      }
+    } catch (err) {
+      element('nsp-status').textContent = `Request failed: ${err.message || String(err)}`;
+    } finally {
+      nspRunButton.disabled = false;
+    }
+  });
+}
+
 showTarget();
 checkConsoles();
+checkNspBridge();
 updateButtons();

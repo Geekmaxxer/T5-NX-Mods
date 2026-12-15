@@ -56,6 +56,9 @@
 #include <qcommon/common.h>
 #include <ui/ui_main.h>                 // ui_menuLvlNotify, for the sendMenuNotify menu script
 #include <ui/keycodes.h>                  // K_BUTTON_A etc., for the NX load-movie skip
+#ifdef KISAK_NX
+#include <nx/nx_mod_hooks.h>
+#endif
 #endif
 
 const char *lbTypeEnum_3[17] =
@@ -340,13 +343,17 @@ void __cdecl UI_Project_Refresh(int localClientNum)
     // shared UI script popups can replace the SP menu enum before it ends.
     const bool pregameMenu = (int)UI_GetActiveMenu(localClientNum) == UISP_PREGAME;
 #ifdef KISAK_NX
-    const bool nxSkip = localClientNum == 0 && s_nxCinematicSkipRequested[0]
-        && (int)UI_GetActiveMenu(localClientNum) == UISP_PREGAME && !Dvar_GetString("com_errorMessage")[0];
+    const bool acceptanceSkip = localClientNum == 0
+        && (pregameMenu || UI_Sp_IsCinematicTransitionPending(localClientNum))
+        && NX_Mod_ZmsActive() && g_nxModHost.zms.acceptFastIntro && g_nxModHost.zms.acceptFastIntro();
+    const bool nxSkip = localClientNum == 0 && (acceptanceSkip || (pregameMenu && s_nxCinematicSkipRequested[0]))
+        && !Dvar_GetString("com_errorMessage")[0];
     if ( nxSkip )
     {
         s_nxCinematicSkipRequested[0] = false;
-        UI_Sp_DismissCinematic(localClientNum);
-        UI_SetActiveMenuSp(localClientNum, UISP_NONE);
+        UI_Sp_DismissCinematic(localClientNum, pregameMenu);
+        if ( pregameMenu )
+            UI_SetActiveMenuSp(localClientNum, UISP_NONE);
     }
     else
 #endif

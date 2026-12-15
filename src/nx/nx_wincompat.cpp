@@ -1,6 +1,7 @@
 // nx_wincompat.cpp -- Win32 API implementation over libnx/newlib for the
 // Switch build. Companion to src/nx/compat/windows.h.
 #include "nx_install.h"
+#include "nx_vfs.h"
 
 #include <windows.h>
 #include <TlHelp32.h>
@@ -54,6 +55,12 @@ extern "C" FILE *__wrap_fopen(const char *path, const char *mode)
 {
     char buf[1024];
     nx_norm(path, buf);
+    if (mode && mode[0] == 'r' && !strchr(mode, '+') && !strchr(buf, ':') && buf[0] != '/')
+    {
+        char resolved[1024];
+        if (NX_VfsResolveReadPath(buf, resolved, sizeof(resolved)))
+            return __real_fopen(resolved, mode);
+    }
     return __real_fopen(buf, mode);
 }
 
@@ -417,11 +424,12 @@ static void nxThreadEntry(void *arg)
     mutexUnlock(&t->mutex);
 }
 
-// The cores engine threads may use: 0-2 for a Switch 1 application (core 3 is
-// the system's); on Switch 2, every core the process's core mask allows.
-static u32 nxAppCoreMask(void)
+// The cores engine threads may use: query Horizon's InfoType_CoreMask on both
+// Switch 1 and Switch 2 so an NPDM granting Core 3 (0xF, via --all-cores)
+// automatically unlocks 4-core scheduling, while standard 3-core builds / stock
+// kernels stay cleanly on 0x7 without risking ResultInvalidCoreId.
+extern "C" u32 nxGetAppCoreMask(void)
 {
-#ifdef KISAK_NX2
     static const u32 s_mask = [] {
         u64 mask = 0;
         if (R_FAILED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) || !(mask & 0xFF))
@@ -429,30 +437,30 @@ static u32 nxAppCoreMask(void)
         return (u32)(mask & 0xFF);
     }();
     return s_mask;
-#else
-    return 0x7;
-#endif
 }
 
-// The core a new thread starts on (-1: its creator's). Switch 2 spreads them
-// over the cores after the main (0) and render (1) threads.
+static u32 nxAppCoreMask(void)
+{
+    return nxGetAppCoreMask();
+}
+
+// The core a new thread starts on (-1: its creator's). When 4+ cores are
+// available (Switch 2 or Switch 1 --all-cores), spread newly created worker
+// threads over the cores after the main (0) and render (1) threads.
 static int nxNewThreadCore(void)
 {
-#ifdef KISAK_NX2
     static unsigned s_next;
-    const u32 cores = nxAppCoreMask() & ~3u;
-    if (!cores)
+    const u32 mask = nxAppCoreMask();
+    const u32 cores = mask & ~3u;
+    if (__builtin_popcount(mask) >= 4 && cores) {
+        int pick = (int)(__atomic_fetch_add(&s_next, 1, __ATOMIC_RELAXED) % (unsigned)__builtin_popcount(cores));
+        for (int core = 0; core < 32; ++core)
+            if (((cores >> core) & 1) && pick-- == 0)
+                return core;
         return -1;
-    int pick = (int)(__atomic_fetch_add(&s_next, 1, __ATOMIC_RELAXED) % (unsigned)__builtin_popcount(cores));
-    for (int core = 0; core < 32; ++core)
-        if (((cores >> core) & 1) && pick-- == 0)
-            return core;
-    return -1;
-#else
-    // Spread new Switch 1 worker threads across cores 1 and 2 (off Main's core 0).
-    static unsigned s_next;
+    }
+    // Standard 3-core Switch 1 (0x7): spread across cores 1 and 2 (off Main's core 0).
     return 1 + (int)(__atomic_fetch_add(&s_next, 1, __ATOMIC_RELAXED) & 1u);
-#endif
 }
 
 HANDLE CreateThread(LPSECURITY_ATTRIBUTES, SIZE_T stackSize, LPTHREAD_START_ROUTINE start,

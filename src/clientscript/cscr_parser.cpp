@@ -5,6 +5,9 @@
 #ifdef KISAK_SP
 #include "cscr_checkpoint_identity.h"
 #include "cscr_campaign_scenes.h"
+#ifdef KISAK_NX
+#include <nx/nx_mod_hooks.h>
+#endif
 #endif
 #if defined(KISAK_SP) && defined(OPENBLOPS_NO_STEAM_AUTH)
 #include "cscr_direct_coop.h"
@@ -977,17 +980,22 @@ char *__cdecl Scr_AddSourceBuffer(
     return sourceBuf;
 }
 
-void __cdecl Scr_AddSourceBufferInternal(
+static void Scr_AddSourceBufferWithOrigin(
                 scriptInstance_t inst,
                 const char *extFilename,
                 const char *codePos,
                 char *sourceBuf,
                 int len,
                 bool doEolFixup,
-                bool archive)
+                bool archive,
+                const char *original,
+                int originalSize)
 {
 #ifdef KISAK_SP
-    Scr_RecordCheckpointSource_SP(inst, extFilename, sourceBuf, len);
+    Scr_RecordCheckpointSource_SP(inst, extFilename, sourceBuf, len, original, originalSize);
+#else
+    (void)original;
+    (void)originalSize;
 #endif
     SourceBufferInfo *NewSourceBuffer; // eax
     const char *v8; // [esp+0h] [ebp-48h]
@@ -1056,6 +1064,18 @@ void __cdecl Scr_AddSourceBufferInternal(
     {
         gScrParserPub[inst].sourceBuf = 0;
     }
+}
+
+void __cdecl Scr_AddSourceBufferInternal(
+                scriptInstance_t inst,
+                const char *extFilename,
+                const char *codePos,
+                char *sourceBuf,
+                int len,
+                bool doEolFixup,
+                bool archive)
+{
+    Scr_AddSourceBufferWithOrigin(inst, extFilename, codePos, sourceBuf, len, doEolFixup, archive, nullptr, 0);
 }
 
 SourceBufferInfo *__cdecl Scr_GetNewSourceBuffer(scriptInstance_t inst)
@@ -1265,6 +1285,17 @@ char *__cdecl Scr_ReadFile_LoadObj(
 #endif
 #ifdef KISAK_SP
         sourceBuf = Scr_AdjustCampaignScenes(inst, extFilename, sourceBuf, &len);
+#ifdef KISAK_NX
+        {
+            char *origBuf = sourceBuf;
+            int origLen = len;
+            if ( NX_Mod_ZmsActive() && g_nxModHost.zms.adjustScriptSource )
+                sourceBuf = g_nxModHost.zms.adjustScriptSource(inst, extFilename, sourceBuf, &len);
+            Scr_AddSourceBufferWithOrigin(inst, extFilename, codePos, sourceBuf, len, 1, archive,
+                sourceBuf != origBuf ? origBuf : nullptr, origLen);
+            return sourceBuf;
+        }
+#endif
 #endif
         Scr_AddSourceBufferInternal(inst, extFilename, codePos, sourceBuf, len, 1, archive);
         return sourceBuf;
@@ -1362,6 +1393,17 @@ char *__cdecl Scr_ReadFile_FastFile(
 #endif
 #ifdef KISAK_SP
         sourceBuf = Scr_AdjustCampaignScenes(inst, extFilename, sourceBuf, &len);
+#ifdef KISAK_NX
+        {
+            char *origBuf = sourceBuf;
+            int origLen = len;
+            if ( NX_Mod_ZmsActive() && g_nxModHost.zms.adjustScriptSource )
+                sourceBuf = g_nxModHost.zms.adjustScriptSource(inst, extFilename, sourceBuf, &len);
+            Scr_AddSourceBufferWithOrigin(inst, extFilename, codePos, sourceBuf, len, 1, archive,
+                sourceBuf != origBuf ? origBuf : nullptr, origLen);
+            return sourceBuf;
+        }
+#endif
 #endif
         Scr_AddSourceBufferInternal(inst, extFilename, codePos, sourceBuf, len, 1, archive);
         return sourceBuf;

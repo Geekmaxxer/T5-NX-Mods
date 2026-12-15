@@ -1,6 +1,9 @@
 #include <universal/local_client_limits.h>
 #ifdef KISAK_SP
 #include "cg_animscripted_mp.h"
+#ifdef KISAK_NX
+#include <nx/nx_mod_hooks.h>
+#endif
 #endif
 #include <bit>
 #ifdef KISAK_SP
@@ -71,6 +74,9 @@
 #include <gfx_d3d/r_rendercmds.h>
 #ifdef KISAK_SP
 #include "cg_animscripted_mp.h"
+#ifdef KISAK_NX
+#include <nx/nx_mod_hooks.h>
+#endif
 #endif
 
 ClientViewParams clientViewParamsArray[1][1][1] = { { { { 0.0, 0.0, 1.0, 1.0, VIEWPORT_LARGE } } } };
@@ -4827,6 +4833,10 @@ static void CG_RunClientScriptFrame_SP()
             bMoreTriggered = CG_NotifyTriggers();
             Scr_RunCurrentThreads(SCRIPTINSTANCE_CLIENT);
         } while (bMoreTriggered);
+#ifdef KISAK_NX
+        if ( NX_Mod_ZmsActive() && g_nxModHost.zms.tickRadio )
+            g_nxModHost.zms.tickRadio();
+#endif
         if (cg_level.currentTriggerListSize
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\cgame_mp\\cg_view_mp.cpp",
@@ -5639,10 +5649,25 @@ void __cdecl CG_UpdateEntInfo(int localClientNum)
                 veryLargeNameOfNotifyListToMinimizeContact.m_numNotifies = 0;
 
                 //XAnimClientNotifyList::XAnimClientNotifyList(&veryLargeNameOfNotifyListToMinimizeContact);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                if ( !(NX_Mod_ZmsActive() && g_nxModHost.zms.freezesClientEntity
+                       && g_nxModHost.zms.freezesClientEntity(entnum)) )
+                {
+                    DObjSetClientNotifies(&veryLargeNameOfNotifyListToMinimizeContact);
+                    CG_DObjUpdateInfo(cgameGlob, obj, 2);
+                    CG_ProcessFakeEntClientNoteTracks(localClientNum, entnum);
+                    DObjClearClientNotifies();
+                }
+                else if ( g_nxModHost.zms.ensureClientActorPosed )
+                {
+                    g_nxModHost.zms.ensureClientActorPosed(entnum, obj);
+                }
+#else
                 DObjSetClientNotifies(&veryLargeNameOfNotifyListToMinimizeContact);
                 CG_DObjUpdateInfo(cgameGlob, obj, 2);
                 CG_ProcessFakeEntClientNoteTracks(localClientNum, entnum);
                 DObjClearClientNotifies();
+#endif
                 //XAnimClientNotifyList::~XAnimClientNotifyList(&veryLargeNameOfNotifyListToMinimizeContact);
             }
         }

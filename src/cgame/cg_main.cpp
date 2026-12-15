@@ -1,4 +1,7 @@
 #include "cg_main.h"
+#ifdef KISAK_NX
+#include <nx/nx_mod_hooks.h>
+#endif
 #include "cg_local.h"
 #include <bgame/bg_weapons_def.h>
 #include <universal/com_loadutils.h>
@@ -282,7 +285,13 @@ double __cdecl CG_GetDefaultFovForView()
     if ( cg_thirdPerson->current.integer )
         return cg_fov_default_thirdperson->current.value;
     else
+    {
+#ifdef KISAK_NX
+        if ( NX_Mod_AcFovEnabled() )
+            return 65.0f;
+#endif
         return cg_fov_default->current.value;
+    }
 }
 
 void __cdecl CG_UpdateFov(float value)

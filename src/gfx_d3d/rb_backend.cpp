@@ -1,4 +1,7 @@
 #include "rb_backend.h"
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <nx/nx_mod_hooks.h>
+#endif
 #ifdef NX_DXVK
 #include <nx/nx_saltynx.h>
 #endif
@@ -1014,6 +1017,14 @@ void __cdecl RB_StretchCompositeCmd(GfxRenderCommandExecState *execState)
   const GfxCmdStretchComposite *cmd; // [esp+2Ch] [ebp-4h]
 
   cmd = (const GfxCmdStretchComposite *)execState->cmd;
+#if defined(KISAK_NX) && defined(KISAK_SP)
+  if ( cmd->image && !cmd->image->texture.map && NX_Mod_ZmsActive()
+      && g_nxModHost.zms.isThumbnailImage && g_nxModHost.zms.isThumbnailImage(cmd->image) )
+  {
+    execState->cmd = (char *)execState->cmd + cmd->header.byteCount;
+    return;
+  }
+#endif
   if ( tess.indexCount )
     RB_EndTessSurface();
   R_SetCodeImageTexture(&gfxCmdBufSourceState, 0x29u, cmd->image);
@@ -4899,6 +4910,10 @@ void RB_SwapBuffers()
             hr = 0;
         else
         {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+            if ( NX_Mod_ZmsActive() && g_nxModHost.zms.captureAuditShot )
+                g_nxModHost.zms.captureAuditShot();
+#endif
             hr = dx.windows[dx.targetWindowIndex].swapChain->Present(0, 0, 0, 0, presentFlags);
 #ifdef NX_DXVK
             if (hr == D3D_OK)

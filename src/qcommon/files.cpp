@@ -1,4 +1,7 @@
 #include "files.h"
+#ifdef KISAK_NX
+#include <nx/nx_vfs.h>
+#endif
 #include <cstdio>
 #include <universal/com_files.h>
 #include <universal/com_fileaccess.h>
@@ -164,19 +167,38 @@ int __cdecl FS_GetModList(char *listbuf, int bufsize)
     int nTotal = 0;
     *listbuf = 0;
 
+#ifdef KISAK_NX
+    const char *roots[3] = {
+        NX_VfsHasRomfs() ? "romfs:" : nullptr,
+        NX_VfsHasAssets() ? "assets:" : nullptr,
+        fs_homepath ? fs_homepath->current.string : nullptr
+    };
+    const int numRoots = 3;
+#else
     const char *roots[2] = {
         fs_homepath ? fs_homepath->current.string : nullptr,
         fs_basepath ? fs_basepath->current.string : nullptr
     };
+    const int numRoots = 2;
+#endif
     const int MAX_SEEN_MODS = 128;
     char seenNames[MAX_SEEN_MODS][64];
     int seenCount = 0;
 
-    for ( int r = 0; r < 2; ++r )
+    for ( int r = 0; r < numRoots; ++r )
     {
         if ( !roots[r] || !roots[r][0] )
             continue;
-        if ( r == 1 && roots[0] && !I_stricmp(roots[0], roots[1]) )
+        bool sameAsEarlier = false;
+        for ( int prev = 0; prev < r; ++prev )
+        {
+            if ( roots[prev] && !I_stricmp(roots[prev], roots[r]) )
+            {
+                sameAsEarlier = true;
+                break;
+            }
+        }
+        if ( sameAsEarlier )
             continue;
 
         char modsDir[260];

@@ -9,6 +9,9 @@
 #include <game/g_debug.h>
 #endif
 #include "g_active_mp.h"
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <nx/nx_mod_hooks.h>
+#endif
 #include <game/g_sp_crosshair.h>
 #include <bgame/bg_misc.h>
 #include <universal/com_math_anglevectors.h>
@@ -1793,6 +1796,11 @@ void __cdecl Player_WaterUpdate(gentity_s *ent)
     float point[3]; // [esp+20h] [ebp-Ch] BYREF
 
     client = ent->client;
+#if defined(KISAK_SP) && defined(KISAK_NX)
+    if ( !client->ps.clientNum && client->ps.waterlevel >= 4 && NX_Mod_ZmsActive()
+        && g_nxModHost.zms.holdsPlayerControls && g_nxModHost.zms.holdsPlayerControls() )
+        return;
+#endif
     if ( client->ps.waterlevel < 4 )
     {
         client->outWaterTime = level.time;
@@ -2806,7 +2814,12 @@ int __cdecl G_UpdateClientInfo(gentity_s *ent)
 #ifdef KISAK_SP
 static void G_PublishPlayerControlFlags_SP(gclient_s *client)
 {
-    if ( (client->flags & 4) != 0 || client->linkAnglesLocked )
+    bool controlsHeld = (client->flags & 4) != 0 || client->linkAnglesLocked;
+#ifdef KISAK_NX
+    controlsHeld |= client->ps.clientNum == 0 && NX_Mod_ZmsActive()
+        && g_nxModHost.zms.holdsPlayerControls && g_nxModHost.zms.holdsPlayerControls();
+#endif
+    if ( controlsHeld )
         client->ps.pm_flags |= 0x800;
     else
         client->ps.pm_flags &= ~0x800;

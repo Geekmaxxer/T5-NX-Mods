@@ -282,6 +282,8 @@ message(STATUS
 # ----- Link options / libs -----
 target_link_options(${BIN_NAME} PRIVATE
     -Wl,--gc-sections
+    "-Wl,--dynamic-list,${CMAKE_CURRENT_SOURCE_DIR}/tools/nx/subsdk/main_exports.list"
+    -Wl,--hash-style=both
     # path-normalizing file wrappers (see src/nx/nx_wincompat.cpp)
     -Wl,--wrap=fopen
     -Wl,--wrap=remove
@@ -471,4 +473,16 @@ nx_create_nro(${BIN_NAME}
     OUTPUT  "${OPENBLOPS_NX_OUTPUT_DIR}/${NX_NRO_NAME}.nro"
     NACP    "${NX_NRO_NAME}.nacp"
     ${NX_NRO_ICON}
+)
+
+# Also emit Horizon NSO + exact 20-byte Build ID for Multi-Title NSP and subsdk0..9 targeting.
+find_program(NX_ELF2NSO elf2nso HINTS "${DEVKITPRO}/tools/bin" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+find_program(NX_BUILDID_PYTHON python3 HINTS /usr/bin NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+add_custom_command(TARGET ${BIN_NAME} POST_BUILD
+    COMMAND "${NX_ELF2NSO}" "$<TARGET_FILE:${BIN_NAME}>" "${OPENBLOPS_NX_OUTPUT_DIR}/${NX_NRO_NAME}.nso"
+    COMMAND "${NX_BUILDID_PYTHON}" -c "import sys,pathlib; d=pathlib.Path(sys.argv[1]).read_bytes(); assert d[:4]==b'NSO0'; bid=d[0x40:0x54]; assert any(bid), 'empty NSO Build ID'; pathlib.Path(sys.argv[2]).write_text(bid.hex()+'\\n'); print('[nx-nso] Build ID:', bid.hex())"
+            "${OPENBLOPS_NX_OUTPUT_DIR}/${NX_NRO_NAME}.nso"
+            "${OPENBLOPS_NX_OUTPUT_DIR}/${NX_NRO_NAME}.buildid"
+    COMMENT "Generating Horizon NSO and .buildid for ${NX_NRO_NAME}"
+    VERBATIM
 )

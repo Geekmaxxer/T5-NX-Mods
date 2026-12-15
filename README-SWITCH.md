@@ -42,17 +42,146 @@ opening any installed game to enter the Homebrew Menu, then start
 `OpenBLOPS-NX` (Campaign, Zombies) or `OpenBLOPS-NX-MP` (Multiplayer). The
 applet has too little memory for the game.
 
-### Zones: KBZ
+### Zones: KBZ & Lossless KBZZ
 
 The PC fastfiles (`zone/*.ff`) are written for a 32-bit engine: pointers and
 structures inside them have x86 sizes. The Switch build is 64-bit, so each zone
 is converted once into a `.kbz` with the 64-bit layout (`tools/ffconv`, which
 the web installer runs as WebAssembly). The game loads `kbz/` and never the
-`.ff` files. To convert from a shell instead (UCRT64, after
+`.ff` files.
+
+Converted `.kbz` files also support lossless **KBZZ** compression (`"KBZZ"` +
+8-byte little-endian original size + Zstd frame with content checksum, natively
+decompressed on the fly by `DB_ReadKbz` in `src/database/db_kbz_storage.cpp`).
+Both `tools/nx/pack-nsp.py` and `tools/nx/convert-zones.sh` enable KBZZ level 9
+by default, round-trip verify every packed zone, and keep whichever of `KBZ1` or
+`KBZZ` is smaller. To convert from a shell instead (UCRT64, after
 `tools/ffconv/build.sh`):
 
 ```sh
 GAME=/path/to/black-ops sh tools/nx/convert-zones.sh
+# Set NO_KBZZ=1 to keep plain KBZ1, or KBZZ_LEVEL=1..19 to adjust Zstd level
+```
+
+## Multi-Title Compressed NSP Architecture
+
+In addition to Homebrew Menu NRO mode, this branch supports installing
+OpenBLOPS-NX directly to the Switch Home Screen as compressed NSPs with native
+Horizon OS 12.0+ RomFS LZ4 decompression and lossless KBZZ zone compression.
+
+### Title IDs & Shared Cross-Console Assets DLC
+
+Both Switch 1 and Switch 2 launchers mount the **same** console-agnostic shared
+AddOnContent (DLC) archive (`0100B01015001001`), authorized via `main.npdm`
+`FAC` range `[0100B01015000000..0100B01025002FFF]` and `FAH ContentOwnerIds`:
+
+| Title / Archive | Title ID | Notes |
+|---|---|---|
+| Switch 1 SP & Zombies (`OpenBLOPS-NX`) | `0100B01015000000` | Home Screen Program + Control (`StartupUserAccount=1`) |
+| Switch 1 Multiplayer (`OpenBLOPS-NX-MP`) | `0100B01015002000` | Home Screen Program + Control (`StartupUserAccount=1`) |
+| Switch 2 SP & Zombies (`OpenBLOPS-NX2`) | `0100B01025000000` | Home Screen Program + Control (`StartupUserAccount=1`) |
+| Switch 2 Multiplayer (`OpenBLOPS-NX2-MP`) | `0100B01025002000` | Home Screen Program + Control (`StartupUserAccount=1`) |
+| **Shared Assets DLC (`assets:/`)** | `0100B01015001001` | AOC Base `0100B01015001000`; shared by Switch 1 & Switch 2 |
+
+### Pack Modes (`All`, `Split`, `Launchers`, `Assets`)
+
+`tools/nx/nsppack/` provides a self-contained C++20 Horizon 12.0+ LZ4 NSP
+packer and verifier (runtime-dispatched AES-NI & SHA-NI with portable scalar
+fallback, persistent worker thread pool capped politely at 75% of cores / max 12
+by default, and strict IVFC + BKTR + NPDM + NACP cryptographic verification).
+
+Build `nsppack` once from source before packing:
+
+```sh
+# Windows (Clang/LLVM x64) or Linux/macOS (g++/clang++)
+clang++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -o tools/nx/nsppack/nsppack.exe tools/nx/nsppack/nsppack.cpp
+./tools/nx/nsppack/nsppack.exe self-test
+```
+
+Then pack with PowerShell (`tools/nx/pack-nsp.ps1`), Python
+(`tools/nx/pack-nsp.py`), or the local [web installer bridge](installer/README.md):
+
+| Mode (`-PackMode` / `--pack-mode`) | Output NSP(s) | NCA Layout | Use Case |
+|---|---|---|---|
+| `All` (default) | 1 combined NSP (`OpenBLOPS-NX[2]-*-LZ4.nsp`) | `2P / 2C / 3M / 1D` (8 NCAs) | Single-file install (SP + MP + Shared DLC) |
+| `Split` | Shared Assets DLC NSP + Launcher NSP(s) | `0P/0C/1M/1D` + `2P/2C/2M/0D` | Best for sharing & easy future executable updates (auto-emits both Switch 1 & 2 launchers when both NSO sets exist) |
+| `Launchers` | `OpenBLOPS-NX-Launchers.nsp` (~42 MiB) | `2P / 2C / 2M / 0D` (6 NCAs) | Instant engine update without game files or reinstalling the Assets DLC |
+| `Assets` | `OpenBLOPS-Assets-*-DLC-LZ4.nsp` | `0P / 0C / 1M / 1D` (2 NCAs) | Console-agnostic shared game assets archive (no NSOs needed) |
+
+```powershell
+# Interactive wizard:
+.\tools\nx\pack-nsp.ps1
+
+# Split clean unmodified base NSP (no mods/) + Switch 1 Launcher NSP:
+.\tools\nx\pack-nsp.ps1 -PackMode Split -Platform switch1 -GameDir "C:\Games\Call of Duty Black Ops" -NoMods -OutPath ".\build-nx\out" -KeysPath "$env:USERPROFILE\.switch\prod.keys"
+
+# Fast ~42 MiB Launcher-only update + Build-ID-verified Atmosphere subsdk mods:
+.\tools\nx\pack-nsp.ps1 -PackMode Launchers -Platform switch1 -WithSubsdks both -OutPath ".\build-nx\out" -KeysPath "$env:USERPROFILE\.switch\prod.keys"
+```
+
+Useful flags:
+- `-NoMods` / `--no-mods`: Excludes `mods/` (for clean unmodified base distribution).
+- `-ExtraDir <dir>` / `--extra-dir <dir>`: Repeatable clean DLC overlay directory merged into `main/` and `zone/` without copying non-game files.
+- `-KbzZstdLevel <1..19>` / `--kbz-zstd-level <N>` (default `9`) and `-NoKbzz` / `--no-kbzz`.
+- `-AllCores` / `--all-cores`: Unlocks Cores `0..3` in SP & MP `main.npdm` KAC `ThreadInfo` (default is safe `0..2`). **Critical note:** Stock Horizon OS reserves Core 3 for system modules; the engine queries `svcGetInfo(InfoType_CoreMask)` dynamically at runtime, so it schedules worker/occlusion/audio threads onto Core 3 where permitted (CFW/emulators/custom kernels) and cleanly falls back to `0x7` (Cores 0–2) without crashing if a kernel restricts Core 3.
+- `-WithSubsdks none|zmsaver|animated-camos|both` / `--with-subsdks`: Verifies the exact 20-byte Build ID inside each staged `subsdk0`/`subsdk1` NSO before packing and exports a ready-to-copy `atmosphere/` folder right beside the output NSP.
+
+Note on compression layering: because KBZZ `.kbz` files are already Zstd-compressed, `nsppack` automatically stores incompressible KBZZ 64 KiB blocks as raw (`type=0`) inside the DLC NCA while LZ4-compressing `.iwd`, `.bik`, `.bmp`, and RomFS tables — avoiding double decompression at runtime.
+
+## 3-Tier Virtual Filesystem & Post-Install Overrides
+
+NSP builds resolve every engine asset (`.kbz`, `.ff`, `.iwd`, `.bik`, `.bmp`, mods) in strict 3-tier priority (`src/nx/nx_vfs.cpp`):
+
+1. **`romfs:/` (Highest priority):** Atmosphère LayeredFS (`sdmc:/atmosphere/contents/<TitleID>/romfs/`) for hot-swapping replacement assets or adding new mods post-install.
+2. **`assets:/` (Base archive):** Mounted LZ4-compressed Shared AddOnContent DLC NCA (`0100B01015001001`).
+3. **`sdmc:/switch/OpenBLOPS-NX/` (Writable):** Configs, per-account `players/` profiles, ZMSaver saves, DXVK/Mesa shader cache, and `kisakblack.log` (Switch 2 uses `sdmc:/switch/OpenBLOPS-NX2/`).
+
+**RomFS Auto-Discovery Trigger Rule:** Directory scanning of `romfs:/` (`.iwd`, `.ff`, `.kbz`, `.bik`, `.bmp`, `mods/`) runs **only** on FS init/start/restart, when opening the **MODS** popup in Zombies, and when loading/unloading a mod — never per-frame during gameplay.
+
+### Post-Install Override Compression (`-CompressOverride`)
+
+To add or replace assets in Atmosphère LayeredFS (`romfs:/`) without repacking the full NSP, use `-CompressOverride` (or `pack-nsp.py --compress-override`), which automatically routes by asset type:
+
+- **`.kbz` (`KBZ1`) -> native KBZZ `.kbz`** (keeps `.kbz` extension; already-`KBZZ` files are skipped/copied without double compression).
+- **`.ff` -> `ffconv` + native KBZZ `.kbz`**.
+- **`.iwd`, `.bmp`, `.bik`, etc. -> seekable OPLZ `.lz4`** (`romlz4:/` transparent 64 KiB block decompression on read in `src/nx/nx_lz4_vfs.cpp`).
+- **Whole mod folder -> routes `.ff`/`.kbz` to KBZZ (with 0-byte `.ff` placeholders) and binary assets to OPLZ `.lz4`** while copying small text/config/arena files raw.
+
+```powershell
+# Single .kbz or .ff -> KBZZ .kbz:
+.\tools\nx\pack-nsp.ps1 -CompressOverride -InFile .\zombie_custom.kbz
+.\tools\nx\pack-nsp.ps1 -CompressOverride -InFile .\mod.ff
+
+# Single .iwd -> OPLZ .iwd.lz4:
+.\tools\nx\pack-nsp.ps1 -CompressOverride -InFile .\iw_custom.iwd
+
+# Whole custom map / mod folder:
+.\tools\nx\pack-nsp.ps1 -CompressOverride -InFile .\mods\MyCustomMap -OutFile .\out\mods\MyCustomMap
+```
+
+## Per-Account Switch Player Profiles
+
+NSP Control NCAs set `StartupUserAccount=1` so Horizon prompts for a Nintendo/local Switch profile on launch. On first launch for each account, OpenBLOPS-NX automatically creates an isolated FAT32-sanitized folder at `sdmc:/switch/OpenBLOPS-NX/players/<AccountName>/` (`src/nx/nx_profile.cpp`):
+
+- Isolates `config.cfg`, per-mod profile configs, Animated Camos toggles, and ZMSaver save slots per Switch user.
+- Follows the same event-driven discovery rule (FS init/start/restart and mod load/unload), and intentionally does **not** rescan player profiles when opening the **MODS** popup.
+
+## Atmosphère `subsdk` Engine Mods (Animated Camos & ZMSaver)
+
+Engine-level mods are built as loadable Atmosphère `subsdk` NSOs (`src/nx/nx_mod_loader.cpp`, `tools/nx/subsdk/`) rather than hardcoding them into the base executable:
+
+- **[AnimatedCamos-NSO](AnimatedCamos-NSO/README.md)** (`subsdk0`, SP & MP)
+- **[ZMSaver-NSO](ZMSaver-NSO/README.md)** (`subsdk1`, SP)
+
+**Critical rules:**
+- **Exact Build ID Enforcement:** Every `subsdk` embeds a `T5NXMOD1` header with the exact 20-byte SHA-1 Build ID of its target `main.nso`. Mismatched subsdks are safely rejected at startup without crashing.
+- **Simultaneous Compatibility:** `subsdk0` (Animated Camos) and `subsdk1` (ZMSaver) can be loaded at the same time with zero hook, UI, or config conflicts.
+- **Mod-Launcher Interop:** ZMSaver is **always disabled** whenever any mod is loaded from the **MODS** popup. Animated Camos is **disabled** whenever any custom map, overhaul, texture-modifying, or custom-weapon mod is loaded, and remains enabled only for unmodded play or pure UI/stock-tweak mods (`src/nx/nx_mod_interop.cpp`).
+- **One-Command Subsdk Rebuild / Re-stamp:** Whenever you build new SP/MP NSOs, rebuild and verify all 3 subsdks with:
+
+```sh
+bash tools/nx/subsdk/build-all-subsdks.sh          # full compile + verify
+bash tools/nx/subsdk/build-all-subsdks.sh --restamp # fast Build-ID re-stamp from cached objects
 ```
 
 ## Settings
@@ -120,9 +249,22 @@ sh tools/nx/build-sarek.sh
 ```
 
 It builds the native DXVK once (`build-nx/NX-build/renderer`), then the two
-executables into `build-nx/NX-build/`. The matching ELFs, which crash reports
-are resolved against, stay in `build-nx/NX-build/sp/KisakBlack.elf` and
-`build-nx/NX-build/mp/KisakBlack.elf`; keep them with the NROs they belong to.
+executables into `build-nx/NX-build/`. In addition to the `.nro` files,
+`cmake/switch.cmake` exports the dynamic symbol table (`tools/nx/subsdk/main_exports.list`)
+and emits Horizon `.nso` binaries plus `.buildid` files alongside them for NSP
+packing and `subsdk` targeting. The matching ELFs, which crash reports and
+subsdk relocations are resolved against, stay in
+`build-nx/NX-build/sp/KisakBlack.elf` and `build-nx/NX-build/mp/KisakBlack.elf`;
+keep them with the NROs/NSOs they belong to.
+
+Host subsystem regression tests (OPLZ VFS, per-account profile sanitization,
+Mod-Launcher interop, `T5NXMOD1` header validation, KBZZ round-trip/checksum
+verification, `-CompressOverride` routing, and all 3 split-NSP layouts) can be
+run via:
+
+```sh
+python3 tools/nx/tests/test-nsp-subsystems.py
+```
 
 The NRO names and NACP (title, author, version) are in `cmake/switch.cmake`.
 Both NROs use libnx's default icon.

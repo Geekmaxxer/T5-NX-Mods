@@ -38,8 +38,13 @@
 #include <arm_neon.h>
 #endif
 
+extern "C" uint32_t nxGetAppCoreMask(void);
+
 #include <switch.h>
 #include <binklib/bink_audio.h>
+#ifdef KISAK_SP
+#include "nx_mod_hooks.h"
+#endif
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -795,6 +800,10 @@ void mixerThread(void *)
         if (R_FAILED(audoutWaitPlayFinish(&released, &count, 100000000ull)) || !released)
             continue;
         mixInto((int16_t *)released->buffer);
+#ifdef KISAK_SP
+        if ( NX_Mod_ZmsActive() && g_nxModHost.zms.isAudioMuted && g_nxModHost.zms.isAudioMuted() )
+            memset(released->buffer, 0, NX_OUT_BYTES);
+#endif
         released->data_size = NX_OUT_BYTES;
         if (R_SUCCEEDED(audoutAppendAudioOutBuffer(released)))
             s_outputSubmitted += NX_MIX_FRAMES;
@@ -830,7 +839,10 @@ bool startOutput()
         return false;
     }
 #ifndef KISAK_NX2
-    svcSetThreadCoreMask(s_thread.handle, 2, 0x7);
+    {
+        const u32 cmask = nxGetAppCoreMask();
+        svcSetThreadCoreMask(s_thread.handle, 31 - __builtin_clz(cmask), cmask);
+    }
 #endif
     if (R_FAILED(threadStart(&s_thread))) {
         threadClose(&s_thread);

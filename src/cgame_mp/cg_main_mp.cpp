@@ -1,4 +1,7 @@
 #include "cg_main_mp.h"
+#ifdef KISAK_NX
+#include <nx/nx_mod_hooks.h>
+#endif
 #ifdef KISAK_SP
 #include "cg_animscripted_mp.h"
 #include <qcommon/common.h>
@@ -490,7 +493,12 @@ void __cdecl CG_SetupSplitscreenDvars()
     Dvar_SetFloat((dvar_s *)cg_hudGrenadePointerHeight, 12.0);
     Dvar_SetFloat((dvar_s *)cg_hudGrenadePointerWidth, 25.0);
     Dvar_SetVec2((dvar_s *)cg_hudGrenadePointerPivot, (12.0), (27.0));
+#ifdef KISAK_NX
+    if ( !NX_Mod_AcFovEnabled() )
+        Dvar_SetFloat((dvar_s *)cg_fovScale, 1.0);
+#else
     Dvar_SetFloat((dvar_s *)cg_fovScale, 1.0);
+#endif
 }
 
 #include <cgame/cg_draw_names.h>
@@ -566,6 +574,14 @@ void __cdecl CG_RegisterDvars()
                                                     1u,
                                                     "Time in milliseconds for the seat hint to fade");
     cg_fov = _Dvar_RegisterFloat("cg_fov", 65.0, 1.0, 160.0, 0x80u, "The field of view angle in degrees");
+#ifdef KISAK_NX
+    if ( g_nxModHost.ac.registered )
+    {
+        cg_fov_default = _Dvar_RegisterFloat("cg_fov_default", 65.0f, 55.0f, 130.0f, 1u,
+                                             "User default field of view angle in degrees");
+    }
+    else
+#endif
     cg_fov_default = _Dvar_RegisterFloat(
                                          "cg_fov_default",
                                          65.0,
@@ -580,6 +596,11 @@ void __cdecl CG_RegisterDvars()
                                                                  160.0,
                                                                  1u,
                                                                  "User default 3rd person field of view angle in degrees");
+#ifdef KISAK_NX
+    if ( g_nxModHost.ac.registered )
+        cg_fovScale = _Dvar_RegisterFloat("cg_fovScale", 1.0f, 0.8f, 2.0f, 1u, "Scale applied to the field of view");
+    else
+#endif
     cg_fovScale = _Dvar_RegisterFloat("cg_fovScale", 1.0, 0.2, 2.0, 0x80u, "Scale applied to the field of view");
     cg_fovMin = _Dvar_RegisterFloat("cg_fovMin", 10.0, 1.0, 160.0, 0x80u, "The minimum possible field of view");
     cg_fovExtraCam = _Dvar_RegisterFloat(
@@ -3023,6 +3044,10 @@ void __cdecl CGScr_LoadClientScriptsAndAnims()
     CScr_SetClientScripts(&functions);
     if ( functions.maxSize != functions.count )
         Com_Error(ERR_DROP, "Script function count mismatch");
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if ( NX_Mod_ZmsActive() && g_nxModHost.zms.cacheRadioFields )
+        g_nxModHost.zms.cacheRadioFields();
+#endif
     Scr_EndLoadScripts(SCRIPTINSTANCE_CLIENT);
     Scr_EndLoadAnimTrees(SCRIPTINSTANCE_CLIENT);
 }

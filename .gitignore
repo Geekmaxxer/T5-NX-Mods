@@ -515,3 +515,13 @@ OpenBLOPS-PC-NX-Handoff.txt
 
 # Private build settings (the directory server address)
 /openblops.local.cmake
+
+# Compressed NSP packer binaries, build outputs, and Switch keys (never commit)
+/tools/nx/nsppack/nsppack.exe
+/tools/nx/nsppack/nsppack
+/tools/ffconv/build/
+*.nsp
+*.nso
+*.nro
+*.buildid
+prod.keys

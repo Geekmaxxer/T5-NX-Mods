@@ -12,6 +12,9 @@
 #ifdef KISAK_SP
 #include <qcommon/common.h>
 #include "cg_view_mp.h"
+#ifdef KISAK_NX
+#include <nx/nx_mod_hooks.h>
+#endif
 #endif
 #include <cgame/cg_scr_main.h>
 #include <bgame/bg_dog.h>
@@ -507,6 +510,12 @@ void __cdecl CG_ResetActorEntity(int localClientNum, cg_s *cgameGlob, centity_s 
     cent->animCommandTime = 0;
     ai->cachedLookAtEntNum = ENTITYNUM_NONE;
     CG_InitializeEntityAnimCommandTime_SP(localClientNum, cent->nextState.number);
+#ifdef KISAK_NX
+    if ( NX_Mod_ZmsActive() && g_nxModHost.zms.ensureClientActorPosed )
+        g_nxModHost.zms.ensureClientActorPosed(
+            cent->nextState.number,
+            Com_GetClientDObj(cent->nextState.number, localClientNum));
+#endif
 }
 #else
 void __cdecl CG_ResetActorEntity(int localClientNum, cg_s *cgameGlob, centity_s *cent)
@@ -876,8 +885,15 @@ void __cdecl CG_Actor(int localClientNum, centity_s *cent)
 #ifdef KISAK_SP
             if (ai_water_trails->current.enabled)
                 CG_DrawWaterTrail(localClientNum, cent, (s1->lerp.eFlags & 0x400000u) == 0);
+#ifdef KISAK_NX
+            if ( s1->eType == ET_ACTOR
+                && !(NX_Mod_ZmsActive() && g_nxModHost.zms.freezesClientEntity
+                     && g_nxModHost.zms.freezesClientEntity(s1->number)) )
+                CG_DoFootsteps(localClientNum, cent);
+#else
             if (s1->eType == ET_ACTOR)
                 CG_DoFootsteps(localClientNum, cent);
+#endif
 #else
             CG_DoFootsteps(localClientNum, cent);
 #endif

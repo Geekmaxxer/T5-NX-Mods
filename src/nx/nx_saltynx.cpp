@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstring>
 
+extern "C" u32 nxGetAppCoreMask(void);
+
 namespace
 {
 constexpr u32 kFpsMagic = 0x465053;
@@ -225,7 +227,7 @@ void publish(bool running)
 
 void publisherMain(void *)
 {
-    svcSetThreadCoreMask(CUR_THREAD_HANDLE, -1, 0x7);
+    svcSetThreadCoreMask(CUR_THREAD_HANDLE, -1, nxGetAppCoreMask());
     Result waitResult;
     do
     {

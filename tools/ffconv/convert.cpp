@@ -526,6 +526,7 @@ static void tMaterialTechniqueSet(Reader &r, Prelink &z, Prelink::Loc obj) {
 // the fixed block, then the name, then walks that pointer.
 
 enum { AT_IMAGE = 8, SZ_IMAGE = 72 };
+enum { IMG_CATEGORY_UNKNOWN = 0, IMG_CATEGORY_LOAD_FROM_FILE = 3 };
 
 // GfxImageLoadDef: {u8 levelCount; u8 flags; pad2; int format; int
 // resourceSize; u8 data[]}. No pointers, so the header keeps its x86 shape --
@@ -583,12 +584,24 @@ static void tGfxImage(Reader &r, Prelink &z, Prelink::Loc obj) {
     putXStringFromTag(r, z, obj, 56, nameTag);
 
     // Load_GfxTextureLoad: -1 and -2 both mean the load def follows inline.
+    Prelink::Loc def = Prelink::none();
     if (texTag == TAG_INLINE || texTag == TAG_ALIAS) {
         uint32_t slot = (texTag == TAG_ALIAS) ? insertPointerSlot() : 0;
-        Prelink::Loc def = tGfxImageLoadDef(r, z, obj);
+        def = tGfxImageLoadDef(r, z, obj);
         if (texTag == TAG_ALIAS) g_aliasMap[slot] = def;
     } else if (texTag != TAG_NULL) {
-        putAssetHandleRef(z, obj, 0, texTag);
+        def = putAssetHandleRef(z, obj, 0, texTag);
+    }
+
+    // A named, dimensioned image with an empty load definition has no
+    // embedded pixels or D3D format. OpenAssetTools can emit these external
+    // placeholders with category UNKNOWN. Use the IWI loader for them so it
+    // reads the format from the file in the IWD.
+    if (mid[2] == IMG_CATEGORY_UNKNOWN && nameTag != TAG_NULL && def.valid()
+        && (dims[0] || dims[1]) && (dims[2] || dims[3]) && (dims[4] || dims[5])) {
+        static constexpr uint8_t emptyLoadDef[12] = {};
+        if (!memcmp(z.at(def), emptyLoadDef, sizeof(emptyLoadDef)))
+            z.at(obj)[10] = IMG_CATEGORY_LOAD_FROM_FILE;
     }
 }
 

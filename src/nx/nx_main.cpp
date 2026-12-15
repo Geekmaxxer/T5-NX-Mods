@@ -6,6 +6,10 @@
 #include "nx_update.h"
 #include "nx_load_boost.h"
 #include "nx_display.h"
+#include "nx_vfs.h"
+#include "nx_profile.h"
+#include "nx_mod_loader.h"
+#include "nx_mod_interop.h"
 #include <database/db_kbz.h>
 #include <binklib/bink_audio.h>
 #include "nx_saltynx.h"
@@ -29,6 +33,7 @@
 
 extern "C" void nx_wincompat_init_main_thread(void);
 extern "C" void nx_set_command_line(const char *cmdline);
+extern "C" u32 nxGetAppCoreMask(void);
 
 #ifndef KISAK_NX2
 extern "C"
@@ -164,6 +169,8 @@ static void nxAppendPlayerName(char *cmdline, size_t size)
 {
     char nickname[64], name[32];
     nxSwitchUserNickname(nickname, sizeof(nickname));
+    NX_ProfileSetAccount(nickname, s_accountUid.uid[0], s_accountUid.uid[1]);
+    NX_ProfileEnsureInitialized(NX_PROFILE_TRIGGER_FS_INIT);
     nxCleanPlayerName(nickname, name);
     if (name[0]) {
         printf("[nx] player name: %s (the Switch user)\n", name);
@@ -518,7 +525,10 @@ extern "C" void NX_QueueConfigWrite(const char *ospath, const char *data, size_t
     if (!s_cfgStarted && !s_cfgStopped) {
         if (R_SUCCEEDED(threadCreate(&s_cfgThread, nxConfigThread, nullptr, nullptr, 0x10000, 0x3B, -2))) {
 #ifndef KISAK_NX2
-            svcSetThreadCoreMask(s_cfgThread.handle, 2, 0x7);
+            {
+                const u32 cmask = nxGetAppCoreMask();
+                svcSetThreadCoreMask(s_cfgThread.handle, 31 - __builtin_clz(cmask), cmask);
+            }
 #endif
             if (R_SUCCEEDED(threadStart(&s_cfgThread))) {
                 s_cfgStarted = true;
@@ -626,7 +636,10 @@ static void nxSetupLogging(void)
         return;
     }
 #ifndef KISAK_NX2
-    svcSetThreadCoreMask(s_logThread.handle, 2, 0x7);
+    {
+        const u32 cmask = nxGetAppCoreMask();
+        svcSetThreadCoreMask(s_logThread.handle, 31 - __builtin_clz(cmask), cmask);
+    }
 #endif
     if (R_FAILED(threadStart(&s_logThread))) {
         threadClose(&s_logThread);
@@ -896,6 +909,11 @@ extern "C" bool NX_ChainLoadSibling(const char *nroName)
     // this one exits).
     const AppletType appletType = appletGetAppletType();
     if (appletType == AppletType_Application || appletType == AppletType_SystemApplication) {
+        Result directRc = appletRequestLaunchApplication(NX_SIBLING_TITLE_ID, nullptr);
+        printf("[nx] launch sibling NSP title %016llx after exit (rc 0x%x)\n",
+               (unsigned long long)NX_SIBLING_TITLE_ID, directRc);
+        if (R_SUCCEEDED(directRc))
+            return true;
         char title[64];
         snprintf(title, sizeof(title), "%s", nroName);
         if (char *dot = strrchr(title, '.'))
@@ -1297,6 +1315,9 @@ int main(int argc, char **argv)
     chdir(NX_GAME_DIR);
 
     nxSetupLogging();
+    NX_VfsInit();
+    atexit(NX_VfsShutdown);
+    NX_ModLoader_Init();
     // Files an update could not replace while they were in use (nx_update.h).
     NX_UpdateApplyPending();
     nxStallStart();
@@ -1321,6 +1342,10 @@ int main(int argc, char **argv)
     printf("nro: %s (chain-load %s)\n", s_nroPath[0] ? s_nroPath : "<no argv[0]>",
            envHasNextLoad() ? "supported" : "not supported by this loader");
     printf("build: " __DATE__ " " __TIME__ "\n");
+    {
+        const u32 cmask = nxGetAppCoreMask();
+        printf("[nx-cpu] Process core mask=0x%x (%d cores)\n", cmask, __builtin_popcount(cmask));
+    }
     nxReportMemory();
 
     // "allowdupe" (must be a prefix) skips the duplicate-instance semaphore

@@ -7,6 +7,9 @@
 #ifdef KISAK_SP
 #include <game_mp/g_anim_commands_sp.h>
 #include <game_mp/g_checkpoint_sp.h>
+#ifdef KISAK_NX
+#include <nx/nx_mod_hooks.h>
+#endif
 #include <clientscript/cscr_animtree.h>
 #include <clientscript/cscr_compiler.h>
 #endif
@@ -93,6 +96,10 @@ static std::atomic<bool> g_zombiesEndGameRequested;
 static std::atomic<bool> g_zombiesEndGameSent;
 bool G_RequestZombiesEndGame_SP()
 {
+#ifdef KISAK_NX
+    if ( NX_Mod_AcIsZombiesIntermission() )
+        return false;
+#endif
     if (g_zombiesEndGameSent.load() || g_zombiesEndGameRequested.exchange(true))
         return false;   // a second Quit while it ends: disconnect as usual
     return true;
@@ -106,7 +113,15 @@ static void G_ZombiesEndGameFrame_SP()
 {
     if (!g_zombiesEndGameRequested.exchange(false))
         return;
+#ifdef KISAK_NX
+    if ( NX_Mod_AcIsZombiesIntermission() )
+        return;
+#endif
     g_zombiesEndGameSent.store(true);
+#ifdef KISAK_NX
+    if ( NX_Mod_ZmsActive() && g_nxModHost.zms.onBeforeHostQuit )
+        g_nxModHost.zms.onBeforeHostQuit();
+#endif
     const unsigned int name = SL_GetString((char *)"end_game", 0, SCRIPTINSTANCE_SERVER);
     Com_Printf(15, "Zombies: host quit, ending the game for every player\n");
     Scr_NotifyLevel(SCRIPTINSTANCE_SERVER, name);
@@ -899,6 +914,11 @@ void __cdecl    G_InitGame(int levelTime, int randomSeed, int restart, int regis
     // change-level sidecar at the same lifecycle boundary.
     GScr_ResetChangeLevel_SP();
     G_CheckpointInit_SP();
+#ifdef KISAK_NX
+    if ( NX_Mod_ZmsActive() && g_nxModHost.zms.onInitGame )
+        g_nxModHost.zms.onInitGame();
+    NX_Mod_AcResetZombiesIntermission();
+#endif
     g_zombiesEndGameRequested.store(false);
     g_zombiesEndGameSent.store(false);
 #endif
@@ -3168,6 +3188,11 @@ void __cdecl DebugDumpAnims()
 
 void __cdecl G_XAnimUpdateEnt(gentity_s *ent)
 {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if ( ent && ent->r.inuse && ent->actor && NX_Mod_ZmsActive()
+        && g_nxModHost.zms.holdsActor && g_nxModHost.zms.holdsActor(ent) )
+        return;
+#endif
     if ( ent->r.inuse )
     {
         if ( (ent->flags & FL_NO_AUTO_ANIM_UPDATE) == 0 )
@@ -4081,6 +4106,10 @@ void    G_RunFrame(int levelTime)
     G_LogCubaProgress_SP();
     G_ZombiesEndGameFrame_SP();
     G_CheckpointFrame_SP();
+#ifdef KISAK_NX
+    if ( NX_Mod_ZmsActive() && g_nxModHost.zms.onFrame )
+        g_nxModHost.zms.onFrame(false);
+#endif
 #endif
 }
 

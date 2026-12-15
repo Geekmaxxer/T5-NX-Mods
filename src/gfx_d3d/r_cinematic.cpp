@@ -1,4 +1,7 @@
 #include "r_cinematic.h"
+#ifdef KISAK_NX
+#include <nx/nx_vfs.h>
+#endif
 #ifdef KISAK_BINK_FFMPEG
 #include <binklib/bink_ffmpeg.h>
 #include <sound/snd_dvar.h>
@@ -1644,6 +1647,23 @@ bool __cdecl R_Cinematic_BinkOpen(const char *filename, char playbackFlags, char
     else
     {
         const char *fsGame = Dvar_GetString("fs_game");
+#ifdef KISAK_NX
+        auto addResolved = [&](const char *rel) {
+            if ( pathCount >= 6 ) return;
+            char resolved[256];
+            if ( NX_VfsResolveReadPath(rel, resolved, sizeof(resolved)) )
+                _snprintf(filepath[pathCount++], 0x100u, "%s", resolved);
+        };
+        if ( fsGame && *fsGame )
+        {
+            addResolved(va("%s/video/%s.bik", fsGame, filename));
+            addResolved(va("%s/main/video/%s.bik", fsGame, filename));
+        }
+        addResolved(va("main/video/%s.bik", filename));
+        addResolved(va("raw/video/%s.bik", filename));
+        if ( pathCount == 0 )
+            _snprintf(filepath[pathCount++], 0x100u, "%s\\main\\video\\%s.%s", cwd, filename, "bik");
+#else
         if ( fsGame && *fsGame )
         {
             const char *homePath = Dvar_GetString("fs_homepath");
@@ -1662,6 +1682,7 @@ bool __cdecl R_Cinematic_BinkOpen(const char *filename, char playbackFlags, char
         _snprintf(filepath[pathCount++], 0x100u, "%s\\main\\video\\%s.%s", cwd, filename, "bik");
         if ( pathCount < 6 )
             _snprintf(filepath[pathCount++], 0x100u, "%s\\raw\\video\\%s.%s", cwd, filename, "bik");
+#endif
     }
     for ( int i = 0; i < pathCount; ++i )
     {

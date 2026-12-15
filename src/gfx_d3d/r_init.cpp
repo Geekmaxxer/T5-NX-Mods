@@ -1,4 +1,7 @@
 #include "r_init.h"
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <nx/nx_mod_hooks.h>
+#endif
 #ifdef KISAK_NX2
 #include <nx/nx_display.h>
 #endif
@@ -215,6 +218,10 @@ void __cdecl R_ReleaseForShutdownOrReset()
         } while (alwaysfails);
     }
 
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if ( g_nxModHost.zms.registered && g_nxModHost.zms.onReleaseGraphics )
+        g_nxModHost.zms.onReleaseGraphics();
+#endif
     R_ShutdownRenderTargets();
     R_ShutdownModelLightingImage();
     R_ShutdownStaticModelCache();

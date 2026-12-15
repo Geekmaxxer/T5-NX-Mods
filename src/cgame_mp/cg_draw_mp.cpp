@@ -31,6 +31,9 @@
 #include <bgame/bg_fire.h>
 #include <flame/flame_class_stream.h>
 #include <cgame/cg_local.h>
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <nx/nx_mod_hooks.h>
+#endif
 #ifdef KISAK_SP
 #include <bit>
 #include <bgame/bg_perks.h>
@@ -353,6 +356,10 @@ bool __cdecl CG_AreAllPlayerNamesVisible()
 void __cdecl CG_Draw2D(int localClientNum)
 {
     CG_Draw2DInternal(localClientNum);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if ( !localClientNum && NX_Mod_ZmsActive() && g_nxModHost.zms.onDrawHud )
+        g_nxModHost.zms.onDrawHud(localClientNum);
+#endif
 }
 
 #ifdef KISAK_SP

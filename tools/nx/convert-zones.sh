@@ -13,17 +13,48 @@
 root=$(cd "$(dirname "$0")/../.." && pwd)
 GAME=${GAME:?set GAME to the Black Ops install}
 TOOLS=$root/tools/ffconv
+if [ -x "$TOOLS/build/convert.exe" ]; then
+    TOOLS_BIN="$TOOLS/build"
+else
+    TOOLS_BIN="$TOOLS"
+fi
+KBZZ_LEVEL=${KBZZ_LEVEL:-9}
 OUT="$GAME/kbz"
 mkdir -p "$OUT"
 LOG=$OUT/convert.log
 : > "$LOG"
+
+pack_kbzz_zone() {
+    kbz_path=$1
+    if [ -n "$NO_KBZZ" ]; then
+        return 0
+    fi
+    if [ -x "$TOOLS_BIN/kbzpack.exe" ]; then
+        tmp_kbzz="${kbz_path}.kbzz.part"
+        if "$TOOLS_BIN/kbzpack.exe" -l "$KBZZ_LEVEL" "$kbz_path" "$tmp_kbzz" >> "$LOG" 2>&1; then
+            orig_sz=$(stat -c %s "$kbz_path")
+            new_sz=$(stat -c %s "$tmp_kbzz")
+            if [ "$new_sz" -lt "$orig_sz" ]; then
+                mv -f "$tmp_kbzz" "$kbz_path"
+            else
+                rm -f "$tmp_kbzz"
+            fi
+        else
+            rm -f "$tmp_kbzz"
+        fi
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 "$root/tools/nx/pack-nsp.py" --compress-override --in "$kbz_path" --out "$kbz_path" --kbz-zstd-level "$KBZZ_LEVEL" >> "$LOG" 2>&1 || true
+    fi
+}
+
 convert_zone() {
     z=$1
     name=$(basename "$z")
     kbz="$OUT/$name.kbz"
     echo "===== $name" >> "$LOG"
-    if "$TOOLS/convert.exe" "$GAME/zone/$z.ff" "$kbz" >> "$LOG" 2>&1; then
-        if "$TOOLS/kbzdump.exe" "$kbz" >> "$LOG" 2>&1; then
+    if "$TOOLS_BIN/convert.exe" "$GAME/zone/$z.ff" "$kbz" >> "$LOG" 2>&1; then
+        if "$TOOLS_BIN/kbzdump.exe" "$kbz" >> "$LOG" 2>&1; then
+            pack_kbzz_zone "$kbz"
             printf '%-22s OK        %s bytes\n' "$name" "$(stat -c %s "$kbz")"
         else
             printf '%-22s CONVERTED, kbzdump FAILED\n' "$name"
@@ -114,3 +145,24 @@ fi
 for z in $zones; do
     convert_zone "$z"
 done
+
+# Auto-discover and convert any PC mods under <game>/mods/<modName>/**/*.ff -> .kbz
+if [ -d "$GAME/mods" ]; then
+    echo "===== Scanning $GAME/mods for mod fastfiles" >> "$LOG"
+    find "$GAME/mods" -type f -iname "*.ff" | sort | while IFS= read -r ff; do
+        kbz="${ff%.*}.kbz"
+        rel="${ff#"$GAME"/}"
+        echo "===== $rel" >> "$LOG"
+        if "$TOOLS_BIN/convert.exe" "$ff" "$kbz" >> "$LOG" 2>&1; then
+            if "$TOOLS_BIN/kbzdump.exe" "$kbz" >> "$LOG" 2>&1; then
+                pack_kbzz_zone "$kbz"
+                printf '%-36s OK        %s bytes\n' "$rel" "$(stat -c %s "$kbz")"
+            else
+                printf '%-36s CONVERTED, kbzdump FAILED\n' "$rel"
+            fi
+        else
+            printf '%-36s CONVERT FAILED (exit %s)\n' "$rel" "$?"
+            rm -f "$kbz"
+        fi
+    done
+fi

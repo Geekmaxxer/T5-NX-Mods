@@ -122,7 +122,11 @@ void __cdecl G_SetAngle(gentity_s *ent, const float *angle);
 void __cdecl G_SetConstString(unsigned __int16 *to, char *from);
 const char *__cdecl G_GetEntityTypeName(const gentity_s *ent);
 void __cdecl G_srand(unsigned int seed);
+unsigned int G_GetRandomSeed();
 int __cdecl G_rand();
+#ifdef KISAK_SP
+bool G_HasEntitySlots_SP(unsigned count);
+#endif
 double __cdecl G_flrand(float min, float max);
 int __cdecl G_irand(int min, int max);
 float __cdecl G_random();

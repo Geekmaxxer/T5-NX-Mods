@@ -144,6 +144,7 @@ void FS_BuildOSPath(const char* base, const char* game, const char* qpath, char*
 }
 void NX_FlushConfigWrites() { }
 void NX_ResetConfigWriteCache() { }
+const char* NX_GetPlayersDir() { return "players"; }
 void NX_QueueConfigWrite(const char*, const char* data, size_t size) {
  assert(mainThread && "config writes must not run on the script/server thread");
  FILE* out = fopen(configPath.c_str(), "wb");

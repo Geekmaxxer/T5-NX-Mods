@@ -196,8 +196,10 @@ int __cdecl CG_PlaySoundWithHandle(
                 int fadeMs,
                 bool doNotify,
                 float volume,
-                unsigned int id)
+                unsigned int id,
+                int timeshiftMs)
 {
+    (void)timeshiftMs;
     SndEntHandle entHandle; // [esp+2Ch] [ebp-24h]
     float midpoint_4; // [esp+34h] [ebp-1Ch]
     float midpoint_8; // [esp+38h] [ebp-18h]

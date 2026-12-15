@@ -22,6 +22,7 @@
 #include <gfx_d3d/r_draw_cmdbuf.h>
 #ifdef KISAK_NX
 #include <nx/nx_script_timeout.h>
+#include <nx/nx_mod_hooks.h>
 #endif
 
 #undef GetObject
@@ -1019,19 +1020,18 @@ void __cdecl Scr_NotifyNum_Internal(
     SL_CheckExists(inst, stringValue);
 }
 
-void __cdecl Scr_NotifyLevel(scriptInstance_t inst, unsigned int stringValue)
+void __cdecl Scr_NotifyLevel(scriptInstance_t inst, unsigned int stringValue, unsigned int paramcount)
 {
-    // Scr_NotifyNum_Internal with the level object and no parameters.
     const unsigned int id = gScrVarPub[inst].levelId;
-    if (!id || !gScrVarPub[inst].timeArrayId)
+    if (!id || !gScrVarPub[inst].timeArrayId || paramcount > gScrVmPub[inst].inparamcount)
         return;
     SL_CheckExists(inst, stringValue);
     const char *varUsagePos = gScrVarPub[inst].varUsagePos;
     if (!varUsagePos)
         gScrVarPub[inst].varUsagePos = "<script notify variable>";
     Scr_ClearOutParams(inst);
-    VariableValue *startTop = gScrVmPub[inst].top;
-    const unsigned int inparamcount = gScrVmPub[inst].inparamcount;
+    VariableValue *startTop = gScrVmPub[inst].top - paramcount;
+    const unsigned int inparamcount = gScrVmPub[inst].inparamcount - paramcount;
     const int type = startTop->type;
     startTop->type = 8;
     gScrVmPub[inst].inparamcount = 0;
@@ -1079,6 +1079,76 @@ void __cdecl VM_Notify(
     unsigned int selfId; // [esp+94h] [ebp-8h]
     unsigned int notifyListEntry; // [esp+98h] [ebp-4h]
 
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if (inst == SCRIPTINSTANCE_SERVER && zombiemode && zombiemode->current.enabled)
+    {
+        struct NotifyIds {
+            unsigned levelId = 0;
+            unsigned end_game = 0, trigger = 0, reel_set = 0, exploding = 0, trap_piece_returned = 0;
+            unsigned zipDone = 0, bonfire_on = 0, bonfire_off = 0, moon_reveal = 0;
+            unsigned begin_spawning = 0, between_round_over = 0, start_of_round = 0, end_of_round = 0;
+            unsigned power_on = 0, junk_purchased = 0, left_switch_pulled = 0, right_switch_pulled = 0;
+            unsigned spawn_zombies = 0, door_opened = 0;
+        };
+        static NotifyIds ids;
+        const unsigned curLevel = gScrVarPub[inst].levelId;
+        if (curLevel && ids.levelId != curLevel)
+        {
+            ids.levelId = curLevel;
+            ids.end_game = SL_FindString("end_game", inst);
+            ids.trigger = SL_FindString("trigger", inst);
+            ids.reel_set = SL_FindString("reel_set", inst);
+            ids.exploding = SL_FindString("exploding", inst);
+            ids.trap_piece_returned = SL_FindString("trap_piece_returned", inst);
+            ids.zipDone = SL_FindString("zipDone", inst);
+            ids.bonfire_on = SL_FindString("powerup bonfire sale", inst);
+            ids.bonfire_off = SL_FindString("bonfire_sale_off", inst);
+            ids.moon_reveal = SL_FindString("moon_sidequest_reveal_achieved", inst);
+            ids.begin_spawning = SL_FindString("begin_spawning", inst);
+            ids.between_round_over = SL_FindString("between_round_over", inst);
+            ids.start_of_round = SL_FindString("start_of_round", inst);
+            ids.end_of_round = SL_FindString("end_of_round", inst);
+            ids.power_on = SL_FindString("power_on", inst);
+            ids.junk_purchased = SL_FindString("junk purchased", inst);
+            ids.left_switch_pulled = SL_FindString("left_switch_pulled", inst);
+            ids.right_switch_pulled = SL_FindString("right_switch_pulled", inst);
+            ids.spawn_zombies = SL_FindString("spawn_zombies", inst);
+            ids.door_opened = SL_FindString("door_opened", inst);
+        }
+        if (notifyListOwnerId == curLevel && stringValue == ids.end_game)
+            NX_Mod_AcMarkZombiesIntermission();
+        if (NX_Mod_ZmsActive())
+        {
+            if (stringValue == ids.trigger && g_nxModHost.zms.waterfallHoldsTrigger
+                && g_nxModHost.zms.waterfallHoldsTrigger(notifyListOwnerId))
+                return;
+            if ((stringValue == ids.trigger || stringValue == ids.reel_set || stringValue == ids.exploding
+                || stringValue == ids.trap_piece_returned || stringValue == ids.zipDone
+                || stringValue == ids.bonfire_on || stringValue == ids.bonfire_off
+                || stringValue == ids.moon_reveal) && g_nxModHost.zms.observeNotify)
+                g_nxModHost.zms.observeNotify(notifyListOwnerId, stringValue);
+            if (notifyListOwnerId == curLevel)
+            {
+                if ((stringValue == ids.begin_spawning || stringValue == ids.between_round_over)
+                    && g_nxModHost.zms.notifyBeforeFirstWave)
+                    g_nxModHost.zms.notifyBeforeFirstWave();
+                else if (stringValue == ids.start_of_round && g_nxModHost.zms.notifyRoundStart)
+                    g_nxModHost.zms.notifyRoundStart();
+                else if (stringValue == ids.end_of_round && g_nxModHost.zms.notifyRoundEnd)
+                    g_nxModHost.zms.notifyRoundEnd();
+                else if ((stringValue == ids.power_on || stringValue == ids.junk_purchased
+                    || stringValue == ids.left_switch_pulled || stringValue == ids.right_switch_pulled)
+                    && g_nxModHost.zms.notifyWorldChanged)
+                    g_nxModHost.zms.notifyWorldChanged();
+                else if (stringValue == ids.spawn_zombies && g_nxModHost.zms.holdSpawnSignal
+                    && g_nxModHost.zms.holdSpawnSignal())
+                    return;
+            }
+            else if (stringValue == ids.door_opened && g_nxModHost.zms.notifyWorldChanged)
+                g_nxModHost.zms.notifyWorldChanged();
+        }
+    }
+#endif
     if (inst == SCRIPTINSTANCE_SERVER && (stringValue == scr_const.death || stringValue == scr_const.disconnect))
         VM_Notify(SCRIPTINSTANCE_SERVER, notifyListOwnerId, scr_const.death_or_disconnect, top);
     notifyListId = FindVariable(inst, notifyListOwnerId, 0x17FFEu);
@@ -2279,19 +2349,130 @@ VariableStackBuffer *__cdecl VM_ArchiveStack(scriptInstance_t inst, function_sta
     return (VariableStackBuffer *)stackValue;
 }
 
-unsigned __int16 __cdecl Scr_ExecEntThreadNum(
+static unsigned Scr_NotifyWaiters(scriptInstance_t inst, unsigned owner, unsigned event)
+{
+    if (!owner || !event)
+        return 0;
+    constexpr unsigned objectNotifyList = 0x17FFE;
+    const auto id = FindVariable(inst, owner, objectNotifyList);
+    const auto list = id ? FindObject(inst, id) : 0;
+    const auto entry = list ? FindVariable(inst, list, event) : 0;
+    return entry ? FindObject(inst, entry) : 0;
+}
+
+bool Scr_HasNotifyWaiters(scriptInstance_t inst, unsigned int owner, unsigned int event)
+{
+    const auto waiters = Scr_NotifyWaiters(inst, owner, event);
+    return waiters && FindFirstSibling(inst, waiters);
+}
+
+#if defined(KISAK_NX) && defined(KISAK_SP)
+unsigned Scr_CountNotifyWaiters(scriptInstance_t inst, unsigned int owner, unsigned int event)
+{
+    const auto waiters = Scr_NotifyWaiters(inst, owner, event);
+    unsigned count = 0;
+    for (unsigned entry = waiters ? FindFirstSibling(inst, waiters) : 0; entry; entry = FindNextSibling(inst, entry))
+        ++count;
+    return count;
+}
+
+unsigned Scr_FindRootNotifyWaiter(scriptInstance_t inst, unsigned owner, unsigned event, unsigned self,
+    int functionStart, int functionEnd, bool allowNested, unsigned *matchCount)
+{
+    if (matchCount)
+        *matchCount = 0;
+    const auto *program = gScrVarPub[inst].programBuffer;
+    if (!program || !self || functionStart <= 0 || functionEnd <= functionStart)
+        return 0;
+    const auto waiters = Scr_NotifyWaiters(inst, owner, event);
+    const auto base = reinterpret_cast<std::uintptr_t>(program);
+    unsigned result = 0;
+    for (unsigned entry = waiters ? FindFirstSibling(inst, waiters) : 0; entry; entry = FindNextSibling(inst, entry))
+    {
+        if (GetValueType(inst, entry) != VAR_STACK)
+            continue;
+        const auto name = GetVariableName(inst, entry);
+        const auto *stack = GetVariableValueAddress(inst, entry)->u.stackValue;
+        if (!stack || name < 0x10000)
+            continue;
+        const auto root = name - 0x10000;
+        const char *resume = stack->pos;
+        if (stack->localId != root)
+        {
+            if (!allowNested || SCR_STACKBUF_HEADER + stack->size * SCR_STACKBUF_ENTRY > stack->bufLen
+                || GetStartLocalId(inst, stack->localId) != root)
+                continue;
+            resume = nullptr;
+            for (unsigned i = 0; i < stack->size; ++i)
+            {
+                const auto *ent = stack->buf + i * SCR_STACKBUF_ENTRY;
+                if (static_cast<unsigned char>(*ent) != VAR_CODEPOS)
+                    continue;
+                VariableUnion value;
+                std::memcpy(&value, ent + 1, sizeof(value));
+                resume = value.codePosValue;
+                break;
+            }
+        }
+        const auto pos = reinterpret_cast<std::uintptr_t>(resume);
+        if (pos < base + functionStart || pos >= base + functionEnd
+            || GetObjectType(inst, root) != VAR_NOTIFY_THREAD || Scr_GetSelf(inst, root) != self)
+            continue;
+        if (matchCount)
+            ++*matchCount;
+        else if (result)
+            return 0;
+        result = root;
+    }
+    return matchCount && *matchCount != 1 ? 0 : result;
+}
+
+bool Scr_MatchesNotifyWaitFrame(scriptInstance_t inst, unsigned owner, unsigned event, unsigned root,
+    int leafStart, int leafEnd, int callerStart, int callerEnd)
+{
+    const auto base = reinterpret_cast<std::uintptr_t>(gScrVarPub[inst].programBuffer);
+    if (!base || !owner || !event || !root || leafStart <= 0 || leafEnd <= leafStart
+        || callerStart <= 0 || callerEnd <= callerStart)
+        return false;
+    const auto waiters = Scr_NotifyWaiters(inst, owner, event);
+    const auto entry = waiters ? FindObjectVariable(inst, waiters, root) : 0;
+    if (!entry || GetValueType(inst, entry) != VAR_STACK)
+        return false;
+    const auto *stack = GetVariableValueAddress(inst, entry)->u.stackValue;
+    if (!stack || stack->localId == root || GetStartLocalId(inst, stack->localId) != root
+        || SCR_STACKBUF_HEADER + stack->size * SCR_STACKBUF_ENTRY > stack->bufLen)
+        return false;
+    const auto leaf = reinterpret_cast<std::uintptr_t>(stack->pos);
+    if (leaf < base + leafStart || leaf >= base + leafEnd)
+        return false;
+    for (unsigned i = stack->size; i > 0; --i)
+    {
+        const auto *value = stack->buf + (i - 1) * SCR_STACKBUF_ENTRY;
+        if (static_cast<unsigned char>(*value) != VAR_CODEPOS)
+            continue;
+        VariableUnion frame;
+        std::memcpy(&frame, value + 1, sizeof(frame));
+        const auto caller = reinterpret_cast<std::uintptr_t>(frame.codePosValue);
+        return caller >= base + callerStart && caller < base + callerEnd;
+    }
+    return false;
+}
+#endif
+
+static unsigned __int16 ExecBoundObjectThread(
     scriptInstance_t inst,
+    unsigned int objId,
+    bool resolveEntity,
     unsigned int entnum,
     unsigned int classnum,
+    unsigned __int16 localClientNum,
     int handle,
-    unsigned int paramcount,
-    unsigned __int16 localClientNum)
+    unsigned int paramcount)
 {
-    unsigned int v6; // eax
-    char *pos; // [esp+14h] [ebp-10h]
-    const char *varUsagePos; // [esp+18h] [ebp-Ch]
-    unsigned int objId; // [esp+1Ch] [ebp-8h]
-    unsigned int id; // [esp+20h] [ebp-4h]
+    unsigned int v6;
+    char *pos;
+    const char *varUsagePos;
+    unsigned int id;
 
     pos = (char *)&gScrVarPub[inst].programBuffer[handle];
     _mm_prefetch(pos, 1);
@@ -2337,7 +2518,8 @@ unsigned __int16 __cdecl Scr_ExecEntThreadNum(
     }
     varUsagePos = gScrVarPub[inst].varUsagePos;
     gScrVarPub[inst].varUsagePos = pos + 1;
-    objId = Scr_GetEntityId(inst, entnum, classnum, localClientNum);
+    if (resolveEntity)
+        objId = Scr_GetEntityId(inst, entnum, classnum, localClientNum);
     AddRefToObject(inst, objId);
     v6 = AllocThread(inst, objId);
     id = VM_Execute(inst, v6, pos, paramcount);
@@ -2360,6 +2542,28 @@ unsigned __int16 __cdecl Scr_ExecEntThreadNum(
         __debugbreak();
     }
     return id;
+}
+
+#if defined(KISAK_NX) && defined(KISAK_SP)
+unsigned __int16 __cdecl Scr_ExecObjectThread(
+    scriptInstance_t inst,
+    unsigned int objId,
+    int handle,
+    unsigned int paramcount)
+{
+    return ExecBoundObjectThread(inst, objId, false, 0, 0, 0, handle, paramcount);
+}
+#endif
+
+unsigned __int16 __cdecl Scr_ExecEntThreadNum(
+    scriptInstance_t inst,
+    unsigned int entnum,
+    unsigned int classnum,
+    int handle,
+    unsigned int paramcount,
+    unsigned __int16 localClientNum)
+{
+    return ExecBoundObjectThread(inst, 0, true, entnum, classnum, localClientNum, handle, paramcount);
 }
 
 void __cdecl Scr_AddExecThread(scriptInstance_t inst, int handle, unsigned int paramcount)
@@ -5589,6 +5793,16 @@ WAIT:
 
                 if ((unsigned int)waitTime < 0xFFFFFF)
                 {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                    const int originalWaitTime = waitTime;
+                    if (inst == SCRIPTINSTANCE_SERVER && NX_Mod_ZmsActive() && g_nxModHost.zms.adjustServerScriptWait)
+                        waitTime = g_nxModHost.zms.adjustServerScriptWait(localFs.localId, localFs.pos, waitTime);
+                    if (waitTime == -1)
+                    {
+                        --localFs.top;
+                        continue;
+                    }
+#endif
                     if (waitTime)
                         Scr_ResetTimeout(inst);
                     waitTime = (waitTime + gScrVarPub[inst].time) & 0xFFFFFF;
@@ -5599,6 +5813,16 @@ WAIT:
                     stackId = GetNewObjectVariable(inst, id, localFs.localId);
                     SetNewVariableValue(inst, stackId, &stackValue);
                     Scr_SetThreadWaitTime(inst, localFs.localId, waitTime);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                    if (NX_Mod_ZmsActive())
+                    {
+                        if (inst == SCRIPTINSTANCE_SERVER && g_nxModHost.zms.observeServerScriptWait)
+                            g_nxModHost.zms.observeServerScriptWait(localFs.localId, stackValue.u.stackValue->localId,
+                                stackValue.u.stackValue->pos, waitTime, originalWaitTime);
+                        else if (inst == SCRIPTINSTANCE_CLIENT && g_nxModHost.zms.observeClientScriptWait)
+                            g_nxModHost.zms.observeClientScriptWait(localFs.localId, stackValue.u.stackValue->pos, waitTime);
+                    }
+#endif
                     goto thread_end;
                 }
 
@@ -5621,6 +5845,11 @@ negWait:
                 stackId = GetNewObjectVariableReverse(inst, id, localFs.localId);
                 SetNewVariableValue(inst, stackId, &stackValue);
                 Scr_SetThreadWaitTime(inst, localFs.localId, gScrVarPub[inst].time);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                if (inst == SCRIPTINSTANCE_SERVER && NX_Mod_ZmsActive() && g_nxModHost.zms.observeServerScriptWait)
+                    g_nxModHost.zms.observeServerScriptWait(localFs.localId, stackValue.u.stackValue->localId,
+                        stackValue.u.stackValue->pos, gScrVarPub[inst].time, 0);
+#endif
                 goto thread_end;
             }
             entref = Scr_GetEntityIdRef(inst, objectId);
@@ -5769,13 +5998,29 @@ $LN202_0:
             $LN187:
                 if (gScrVmPub[inst].function_count < 31)
                 {
+                    const char *afterCall = localFs.pos;
+                    const char *target = Scr_ReadCodePos(inst, &afterCall);
+                    const int parameters = Scr_ReadInt(&afterCall);
                     selfId = Scr_GetSelf(inst, localFs.localId);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                    if (inst == SCRIPTINSTANCE_SERVER && parameters >= 0 && parameters <= 4
+                        && localFs.top - localFs.startTop >= parameters
+                        && NX_Mod_ZmsActive() && g_nxModHost.zms.skipRoundOpeningThread
+                        && g_nxModHost.zms.skipRoundOpeningThread(localFs.pos, target, selfId, parameters))
+                    {
+                        for (int i = 0; i < parameters; ++i)
+                            RemoveRefToValue(inst, localFs.top--);
+                        (++localFs.top)->type = VAR_UNDEFINED;
+                        localFs.pos = afterCall;
+                        continue;
+                    }
+#endif
                     AddRefToObject(inst, selfId);
                     localFs.localId = AllocThread(inst, selfId);
-                    gScrVmPub[inst].function_frame->fs.pos = localFs.pos;
+                    gScrVmPub[inst].function_frame->fs.pos = afterCall;
                     gScrVmPub[inst].function_frame->fs.startTop = localFs.startTop;
-                    localFs.pos = Scr_ReadCodePos(inst, &gScrVmPub[inst].function_frame->fs.pos);
-                    localFs.startTop = &localFs.top[-(int)Scr_ReadInt(&gScrVmPub[inst].function_frame->fs.pos)];
+                    localFs.pos = target;
+                    localFs.startTop = &localFs.top[-parameters];
                     goto thread_call;
                 }
                 gScrVarPub[inst].error_index = 1;
@@ -5808,12 +6053,28 @@ $LN202_0:
                 {
                     if (gScrVmPub[inst].function_count < 31)
                     {
+                        const char *afterCall = localFs.pos;
+                        const char *target = Scr_ReadCodePos(inst, &afterCall);
+                        const int parameters = Scr_ReadInt(&afterCall);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+                        if (inst == SCRIPTINSTANCE_SERVER && parameters >= 0 && parameters <= 4
+                            && localFs.top - localFs.startTop > parameters
+                            && NX_Mod_ZmsActive() && g_nxModHost.zms.skipRoundOpeningThread
+                            && g_nxModHost.zms.skipRoundOpeningThread(localFs.pos, target, localFs.top->u.pointerValue, parameters))
+                        {
+                            for (int i = 0; i <= parameters; ++i)
+                                RemoveRefToValue(inst, localFs.top--);
+                            (++localFs.top)->type = VAR_UNDEFINED;
+                            localFs.pos = afterCall;
+                            continue;
+                        }
+#endif
                         localFs.localId = AllocThread(inst, localFs.top->u.stringValue);
                         --localFs.top;
-                        gScrVmPub[inst].function_frame->fs.pos = localFs.pos;
+                        gScrVmPub[inst].function_frame->fs.pos = afterCall;
                         gScrVmPub[inst].function_frame->fs.startTop = localFs.startTop;
-                        localFs.pos = Scr_ReadCodePos(inst, &gScrVmPub[inst].function_frame->fs.pos);
-                        localFs.startTop = &localFs.top[-(int)Scr_ReadInt(&gScrVmPub[inst].function_frame->fs.pos)];
+                        localFs.pos = target;
+                        localFs.startTop = &localFs.top[-parameters];
                         goto thread_call;
                     }
                     gScrVarPub[inst].error_index = 1;

@@ -1,4 +1,12 @@
 #include "com_files.h"
+#ifdef KISAK_NX
+#include <algorithm>
+#include <vector>
+#include <nx/nx_vfs.h>
+#include <nx/nx_profile.h>
+#include <nx/nx_mod_hooks.h>
+#include <nx/nx_mod_interop.h>
+#endif
 #include "assertive.h"
 #include "q_shared.h"
 
@@ -247,6 +255,10 @@ int __cdecl FS_LoadStack()
 
 bool __cdecl FS_UseSearchPath(const searchpath_s *pSearch)
 {
+#ifdef KISAK_NX
+    if (!NX_Mod_AcAllowSearchPath(pSearch))
+        return false;
+#endif
     if ( pSearch->bLocalized && fs_ignoreLocalized->current.enabled )
         return 0;
     return !pSearch->bLocalized || pSearch->language == SEH_GetCurrentLanguage();
@@ -2306,6 +2318,55 @@ void __cdecl FS_AddIwdFilesForGameDirectory(char *path, char *pszGameFolder)
     v18 = v9;
     FS_BuildOSPath(path, pszGameFolder, (char*)"", ospath);
     ospath[&ospath[strlen(ospath) + 1] - &ospath[1] - 1] = 0;
+#ifdef KISAK_NX
+    if (path && !I_stricmp(path, "romfs:"))
+    {
+        struct RomfsIwdItem
+        {
+            std::string virtualName;
+            std::string resolvedPath;
+            bool localized;
+        };
+        std::vector<RomfsIwdItem> items;
+        NX_VfsEnumerateRomfsDir(pszGameFolder, "iwd", [](const char *virtualName, const char *resolvedPath, void *user) {
+            if (!virtualName || !resolvedPath) return;
+            auto *vec = static_cast<std::vector<RomfsIwdItem> *>(user);
+            vec->push_back({ virtualName, resolvedPath, I_strnicmp(virtualName, "localized_", 10) == 0 });
+        }, &items);
+        // Match stock iwdsort: localized_* IWDs added first (lower priority), then iw_* / mod IWDs (higher priority).
+        std::stable_sort(items.begin(), items.end(), [](const RomfsIwdItem &a, const RomfsIwdItem &b) {
+            if (a.localized != b.localized)
+                return a.localized > b.localized;
+            return I_stricmp(a.virtualName.c_str(), b.virtualName.c_str()) < 0;
+        });
+        for (const auto &it : items)
+        {
+            int localized = it.localized ? 1 : 0;
+            int langIdx = 0;
+            if (localized)
+            {
+                const char *langName = IwdFileLanguage(it.virtualName.c_str());
+                if (!langName || !*langName || !SEH_GetLanguageIndexForName(langName, &langIdx))
+                    continue;
+            }
+            char pathBuf[256];
+            I_strncpyz(pathBuf, it.resolvedPath.c_str(), sizeof(pathBuf));
+            iwd_t *zf = FS_LoadZipFile(pathBuf, it.virtualName.c_str());
+            if (!zf)
+                zf = FS_LoadFakeIwdFile(pathBuf, it.virtualName.c_str());
+            if (zf)
+            {
+                I_strncpyz(zf->iwdGamename, pszGameFolder, sizeof(zf->iwdGamename));
+                searchpath_s *sp = (searchpath_s *)Z_Malloc(sizeof(searchpath_s), "FS_AddIwdFilesForGameDirectory", 3);
+                sp->iwd = zf;
+                sp->bLocalized = localized;
+                sp->language = langIdx;
+                FS_AddSearchPath(sp);
+            }
+        }
+        return;
+    }
+#endif
     list = (char**)Sys_ListFiles(ospath, (char*)"iwd", 0, &numfiles, 0);
     if (numfiles > 1024)
     {
@@ -2696,6 +2757,68 @@ void __cdecl FS_Startup(const char *gameName, bool allow_devraw)
 
     Com_Printf(10, "----- FS_Startup -----\n");
     FS_RegisterDvars();
+#ifdef KISAK_NX
+    NX_VfsRefreshRomfsDiscovery(NX_VFS_TRIGGER_FS_INIT);
+    NX_ProfileEnsureInitialized(NX_PROFILE_TRIGGER_FS_INIT);
+    NX_ModInterop_Evaluate(fs_gameDirVar ? fs_gameDirVar->current.string : "");
+    // 3-tier VFS priority (FS_AddSearchPath prepends, so add lowest priority first):
+    //   3. sdmc:/switch/OpenBLOPS-NX/ (fs_homepath - writable)
+    //   2. assets:/ (fs_basepath - installed LZ4-compressed DLC NCA)
+    //   1. romfs:/  (highest - Atmosphere LayeredFS overrides & new assets)
+    if ( *(_BYTE *)fs_homepath->current.string )
+    {
+        FS_AddLocalizedGameDirectory((char *)fs_homepath->current.string, NX_GetPlayersDir());
+        v4 = va("%s_shared", gameName);
+        FS_AddLocalizedGameDirectory((char *)fs_homepath->current.string, v4);
+        FS_AddLocalizedGameDirectory((char *)fs_homepath->current.string, gameName);
+    }
+    if ( *(_BYTE *)fs_basepath->current.string && I_stricmp(fs_homepath->current.string, fs_basepath->current.string) )
+    {
+        v3 = va("%s_shared", gameName);
+        FS_AddLocalizedGameDirectory((char *)fs_basepath->current.string, v3);
+        FS_AddLocalizedGameDirectory((char *)fs_basepath->current.string, gameName);
+    }
+    if ( NX_VfsHasRomfs() )
+    {
+        FS_AddLocalizedGameDirectory((char *)"romfs:", gameName);
+    }
+    if ( *(_BYTE *)fs_basegame->current.string
+        && !I_stricmp(gameName, "main")
+        && I_stricmp(fs_basegame->current.string, gameName)
+        && *(_BYTE *)fs_basepath->current.string )
+    {
+        FS_AddGameDirectory((char *)fs_basepath->current.string, fs_basegame->current.string, 0, 0);
+    }
+    if ( *(_BYTE *)fs_gameDirVar->current.string
+        && !I_stricmp(gameName, "main")
+        && I_stricmp(fs_gameDirVar->current.string, gameName) )
+    {
+        const bool hasHome = *(_BYTE *)fs_homepath->current.string != 0;
+        const bool hasBase = *(_BYTE *)fs_basepath->current.string != 0
+            && (!hasHome || I_stricmp(fs_basepath->current.string, fs_homepath->current.string) != 0);
+        if ( hasHome )
+        {
+            FS_AddGameDirectory((char *)fs_homepath->current.string, "usermaps", 0, 0);
+            FS_AddGameDirectory((char *)fs_homepath->current.string, va("%s/main", fs_gameDirVar->current.string), 0, 0);
+            FS_AddLocalizedGameDirectory((char *)fs_homepath->current.string, fs_gameDirVar->current.string);
+            FS_AddGameDirectory((char *)fs_homepath->current.string, fs_gameDirVar->current.string, 0, 0);
+        }
+        if ( hasBase )
+        {
+            FS_AddGameDirectory((char *)fs_basepath->current.string, "usermaps", 0, 0);
+            FS_AddGameDirectory((char *)fs_basepath->current.string, va("%s/main", fs_gameDirVar->current.string), 0, 0);
+            FS_AddLocalizedGameDirectory((char *)fs_basepath->current.string, fs_gameDirVar->current.string);
+            FS_AddGameDirectory((char *)fs_basepath->current.string, fs_gameDirVar->current.string, 0, 0);
+        }
+        if ( NX_VfsHasRomfs() )
+        {
+            FS_AddGameDirectory((char *)"romfs:", "usermaps", 0, 0);
+            FS_AddGameDirectory((char *)"romfs:", va("%s/main", fs_gameDirVar->current.string), 0, 0);
+            FS_AddLocalizedGameDirectory((char *)"romfs:", fs_gameDirVar->current.string);
+            FS_AddGameDirectory((char *)"romfs:", fs_gameDirVar->current.string, 0, 0);
+        }
+    }
+#else
     if ( fs_usedevdir->current.enabled )
     {
         if ( *(_BYTE *)fs_basepath->current.string )
@@ -2750,6 +2873,7 @@ void __cdecl FS_Startup(const char *gameName, bool allow_devraw)
             FS_AddGameDirectory((char *)fs_homepath->current.string, fs_gameDirVar->current.string, 0, 0);
         }
     }
+#endif
     Com_ReadCDKey();
     //BLOPS_NULLSUB();
     FS_AddCommands();
@@ -2869,12 +2993,20 @@ void FS_RegisterDvars()
     fs_debug = _Dvar_RegisterInt("fs_debug", 0, 0, 2, 0, "");
     fs_copyfiles = _Dvar_RegisterBool("fs_copyfiles", false, 0x10u, "");
     fs_cdpath = _Dvar_RegisterString("fs_cdpath", Sys_DefaultCDPath(), 0x10u, "");
+#ifdef KISAK_NX
+    fs_basepath = _Dvar_RegisterString("fs_basepath", NX_VfsHasAssets() ? "assets:" : Sys_Cwd(), 0x210u, "");
+#else
     fs_basepath = _Dvar_RegisterString("fs_basepath", Sys_Cwd(), 0x210u, "");
+#endif
     fs_basegame = _Dvar_RegisterString("fs_basegame", "", 0x10u, "");
     fs_gameDirVar = _Dvar_RegisterString("fs_game", "", 0x11Cu, "");
     fs_usermapDir = _Dvar_RegisterString("fs_usermapdir", "", 0x14Cu, "");
     fs_ignoreLocalized = _Dvar_RegisterBool("fs_ignoreLocalized", false, 0xA0u, "");
+#ifdef KISAK_NX
+    fs_homepath = _Dvar_RegisterString("fs_homepath", Sys_Cwd(), 0x210u, "");
+#else
     fs_homepath = _Dvar_RegisterString("fs_homepath", fs_basepath->reset.string, 0x210u, "");
+#endif
     FS_GetOsFolderPath(5, ospathPersonalDocuments);
     fs_userDocuments = _Dvar_RegisterString("fs_userDocuments", ospathPersonalDocuments, 0x10u, "");
     fs_restrict = _Dvar_RegisterBool("fs_restrict", false, 0x10u, "");
@@ -2890,7 +3022,11 @@ void FS_RegisterDvars()
     v1 = (char *)Sys_DefaultCDPath();
     fs_cdpath = _Dvar_RegisterString("fs_cdpath", v1, 0x10u, "CD path");
     v2 = Sys_Cwd();
+#ifdef KISAK_NX
+    fs_basepath = _Dvar_RegisterString("fs_b", NX_VfsHasAssets() ? "assets:" : v2, 0x210u, "Base game path");
+#else
     fs_basepath = _Dvar_RegisterString("fs_b", v2, 0x210u, "Base game path");
+#endif
     fs_basegame = _Dvar_RegisterString("fs_basegame", (char *)"", 0x10u, "Base game name");
     fs_gameDirVar = _Dvar_RegisterString(
                                         "fs_game",
@@ -2899,9 +3035,13 @@ void FS_RegisterDvars()
                                         "Game data directory. Must be \"\" or a sub directory of 'mods/'.");
     fs_usermapDir = _Dvar_RegisterString("fs_usermapdir", (char *)"", 0x144u, "Usermap data directory.");
     fs_ignoreLocalized = _Dvar_RegisterBool("fs_ignoreLocalized", 0, 0xA0u, "Ignore localized files");
+#ifdef KISAK_NX
+    homePath = v2;
+#else
     homePath = (char *)RETURN_ZERO32();
     if ( !homePath || !*homePath )
         homePath = (char *)fs_basepath->reset.string;
+#endif
     fs_homepath = _Dvar_RegisterString("fs_h", homePath, 0x210u, "Game home path");
     FS_GetOsFolderPath(5, ospathPersonalDocuments);
     fs_userDocuments = _Dvar_RegisterString(

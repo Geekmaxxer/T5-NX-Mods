@@ -8,6 +8,7 @@
 #include <cstring>
 #ifdef KISAK_NX
 #include <database/db_kbz.h>
+#include <nx/nx_vfs.h>
 #else
 #include "win_common.h"
 #endif
@@ -116,15 +117,16 @@ static bool Win_LanguageInstalled(unsigned int language)
 #endif
     char path[512];
 #ifdef KISAK_NX
-    const char *dir = Sys_KbzInstallDir();
-    snprintf(path, sizeof(path), "%s/kbz/%s%s.kbz", dir, abbr, zone);
-    if (Win_FileExists(path))
+    char rel[256];
+    snprintf(rel, sizeof(rel), "kbz/%s%s.kbz", abbr, zone);
+    if (NX_VfsResolveReadPath(rel, path, sizeof(path)))
         return true;
-    snprintf(path, sizeof(path), "%s/zone/%s/%s%s.ff", dir, name, abbr, zone);
+    snprintf(rel, sizeof(rel), "zone/%s/%s%s.ff", name, abbr, zone);
+    return NX_VfsResolveReadPath(rel, path, sizeof(path));
 #else
     snprintf(path, sizeof(path), "%s\\zone\\%s\\%s%s.ff", Sys_DefaultInstallPath(), name, abbr, zone);
-#endif
     return Win_FileExists(path);
+#endif
 }
 
 void Win_PickInstalledLanguage()

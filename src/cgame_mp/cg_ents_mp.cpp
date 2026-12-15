@@ -29,6 +29,9 @@
 #include <game/g_debug.h>
 #include <xanim/xanim_clientnotify.h>
 #include <clientscript/cscr_vm.h>
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <nx/nx_mod_hooks.h>
+#endif
 #include <cgame/cg_scr_main.h>
 #include "cg_animscripted_mp.h"
 #include "cg_vehicles_mp.h"
@@ -2036,6 +2039,11 @@ void __cdecl CG_ProcessFakeEntity(int localClientNum, fake_centity_s *fakeEnt)
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     if ( cg_fakeEntitiesInuseArray[512 * localClientNum + fakeEnt - &cg_fakeEntitiesArray[512 * localClientNum]] )
     {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+        if ( NX_Mod_ZmsActive() && g_nxModHost.zms.hideFlytrapFloater
+            && g_nxModHost.zms.hideFlytrapFloater(cent, true) )
+            return;
+#endif
 #ifdef KISAK_SP
         CG_UpdateEntityLink(localClientNum, cent);
 #else
@@ -4839,6 +4847,11 @@ static void CG_ActorSpawner_SP(const centity_s *cent)
 #endif
 void __cdecl CG_ProcessEntity(int localClientNum, centity_s *cent)
 {
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if ( NX_Mod_ZmsActive() && g_nxModHost.zms.hideFlytrapFloater
+        && g_nxModHost.zms.hideFlytrapFloater(cent, false) )
+        return;
+#endif
 #ifndef KISAK_SP
     unsigned __int16 t; // [esp+54h] [ebp-10h]
 #endif

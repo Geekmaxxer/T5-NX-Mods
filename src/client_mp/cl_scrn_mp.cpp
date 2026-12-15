@@ -4,6 +4,9 @@
 #include "cl_scrn_mp.h"
 #include <gfx_d3d/r_font.h>
 #include <gfx_d3d/r_rendercmds.h>
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <nx/nx_mod_hooks.h>
+#endif
 #ifdef KISAK_SP
 #include <gfx_d3d/r_foliage.h>
 #endif
@@ -611,6 +614,11 @@ int    CL_CGameRendering(int localClientNum)
     }
     LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
     v6 = UI_IsFullscreen(localClientNum) == 0;
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if ( localClientNum == 0 && NX_Mod_ZmsActive()
+        && g_nxModHost.zms.thumbnailPending && g_nxModHost.zms.thumbnailPending() )
+        v6 = true;
+#endif
     type = CL_GetDemoType();
     if (CG_DrawActiveFrame(
         localClientNum,

@@ -134,6 +134,7 @@ void __cdecl Scr_LoadLevel();
 void __cdecl Scr_LoadPreGame();
 #ifdef KISAK_SP
 void __cdecl Scr_LoadInitMode_SP();
+void __cdecl G_SetPlayerLastStandVision_SP(gentity_s *ent, const char *name, int duration);
 #endif
 void __cdecl GScr_LoadGameTypeScript();
 int __cdecl GScr_LoadScriptAndLabel(scriptInstance_t inst, const char *filename, const char *label, int bEnforceExists);

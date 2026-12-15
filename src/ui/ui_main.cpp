@@ -1,5 +1,8 @@
 #include <openblops_directory/directory_engine.h>
 #include "ui_main.h"
+#ifdef KISAK_NX
+#include <nx/nx_vfs.h>
+#endif
 #include <universal/assertive.h>
 #include <qcommon/com_clients.h>
 #include <universal/com_files.h>
@@ -1694,6 +1697,11 @@ void __cdecl UI_RunMenuScript(int localClientNum, int contextIndex, const char *
                     }
                     else
                     {
+#ifdef KISAK_NX
+                        // Strict trigger: refresh RomFS mod discovery only when opening MODS popup.
+                        // Never trigger account profile auto-discovery here.
+                        NX_VfsRefreshRomfsDiscovery(NX_VFS_TRIGGER_MODS_POPUP);
+#endif
                         UI_LoadMods();
                         sharedUiInfo.modIndex = 0;
                     }

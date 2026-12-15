@@ -23,6 +23,9 @@
 #include <database/db_file_load.h>
 #include <client_mp/cl_main_mp.h>
 #include <server/sv_game.h>
+#ifdef KISAK_NX
+#include <nx/nx_profile.h>
+#endif
 
 int cmd_wait;
 CmdText cmd_textArray[MAX_LOCAL_CLIENTS];
@@ -1348,7 +1351,11 @@ static char Cmd_ExecFromPlayersDir(int localClientNum, int controllerIndex, cons
         return 0;
 
     char osPath[256];
+#ifdef KISAK_NX
+    FS_BuildOSPath((char *)fs_homepath->current.string, (char *)NX_GetPlayersDir(), (char *)filename, osPath);
+#else
     FS_BuildOSPath((char *)fs_homepath->current.string, (char *)"players", (char *)filename, osPath);
+#endif
     FILE *f = std::fopen(osPath, "rb");
     if ( !f )
         return 0;

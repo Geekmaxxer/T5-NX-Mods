@@ -1,4 +1,7 @@
 #include "live_storage.h"
+#ifdef KISAK_NX
+#include <nx/nx_profile.h>
+#endif
 #ifdef KISAK_MP
 #define STATS_METADATA(buffer, field, legacyOffset) ((buffer)->field)
 #else
@@ -123,9 +126,14 @@ static void LiveStorage_LoadOfflineProfile(int controllerIndex)
     char first[256], second[256];
     // Outside main/zone and the active mod, so game-data junctions and pure
     // search paths cannot redirect this local player's profile.
-    FS_BuildOSPath(const_cast<char *>(fs_homepath->current.string), const_cast<char *>("players"),
+#ifdef KISAK_NX
+    const char *playersDir = NX_GetPlayersDir();
+#else
+    const char *playersDir = "players";
+#endif
+    FS_BuildOSPath(const_cast<char *>(fs_homepath->current.string), const_cast<char *>(playersDir),
         const_cast<char *>("openblops-mp-profile-0.dat"), first);
-    FS_BuildOSPath(const_cast<char *>(fs_homepath->current.string), const_cast<char *>("players"),
+    FS_BuildOSPath(const_cast<char *>(fs_homepath->current.string), const_cast<char *>(playersDir),
         const_cast<char *>("openblops-mp-profile-1.dat"), second);
     openblops::OfflineProfileSnapshot snapshot;
     const auto result = s_offlineProfileStore.Load(first, second, g_statsDDL->version,
@@ -166,7 +174,12 @@ bool LiveStorage_SaveOfflineStats(int controllerIndex)
         I_strncpyz(snapshot.Name(index), Dvar_GetString(customClassDvars[index]),
             openblops::OfflineProfileSnapshot::NameBytes);
     char target[256];
-    FS_BuildOSPath(const_cast<char *>(fs_homepath->current.string), const_cast<char *>("players"),
+#ifdef KISAK_NX
+    const char *playersDir = NX_GetPlayersDir();
+#else
+    const char *playersDir = "players";
+#endif
+    FS_BuildOSPath(const_cast<char *>(fs_homepath->current.string), const_cast<char *>(playersDir),
         const_cast<char *>("openblops-mp-profile-0.dat"), target);
     if (!s_offlineProfilePathReady)
         s_offlineProfilePathReady = FS_CreatePath(target) == 0;

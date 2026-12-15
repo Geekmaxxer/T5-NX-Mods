@@ -7,6 +7,9 @@
 #include "rb_backend.h"
 #include "rb_pixelcost.h"
 #include "r_scene.h"
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <nx/nx_mod_hooks.h>
+#endif
 
 static void RB_BlurScreen(const GfxViewInfo *viewInfo, float blurRadius, bool sceneAlreadyResolved);
 
@@ -2660,7 +2663,12 @@ void __cdecl RB_ProcessPostEffects(const GfxViewInfo *viewInfo)
   renderBloomToTexture = RB_CanRenderBloomToTexture(viewInfo);
   if ( renderBloomToTexture )
   {
-    if ( !r_reflectionProbeGenerate->current.enabled )
+    bool thumbPending = false;
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    thumbPending = (viewInfo->localClientNum == 0 && !viewInfo->isMissileCamera
+        && NX_Mod_ZmsActive() && g_nxModHost.zms.thumbnailPending && g_nxModHost.zms.thumbnailPending());
+#endif
+    if ( !thumbPending && !r_reflectionProbeGenerate->current.enabled )
     {
       const bool opaqueCompositeNext = RB_UsingFlameFX(viewInfo)
           || RB_UsingReviveFX(viewInfo)
@@ -2781,7 +2789,13 @@ LABEL_29:
       {
         __debugbreak();
       }
-      
+#if defined(KISAK_NX) && defined(KISAK_SP)
+      if ( viewInfo->localClientNum == 0 && !viewInfo->isMissileCamera
+          && NX_Mod_ZmsActive() && g_nxModHost.zms.thumbnailPending && g_nxModHost.zms.thumbnailPending()
+          && g_nxModHost.zms.captureThumbnail )
+          g_nxModHost.zms.captureThumbnail(gfxRenderTargets[R_RENDERTARGET_SCENE].surface.color,
+                                           &viewInfo->cullViewInfo.sceneViewport);
+#endif
       PROF_SCOPED("RB_BlurScreen()");
       RB_BlurScreen(viewInfo, blurRadius, resolvedSceneValid && !r_reflectionProbeGenerate->current.enabled);
       resolvedSceneValid = false;

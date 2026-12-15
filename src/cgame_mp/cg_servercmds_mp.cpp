@@ -1,6 +1,9 @@
 #include "cg_view_mp.h"
 #include <gfx_d3d/r_scene.h>
 #include "cg_servercmds_mp.h"
+#if defined(KISAK_NX) && defined(KISAK_SP)
+#include <nx/nx_mod_hooks.h>
+#endif
 #include <server_mp/sv_init_mp.h>
 #include <bit>
 #include "cg_actors_mp.h"
@@ -1442,6 +1445,14 @@ void __cdecl CG_DeployServerCommand(int localClientNum)
     int argc; // [esp+288h] [ebp-4h]
 
     cmd = Cmd_Argv(0);
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    if ( !strncmp(cmd, "zmsaver_", 8) )
+    {
+        if ( NX_Mod_ZmsActive() && g_nxModHost.zms.onServerCommand )
+            g_nxModHost.zms.onServerCommand(localClientNum, cmd);
+        return;
+    }
+#endif
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     switch ( *cmd )
     {

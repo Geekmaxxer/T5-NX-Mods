@@ -13,6 +13,9 @@
 #include "r_staticmodelcache.h"
 #include "r_reflection_probe.h"
 #include "r_model.h"
+#ifdef KISAK_NX
+#include <nx/nx_mod_hooks.h>
+#endif
 
 GfxWorld s_world;
 int g_pmemLocation;
@@ -268,6 +271,10 @@ void __cdecl R_SetWorldPtr_LoadObj(const char *name)
 void __cdecl R_SetWorldPtr_FastFile(const char *name)
 {
     rgp.world = DB_FindXAssetHeader(ASSET_TYPE_GFXWORLD, (char*)name, 1, -1).gfxWorld;
+#ifdef KISAK_NX
+    if ( rgp.world )
+        NX_Mod_AcOnWorldLoaded(name, &rgp.world->dpvs);
+#endif
     rgp.needSortMaterials = 1;
 }
 

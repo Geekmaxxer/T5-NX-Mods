@@ -25,6 +25,8 @@
 #include "nx_install.h"
 #include <stringed/stringed_hooks.h>
 
+extern "C" u32 nxGetAppCoreMask(void);
+
 #ifndef NX_APP_VERSION
 #define NX_APP_VERSION "0.0.0"
 #endif
@@ -535,7 +537,7 @@ struct Updater {
         // thread made on the creator's core gets only that core, and Horizon
         // does not time-slice threads of equal priority.
         if (R_FAILED(threadCreate(&worker, entry, this, nullptr, 0x20000, 0x2D, -2))) return false;
-        svcSetThreadCoreMask(worker.handle, -1, 0x7);
+        svcSetThreadCoreMask(worker.handle, -1, nxGetAppCoreMask());
         if (R_FAILED(threadStart(&worker))) {
             threadClose(&worker);
             return false;
