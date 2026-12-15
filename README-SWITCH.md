@@ -103,19 +103,22 @@ Then pack with PowerShell (`tools/nx/pack-nsp.ps1`), Python
 
 | Mode (`-PackMode` / `--pack-mode`) | Output NSP(s) | NCA Layout | Use Case |
 |---|---|---|---|
-| `All` (default) | 1 combined NSP (`OpenBLOPS-NX[2]-*-LZ4.nsp`) | `2P / 2C / 3M / 1D` (8 NCAs) | Single-file install (SP + MP + Shared DLC) |
-| `Split` | Shared Assets DLC NSP + Launcher NSP(s) | `0P/0C/1M/1D` + `2P/2C/2M/0D` | Best for sharing & easy future executable updates (auto-emits both Switch 1 & 2 launchers when both NSO sets exist) |
-| `Launchers` | `OpenBLOPS-NX-Launchers.nsp` (~42 MiB) | `2P / 2C / 2M / 0D` (6 NCAs) | Instant engine update without game files or reinstalling the Assets DLC |
-| `Assets` | `OpenBLOPS-Assets-*-DLC-LZ4.nsp` | `0P / 0C / 1M / 1D` (2 NCAs) | Console-agnostic shared game assets archive (no NSOs needed) |
+| `All` | `OpenBLOPS-NX[2]-*-LZ4.nsp` | `2P / 2C / 3M / 1D` (8 NCAs) | Single-file all-in-one install (SP + MP + Shared DLC for `-Platform switch1`, `switch2`, or `both`) |
+| `Split` | `OpenBLOPS-Assets.nsp` + `OpenBLOPS-NX.nsp` and/or `OpenBLOPS-NX2.nsp` | `0P/0C/1M/1D` + `2P/2C/2M/0D` | Recommended for sharing & fast updates (`-Platform switch1`, `switch2`, or `both`) |
+| `Launchers` | `OpenBLOPS-NX.nsp` / `OpenBLOPS-NX2.nsp` (~42 MiB) | `2P / 2C / 2M / 0D` (6 NCAs) | Instant engine update without game files or reinstalling `OpenBLOPS-Assets.nsp` |
+| `Assets` | `OpenBLOPS-Assets.nsp` | `0P / 0C / 1M / 1D` (2 NCAs) | Console-agnostic shared game assets archive for both Switch 1 & Switch 2 (no NSOs needed) |
 
 ```powershell
-# Interactive wizard:
+# Guided interactive wizard (asks All-in-One vs Split, Switch 1 / Switch 2 / Both, etc.):
 .\tools\nx\pack-nsp.ps1
 
-# Split clean unmodified base NSP (no mods/) + Switch 1 Launcher NSP:
-.\tools\nx\pack-nsp.ps1 -PackMode Split -Platform switch1 -GameDir "C:\Games\Call of Duty Black Ops" -NoMods -OutPath ".\build-nx\out" -KeysPath "$env:USERPROFILE\.switch\prod.keys"
+# Workflow A — Single All-in-One NSP for one console:
+.\tools\nx\pack-nsp.ps1 -PackMode All -Platform switch1 -GameDir "C:\Games\Call of Duty Black Ops" -OutPath ".\build-nx\out" -KeysPath "$env:USERPROFILE\.switch\prod.keys"
 
-# Fast ~42 MiB Launcher-only update + Build-ID-verified Atmosphere subsdk mods:
+# Workflow B — Split NSPs (1 shared OpenBLOPS-Assets.nsp + OpenBLOPS-NX.nsp & OpenBLOPS-NX2.nsp):
+.\tools\nx\pack-nsp.ps1 -PackMode Split -Platform both -GameDir "C:\Games\Call of Duty Black Ops" -NoMods -OutPath ".\build-nx\out" -KeysPath "$env:USERPROFILE\.switch\prod.keys"
+
+# Fast ~42 MiB Launcher-only update (Switch 1, Switch 2, or Both) + Build-ID-verified Atmosphere subsdks:
 .\tools\nx\pack-nsp.ps1 -PackMode Launchers -Platform switch1 -WithSubsdks both -OutPath ".\build-nx\out" -KeysPath "$env:USERPROFILE\.switch\prod.keys"
 ```
 

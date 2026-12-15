@@ -2,6 +2,10 @@
 #include "common.h"
 #ifdef KISAK_NX
 #include <switch.h>
+// libounce's <switch.h> pulls <elf.h> (ET_NONE/EV_NONE) on Switch 2, which
+// collides with game enums in phys_gjk_collision_detection.h and bg_misc.h.
+#undef ET_NONE
+#undef EV_NONE
 #include <nx/nx_load_boost.h>
 #include <nx/nx_stall_scope.h>
 #include <nx/nx_display.h>

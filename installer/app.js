@@ -519,12 +519,68 @@ if (canPickFolders) {
   destinationButton.disabled = true;
   element('destination-label').textContent = 'Folder install needs desktop Chrome or Edge. Use Save as ZIP here.';
 }
+function updateNspUi() {
+  const packMode = element('nsp-pack-mode')?.value || 'split';
+  const plat = element('nsp-platform')?.value || 'switch1';
+  const noMods = Boolean(element('nsp-no-mods')?.checked);
+  const needAssets = packMode !== 'launchers';
+  const needLaunchers = packMode !== 'assets';
+  const isMulti = packMode === 'split' || (needLaunchers && plat === 'both');
+
+  const setHidden = (id, hide) => {
+    const el = element(id);
+    if (el) el.hidden = hide;
+  };
+  setHidden('nsp-game-dir-row', !needAssets);
+  setHidden('nsp-kbzz-wrap', !needAssets);
+  setHidden('nsp-no-mods-wrap', !needAssets);
+  setHidden('nsp-platform-row', !needLaunchers);
+  setHidden('nsp-all-cores-wrap', !needLaunchers);
+  setHidden('nsp-subsdks-row', !needLaunchers);
+
+  const files = [];
+  if (packMode === 'split' || packMode === 'assets') {
+    files.push('OpenBLOPS-Assets.nsp');
+  }
+  if (packMode === 'split' || packMode === 'launchers') {
+    if (plat === 'switch1' || plat === 'both') files.push('OpenBLOPS-NX.nsp');
+    if (plat === 'switch2' || plat === 'both') files.push('OpenBLOPS-NX2.nsp');
+  } else if (packMode === 'all') {
+    const suffix = noMods ? 'Base-Clean-LZ4.nsp' : 'Complete-LZ4.nsp';
+    if (plat === 'switch1' || plat === 'both') files.push(`OpenBLOPS-NX-${suffix}`);
+    if (plat === 'switch2' || plat === 'both') files.push(`OpenBLOPS-NX2-${suffix}`);
+  }
+
+  const outLabel = element('nsp-out-label');
+  const outInput = element('nsp-out-path');
+  if (outLabel) {
+    outLabel.textContent = isMulti
+      ? 'Destination folder where the generated NSP files will be saved.'
+      : 'Destination folder or .nsp file path.';
+  }
+  if (outInput) {
+    outInput.placeholder = isMulti ? 'C:\\Output' : `C:\\Output\\${files[0] || 'OpenBLOPS-NX.nsp'}`;
+  }
+  const preview = element('nsp-preview');
+  if (preview) {
+    preview.textContent = `Will create: ${files.join(' + ')}`;
+  }
+}
+
 async function checkNspBridge() {
   if (!packNspButton) return;
   try {
     const res = await fetch('./api/pack-nsp', { method: 'GET', cache: 'no-cache' });
     if (res.ok) {
       packNspButton.hidden = false;
+      const data = await res.json();
+      const outInput = element('nsp-out-path');
+      const keysInput = element('nsp-keys-path');
+      const platSelect = element('nsp-platform');
+      if (outInput && !outInput.value && data.defaultOutDir) outInput.value = data.defaultOutDir;
+      if (keysInput && !keysInput.value && data.defaultKeysPath) keysInput.value = data.defaultKeysPath;
+      if (platSelect) platSelect.value = consoleSelect.value === 'switch2' ? 'switch2' : 'switch1';
+      updateNspUi();
     }
   } catch {}
 }
@@ -532,31 +588,47 @@ async function checkNspBridge() {
 if (packNspButton && nspPanel) {
   packNspButton.addEventListener('click', () => {
     nspPanel.hidden = !nspPanel.hidden;
+    if (!nspPanel.hidden) updateNspUi();
+  });
+}
+
+for (const id of ['nsp-pack-mode', 'nsp-platform', 'nsp-no-mods']) {
+  const el = element(id);
+  if (el) el.addEventListener('change', updateNspUi);
+}
+if (consoleSelect) {
+  consoleSelect.addEventListener('change', () => {
+    const platSelect = element('nsp-platform');
+    if (platSelect && platSelect.value !== 'both') {
+      platSelect.value = consoleSelect.value === 'switch2' ? 'switch2' : 'switch1';
+      updateNspUi();
+    }
   });
 }
 
 if (nspRunButton) {
   nspRunButton.addEventListener('click', async () => {
-    const packMode = element('nsp-pack-mode')?.value || 'all';
+    const packMode = element('nsp-pack-mode')?.value || 'split';
+    const platform = element('nsp-platform')?.value || (consoleSelect.value === 'switch2' ? 'switch2' : 'switch1');
     const gameDir = element('nsp-game-dir')?.value?.trim() || '';
     const outPath = element('nsp-out-path')?.value?.trim();
     const keysPath = element('nsp-keys-path')?.value?.trim();
     if ((packMode !== 'launchers' && !gameDir) || !outPath || !keysPath) {
       element('nsp-status').textContent = packMode === 'launchers'
-        ? 'Enter Output NSP Path and Switch prod.keys Path.'
-        : 'Enter Local BO1 Folder, Output NSP Path, and Switch prod.keys Path.';
+        ? 'Enter Output Path and Switch prod.keys Path.'
+        : 'Enter Local BO1 Folder, Output Path, and Switch prod.keys Path.';
       return;
     }
     nspRunButton.disabled = true;
     element('nsp-status').textContent = packMode === 'launchers'
-      ? 'Packing SP + MP Launcher NSP...'
-      : 'Packing Horizon 12.0+ KBZZ+LZ4 NSP... (this may take a few minutes)';
+      ? 'Packing Console Launcher NSP(s)...'
+      : 'Packing Horizon 12.0+ KBZZ+LZ4 NSP(s)... (this may take a few minutes)';
     try {
       const res = await fetch('./api/pack-nsp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          platform: consoleSelect.value === 'switch2' ? 'switch2' : 'switch1',
+          platform,
           packMode,
           gameDir,
           outPath,
@@ -571,8 +643,8 @@ if (nspRunButton) {
       const data = await res.json();
       if (!res.ok || !data.ok) {
         element('nsp-status').textContent = `Pack failed: ${data.error || res.statusText}`;
-      } else if (Array.isArray(data.outputs) && data.outputs.length > 1) {
-        const summary = data.outputs.map((o) => `${o.name} (${o.size})`).join(', ');
+      } else if (Array.isArray(data.outputs) && data.outputs.length > 0) {
+        const summary = data.outputs.map((o) => `${o.name} (${o.size})`).join(' + ');
         element('nsp-status').textContent = `Success! Built ${summary}.`;
       } else {
         element('nsp-status').textContent = `Success! Built ${data.outPath} (${data.sizeGib} GiB).`;

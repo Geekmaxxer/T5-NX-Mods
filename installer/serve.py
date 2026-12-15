@@ -3,6 +3,7 @@
 import argparse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -53,10 +54,24 @@ class InstallerHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.split("?", 1)[0] == "/api/pack-nsp":
+            default_keys = Path.home() / ".switch" / "prod.keys"
+            if not default_keys.is_file():
+                appdata = os.environ.get("APPDATA", "")
+                alt_keys = Path(appdata) / "eden" / "keys" / "prod.keys" if appdata else None
+                default_keys = alt_keys if (alt_keys and alt_keys.is_file()) else Path("")
+            sw1_ok = (REPO_ROOT / "build-nx" / "NX-build" / "OpenBLOPS-NX.nso").is_file() and (
+                REPO_ROOT / "build-nx" / "NX-build" / "OpenBLOPS-NX-MP.nso"
+            ).is_file()
+            sw2_ok = (REPO_ROOT / "build-nx" / "NX2-build" / "OpenBLOPS-NX2.nso").is_file() and (
+                REPO_ROOT / "build-nx" / "NX2-build" / "OpenBLOPS-NX2-MP.nso"
+            ).is_file()
             self._send_json(200, {
                 "ok": True,
                 "available": PACK_NSP_SCRIPT.is_file(),
-                "platforms": ["switch1", "switch2"],
+                "platforms": ["switch1", "switch2", "both"],
+                "defaultOutDir": str(REPO_ROOT / "build-nx" / "out"),
+                "defaultKeysPath": str(default_keys) if str(default_keys) else "",
+                "builtNso": {"switch1": sw1_ok, "switch2": sw2_ok},
             })
             return
         super().do_GET()
@@ -76,8 +91,8 @@ class InstallerHandler(SimpleHTTPRequestHandler):
             return
 
         platform = body.get("platform", "switch1")
-        if platform not in ("switch1", "switch2"):
-            self._send_json(400, {"ok": False, "error": "platform must be 'switch1' or 'switch2'"})
+        if platform not in ("switch1", "switch2", "both"):
+            self._send_json(400, {"ok": False, "error": "platform must be 'switch1', 'switch2', or 'both'"})
             return
         pack_mode = str(body.get("packMode", "all")).lower()
         if pack_mode not in ("all", "split", "launchers", "assets"):
@@ -143,10 +158,14 @@ class InstallerHandler(SimpleHTTPRequestHandler):
             size_gib = round(first.stat().st_size / (1024**3), 2) if first.is_file() else 0.0
             self._send_json(200, {"ok": True, "outPath": str(first), "sizeGib": size_gib, "outputs": outputs})
             return
-        suffix = "Base-Clean-LZ4.nsp" if bool(body.get("noMods")) else "Complete-LZ4.nsp"
-        final_out = out_path if out_path.is_file() else (
-            out_path / (f"OpenBLOPS-NX2-{suffix}" if platform == "switch2" else f"OpenBLOPS-NX-{suffix}")
-        )
+        if pack_mode == "launchers":
+            fallback_name = "OpenBLOPS-NX2.nsp" if platform == "switch2" else "OpenBLOPS-NX.nsp"
+        elif pack_mode == "assets":
+            fallback_name = "OpenBLOPS-Assets.nsp"
+        else:
+            suffix = "Base-Clean-LZ4.nsp" if bool(body.get("noMods")) else "Complete-LZ4.nsp"
+            fallback_name = f"OpenBLOPS-NX2-{suffix}" if platform == "switch2" else f"OpenBLOPS-NX-{suffix}"
+        final_out = out_path if out_path.is_file() else (out_path / fallback_name)
         size_gib = round(final_out.stat().st_size / (1024**3), 2) if final_out.is_file() else 0.0
         self._send_json(200, {"ok": True, "outPath": str(final_out), "sizeGib": size_gib, "outputs": outputs})
 

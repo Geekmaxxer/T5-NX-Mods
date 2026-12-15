@@ -27,11 +27,11 @@ Any PC mods already located inside your chosen Black Ops folder's `mods/` direct
 
 When served locally via `python installer/serve.py` (or `python installer/serve.py --skip-refresh` when using locally built NSOs), the installer exposes a loopback-only `/api/pack-nsp` endpoint backed by `tools/nx/pack-nsp.py` and `tools/nx/nsppack/nsppack.exe`. Click **Build Multi-Title LZ4 NSP** to pack directly from your local PC Black Ops folder with full support for:
 
-- **Pack Modes:**
-  - **All-in-One Combined NSP (`all`):** SP + MP Home Screen titles + shared Horizon 12.0+ LZ4 Assets DLC (`0100B01015001001`) in a single `.nsp`.
-  - **Split NSPs (`split`):** One console-agnostic Shared Assets DLC NSP (`0100B01015001001`, shared by Switch 1 & Switch 2) plus tiny ~42 MiB per-console Launcher NSP(s).
-  - **Launchers-Only NSP (`launchers`):** Packs only the ~42 MiB SP + MP executables (no BO1 game folder needed) for fast engine updates without reinstalling the Assets DLC.
-  - **Shared Assets DLC Only (`assets`):** Packs only the shared KBZZ + LZ4 Assets DLC archive (no NSOs needed).
+- **Pack Modes & Target Console(s) (`Switch 1`, `Switch 2`, or `Both`):**
+  - **All-in-One Combined NSP (`all`):** SP + MP Home Screen titles + shared Horizon 12.0+ LZ4 Assets DLC (`0100B01015001001`) packed into a single `.nsp` for your selected console(s).
+  - **Split NSPs (`split`, recommended):** One console-agnostic `OpenBLOPS-Assets.nsp` (`0100B01015001001`, shared by Switch 1 & Switch 2) plus tiny ~42 MiB `OpenBLOPS-NX.nsp` and/or `OpenBLOPS-NX2.nsp` launcher NSPs.
+  - **Console Launcher Only (`launchers`):** Packs only the ~42 MiB `OpenBLOPS-NX.nsp` and/or `OpenBLOPS-NX2.nsp` executables (no BO1 game folder needed) for instant engine updates without reinstalling `OpenBLOPS-Assets.nsp`.
+  - **Shared Assets Only (`assets`):** Packs only `OpenBLOPS-Assets.nsp` (no NSOs needed; works on both Switch 1 and Switch 2).
 - **Packer Options:**
   - **Compress `.kbz` with KBZZ (Zstd):** Enabled by default at level 9 (with content checksum & strict round-trip verification; `nsppack` stores incompressible KBZZ blocks raw inside the DLC NCA to avoid double decompression).
   - **Enable all 4 CPU cores:** Optional `main.npdm` KAC `Cores=0..3` unlock (safe dynamic runtime fallback to `0..2` on kernels that restrict Core 3).

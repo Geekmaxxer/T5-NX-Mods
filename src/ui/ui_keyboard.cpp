@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <stdio.h>
 #include <switch.h>
+#undef ET_NONE
+#undef EV_NONE
 #include <qcommon/common.h>
 #include <ui/ui_main.h>
 #include <universal/q_shared.h>

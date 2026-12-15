@@ -11,8 +11,8 @@
   .\tools\nx\pack-nsp.ps1 -Platform switch1 -GameDir "C:\Games\Call of Duty Black Ops" -OutPath ".\build-nx\out\OpenBLOPS-NX-Complete-LZ4.nsp" -KeysPath "$env:USERPROFILE\.switch\prod.keys"
 
 .EXAMPLE
-  # Split mode (1 shared Switch 1/2 Assets DLC NSP + tiny ~42 MiB Launcher NSP):
-  .\tools\nx\pack-nsp.ps1 -PackMode Split -Platform switch1 -GameDir "C:\Games\Call of Duty Black Ops" -NoMods -OutPath ".\build-nx\out" -KeysPath "$env:USERPROFILE\.switch\prod.keys"
+  # Split mode (1 shared OpenBLOPS-Assets.nsp + OpenBLOPS-NX.nsp and/or OpenBLOPS-NX2.nsp):
+  .\tools\nx\pack-nsp.ps1 -PackMode Split -Platform both -GameDir "C:\Games\Call of Duty Black Ops" -NoMods -OutPath ".\build-nx\out" -KeysPath "$env:USERPROFILE\.switch\prod.keys"
 
 .EXAMPLE
   # Post-install override compression (smart routing: .kbz/.ff -> KBZZ .kbz; .iwd/.bmp -> OPLZ .lz4; mod folder -> both):
@@ -22,10 +22,10 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("switch1", "switch2", "")]
+    [ValidateSet("switch1", "switch2", "both", "")]
     [string]$Platform = "",
-    [ValidateSet("All", "Split", "Launchers", "Assets")]
-    [string]$PackMode = "All",
+    [ValidateSet("All", "Split", "Launchers", "Assets", "")]
+    [string]$PackMode = "",
     [string]$GameDir = "",
     [string]$OutPath = "",
     [string]$KeysPath = "",
@@ -77,28 +77,51 @@ if ($CompressOverride) {
     exit $LASTEXITCODE
 }
 
-$needAssets = ($PackMode -ne "Launchers")
-$needLaunchers = ($PackMode -ne "Assets")
+$interactive = [string]::IsNullOrWhiteSpace($PackMode) -and [string]::IsNullOrWhiteSpace($Platform) -and [string]::IsNullOrWhiteSpace($GameDir) -and [string]::IsNullOrWhiteSpace($OutPath)
 
-if ([string]::IsNullOrWhiteSpace($Platform)) {
-    if ($needLaunchers) {
-        Write-Host "=== OpenBLOPS-NX Multi-Title LZ4 NSP Packer ===" -ForegroundColor Cyan
-        Write-Host "  [1] Nintendo Switch   (0100B01015000000 / 0100B01015002000 / Shared DLC 0100B01015001001)"
-        Write-Host "  [2] Nintendo Switch 2 (0100B01025000000 / 0100B01025002000 / Shared DLC 0100B01015001001)"
-        $choice = Read-Host "Select target platform [1/2] (default 1)"
-        $Platform = if ($choice -eq "2" -or $choice -eq "switch2") { "switch2" } else { "switch1" }
-        $modeAns = Read-Host "Pack mode [All/Split/Launchers/Assets] (default: $PackMode)"
-        if ($modeAns -in @("All", "Split", "Launchers", "Assets", "all", "split", "launchers", "assets")) {
-            $PackMode = (Get-Culture).TextInfo.ToTitleCase($modeAns.ToLower())
-            $needAssets = ($PackMode -ne "Launchers")
-            $needLaunchers = ($PackMode -ne "Assets")
+if ($interactive) {
+    Write-Host ""
+    Write-Host "=== OpenBLOPS-NX Compressed NSP Packer ===" -ForegroundColor Cyan
+    Write-Host "Step 1: What would you like to build?"
+    Write-Host "  [1] All-in-One NSP           (1 file: SP + MP + Game Assets for your console)"
+    Write-Host "  [2] Split NSPs (Recommended) (OpenBLOPS-Assets.nsp + OpenBLOPS-NX.nsp and/or OpenBLOPS-NX2.nsp)"
+    Write-Host "  [3] Console Launcher Only    (Tiny ~42 MiB OpenBLOPS-NX.nsp / OpenBLOPS-NX2.nsp; no game files needed)"
+    Write-Host "  [4] Shared Assets Only       (OpenBLOPS-Assets.nsp; works on both Switch 1 & Switch 2)"
+    $modeChoice = (Read-Host "Choose [1-4] (default 2)").Trim()
+    switch ($modeChoice) {
+        "1" { $PackMode = "All" }
+        "3" { $PackMode = "Launchers" }
+        "4" { $PackMode = "Assets" }
+        default { $PackMode = "Split" }
+    }
+
+    if ($PackMode -ne "Assets") {
+        $hasSw1 = (Test-Path (Join-Path $RepoRoot "build-nx\NX-build\OpenBLOPS-NX.nso")) -and (Test-Path (Join-Path $RepoRoot "build-nx\NX-build\OpenBLOPS-NX-MP.nso"))
+        $hasSw2 = (Test-Path (Join-Path $RepoRoot "build-nx\NX2-build\OpenBLOPS-NX2.nso")) -and (Test-Path (Join-Path $RepoRoot "build-nx\NX2-build\OpenBLOPS-NX2-MP.nso"))
+        $sw1Tag = if ($hasSw1) { "[built]" } else { "[not built]" }
+        $sw2Tag = if ($hasSw2) { "[built]" } else { "[not built]" }
+        Write-Host ""
+        Write-Host "Step 2: Which console(s)?"
+        Write-Host "  [1] Nintendo Switch          (OpenBLOPS-NX.nsp)  $sw1Tag"
+        Write-Host "  [2] Nintendo Switch 2        (OpenBLOPS-NX2.nsp) $sw2Tag"
+        Write-Host "  [3] Both Switch 1 & Switch 2 (OpenBLOPS-NX.nsp + OpenBLOPS-NX2.nsp)"
+        $platChoice = (Read-Host "Choose [1-3] (default 1)").Trim()
+        switch ($platChoice) {
+            "2" { $Platform = "switch2" }
+            "3" { $Platform = "both" }
+            default { $Platform = "switch1" }
         }
     } else {
         $Platform = "switch1"
     }
+} else {
+    if ([string]::IsNullOrWhiteSpace($PackMode)) { $PackMode = "All" }
+    if ([string]::IsNullOrWhiteSpace($Platform)) { $Platform = "switch1" }
 }
 
-$interactive = $false
+$needAssets = ($PackMode -ne "Launchers")
+$needLaunchers = ($PackMode -ne "Assets")
+
 if ($needAssets -and [string]::IsNullOrWhiteSpace($GameDir)) {
     $interactive = $true
     $GameDir = Read-Host "Enter path to PC Call of Duty: Black Ops folder (containing main/, zone/, localization.txt)"
@@ -111,13 +134,13 @@ if (-not [string]::IsNullOrWhiteSpace($GameDir)) {
 }
 
 if ($interactive) {
-    if ($needLaunchers -and -not $AllCores) {
-        $coresAns = Read-Host "Enable all 4 CPU cores in NPDM (experimental)? [y/N]"
-        if ($coresAns -match '^(y|yes)$') { $AllCores = $true }
-    }
     if ($needAssets -and -not $NoMods) {
         $modsAns = Read-Host "Include mods/ folder if present? [Y/n]"
         if ($modsAns -match '^(n|no)$') { $NoMods = $true }
+    }
+    if ($needLaunchers -and -not $AllCores) {
+        $coresAns = Read-Host "Enable all 4 CPU cores in NPDM (experimental)? [y/N]"
+        if ($coresAns -match '^(y|yes)$') { $AllCores = $true }
     }
     if ($needLaunchers -and $WithSubsdks -eq "none") {
         $subAns = Read-Host "Export Build-ID-matched Atmosphere mods next to NSP? [none/zmsaver/animated-camos/both] (default: none)"
@@ -126,14 +149,13 @@ if ($interactive) {
 }
 
 if ([string]::IsNullOrWhiteSpace($OutPath)) {
-    if ($PackMode -eq "Split") {
+    if ($PackMode -eq "Split" -or ($needLaunchers -and $Platform -eq "both")) {
         $defaultOut = Join-Path $RepoRoot "build-nx\out"
     } elseif ($PackMode -eq "Launchers") {
-        $defaultName = if ($Platform -eq "switch2") { "OpenBLOPS-NX2-Launchers.nsp" } else { "OpenBLOPS-NX-Launchers.nsp" }
+        $defaultName = if ($Platform -eq "switch2") { "OpenBLOPS-NX2.nsp" } else { "OpenBLOPS-NX.nsp" }
         $defaultOut = Join-Path $RepoRoot "build-nx\out\$defaultName"
     } elseif ($PackMode -eq "Assets") {
-        $suffix = if ($NoMods) { "Base-Clean-DLC-LZ4.nsp" } else { "Complete-DLC-LZ4.nsp" }
-        $defaultOut = Join-Path $RepoRoot "build-nx\out\OpenBLOPS-Assets-$suffix"
+        $defaultOut = Join-Path $RepoRoot "build-nx\out\OpenBLOPS-Assets.nsp"
     } else {
         $suffix = if ($NoMods) { "Base-Clean-LZ4.nsp" } else { "Complete-LZ4.nsp" }
         $defaultName = if ($Platform -eq "switch2") { "OpenBLOPS-NX2-$suffix" } else { "OpenBLOPS-NX-$suffix" }
@@ -154,6 +176,24 @@ if ([string]::IsNullOrWhiteSpace($KeysPath)) {
 }
 if (-not (Test-Path $KeysPath)) {
     throw "prod.keys not found: $KeysPath"
+}
+
+if ($interactive) {
+    $planned = @()
+    if ($PackMode -eq "Split" -or $PackMode -eq "Assets") { $planned += "OpenBLOPS-Assets.nsp" }
+    if ($PackMode -eq "Split" -or $PackMode -eq "Launchers") {
+        if ($Platform -eq "switch1" -or $Platform -eq "both") { $planned += "OpenBLOPS-NX.nsp" }
+        if ($Platform -eq "switch2" -or $Platform -eq "both") { $planned += "OpenBLOPS-NX2.nsp" }
+    } elseif ($PackMode -eq "All") {
+        $sfx = if ($NoMods) { "Base-Clean-LZ4.nsp" } else { "Complete-LZ4.nsp" }
+        if ($Platform -eq "switch1" -or $Platform -eq "both") { $planned += "OpenBLOPS-NX-$sfx" }
+        if ($Platform -eq "switch2" -or $Platform -eq "both") { $planned += "OpenBLOPS-NX2-$sfx" }
+    }
+    Write-Host ""
+    Write-Host "Plan: Mode=$PackMode | Console=$Platform" -ForegroundColor Green
+    Write-Host "  Files  : $($planned -join ' + ')"
+    Write-Host "  Output : $OutPath"
+    Write-Host ""
 }
 
 $pyArgs = @(

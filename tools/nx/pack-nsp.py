@@ -899,7 +899,8 @@ def compress_override_directory(
 def main() -> int:
     repo = Path(__file__).resolve().parents[2]
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--platform", choices=("switch1", "switch2"), default="switch1")
+    p.add_argument("--platform", choices=("switch1", "switch2", "both"), default="switch1",
+                   help="Target console(s): switch1, switch2, or both (ignored for --pack-mode assets)")
     p.add_argument("--pack-mode", choices=("all", "split", "launchers", "assets"), default="all",
                    help="NSP layout: all (combined SP+MP+DLC), split (shared Assets DLC + Launcher NSPs), launchers (SP+MP only), or assets (shared DLC only)")
     p.add_argument("--compress-override", action="store_true",
@@ -992,24 +993,36 @@ def main() -> int:
     if need_assets and args.game_dir is None:
         sys.exit(f"[pack-nsp] ERROR: --game-dir is required for --pack-mode {mode}")
 
+    def resolve_default_nso(plat: str, suffix: str) -> Path:
+        base = "OpenBLOPS-NX2" if plat == "switch2" else "OpenBLOPS-NX"
+        primary_dir = "NX2-build" if plat == "switch2" else "NX-build"
+        primary = repo / "build-nx" / primary_dir / f"{base}{suffix}.nso"
+        if primary.is_file():
+            return primary
+        fallback = repo / "build-nx" / "NX-build" / f"{base}{suffix}.nso"
+        return fallback if fallback.is_file() else primary
+
     custom_nso = (args.sp_nso is not None) or (args.mp_nso is not None)
-    if args.sp_nso is None:
-        base = "OpenBLOPS-NX2" if args.platform == "switch2" else "OpenBLOPS-NX"
-        args.sp_nso = repo / "build-nx" / "NX-build" / f"{base}.nso"
-    if args.mp_nso is None:
-        base = "OpenBLOPS-NX2" if args.platform == "switch2" else "OpenBLOPS-NX"
-        args.mp_nso = repo / "build-nx" / "NX-build" / f"{base}-MP.nso"
+    target_platforms: list[str] = ["switch1", "switch2"] if args.platform == "both" else [args.platform]
+    if custom_nso and len(target_platforms) > 1:
+        sys.exit("[pack-nsp] ERROR: --sp-nso / --mp-nso cannot be combined with --platform both")
+
+    nso_by_plat: dict[str, tuple[Path, Path]] = {}
+    if need_launchers:
+        for plat in target_platforms:
+            sp_p = args.sp_nso if (custom_nso and args.sp_nso is not None) else resolve_default_nso(plat, "")
+            mp_p = args.mp_nso if (custom_nso and args.mp_nso is not None) else resolve_default_nso(plat, "-MP")
+            nso_by_plat[plat] = (sp_p, mp_p)
 
     def default_combined_name(plat: str) -> str:
         suffix = "Base-Clean-LZ4.nsp" if args.no_mods else "Complete-LZ4.nsp"
         return f"OpenBLOPS-NX2-{suffix}" if plat == "switch2" else f"OpenBLOPS-NX-{suffix}"
 
     def default_assets_name() -> str:
-        suffix = "Base-Clean-DLC-LZ4.nsp" if args.no_mods else "Complete-DLC-LZ4.nsp"
-        return f"OpenBLOPS-Assets-{suffix}"
+        return "OpenBLOPS-Assets.nsp"
 
     def default_launchers_name(plat: str) -> str:
-        return "OpenBLOPS-NX2-Launchers.nsp" if plat == "switch2" else "OpenBLOPS-NX-Launchers.nsp"
+        return "OpenBLOPS-NX2.nsp" if plat == "switch2" else "OpenBLOPS-NX.nsp"
 
     def is_dir_arg(pth: Path) -> bool:
         return pth.is_dir() or str(pth).endswith(("/", "\\")) or pth.suffix.lower() != ".nsp"
@@ -1021,9 +1034,11 @@ def main() -> int:
     if need_assets:
         required_files.append(("ffconv convert.exe", args.ffconv))
     if need_launchers:
+        for plat in target_platforms:
+            sp_p, mp_p = nso_by_plat[plat]
+            required_files.append((f"{plat} SP NSO", sp_p))
+            required_files.append((f"{plat} MP NSO", mp_p))
         required_files.extend([
-            ("SP NSO", args.sp_nso),
-            ("MP NSO", args.mp_nso),
             ("SP icon", args.sp_icon),
             ("MP icon", args.mp_icon),
         ])
@@ -1082,17 +1097,19 @@ def main() -> int:
         return out_nsp
 
     # Determine output folder / paths
-    if mode == "split":
+    multi_output = (mode == "split") or (need_launchers and len(target_platforms) > 1)
+    if multi_output:
         out_dir = args.out if is_dir_arg(args.out) else args.out.parent
         out_dir.mkdir(parents=True, exist_ok=True)
+        single_out = None
     else:
         if is_dir_arg(args.out):
             if mode == "all":
-                single_out = args.out / default_combined_name(args.platform)
+                single_out = args.out / default_combined_name(target_platforms[0])
             elif mode == "assets":
                 single_out = args.out / default_assets_name()
             else:
-                single_out = args.out / default_launchers_name(args.platform)
+                single_out = args.out / default_launchers_name(target_platforms[0])
         else:
             single_out = args.out
         single_out.parent.mkdir(parents=True, exist_ok=True)
@@ -1100,15 +1117,25 @@ def main() -> int:
 
     # Print Build IDs & fail fast on subsdk Build-ID mismatch BEFORE multi-minute staging/packing!
     if need_launchers:
-        sp_bid_hex = read_nso_build_id(args.sp_nso).hex()
-        mp_bid_hex = read_nso_build_id(args.mp_nso).hex()
-        print(
-            f"[pack-nsp] Mode={mode} | Target Build IDs ({args.platform}): "
-            f"SP={sp_bid_hex} | MP={mp_bid_hex} (workers={args.threads})",
-            flush=True,
-        )
-        if args.with_subsdks != "none":
-            export_verified_subsdks(repo, args.platform, args.sp_nso, args.mp_nso, out_dir, args.with_subsdks)
+        for plat in target_platforms:
+            sp_p, mp_p = nso_by_plat[plat]
+            sp_bid_hex = read_nso_build_id(sp_p).hex()
+            mp_bid_hex = read_nso_build_id(mp_p).hex()
+            print(
+                f"[pack-nsp] Mode={mode} | Target Build IDs ({plat}): "
+                f"SP={sp_bid_hex} | MP={mp_bid_hex} (workers={args.threads})",
+                flush=True,
+            )
+            if args.with_subsdks != "none":
+                if len(target_platforms) == 1 or plat == "switch1":
+                    export_verified_subsdks(repo, plat, sp_p, mp_p, out_dir, args.with_subsdks)
+                else:
+                    sw2_zms = repo / "build-nx" / "out" / "ZMSaver-Atmosphere" / "atmosphere" / "contents" / "0100B01025000000" / "exefs" / "subsdk1"
+                    sw2_ac = repo / "build-nx" / "out" / "AnimatedCamos-Atmosphere" / "atmosphere" / "contents" / "0100B01025000000" / "exefs" / "subsdk0"
+                    if sw2_zms.is_file() or sw2_ac.is_file():
+                        export_verified_subsdks(repo, plat, sp_p, mp_p, out_dir, args.with_subsdks)
+                    else:
+                        print("[pack-nsp] NOTE: No Switch 2 subsdks staged under 0100B01025000000; exported Switch 1 subsdks only.", flush=True)
     else:
         print(f"[pack-nsp] Mode={mode} | Shared Assets DLC 0100b01015001001 (workers={args.threads})", flush=True)
 
@@ -1135,25 +1162,25 @@ def main() -> int:
 
     produced: list[Path] = []
     if mode == "all":
-        produced.append(run_pack_and_verify("all", args.platform, single_out, args.sp_nso, args.mp_nso))
+        for plat in target_platforms:
+            sp_p, mp_p = nso_by_plat[plat]
+            dst_nsp = single_out if single_out is not None else (out_dir / default_combined_name(plat))
+            produced.append(run_pack_and_verify("all", plat, dst_nsp, sp_p, mp_p))
     elif mode == "assets":
-        produced.append(run_pack_and_verify("assets", args.platform, single_out, None, None))
+        assert single_out is not None
+        produced.append(run_pack_and_verify("assets", "switch1", single_out, None, None))
     elif mode == "launchers":
-        produced.append(run_pack_and_verify("launchers", args.platform, single_out, args.sp_nso, args.mp_nso))
+        for plat in target_platforms:
+            sp_p, mp_p = nso_by_plat[plat]
+            dst_nsp = single_out if single_out is not None else (out_dir / default_launchers_name(plat))
+            produced.append(run_pack_and_verify("launchers", plat, dst_nsp, sp_p, mp_p))
     elif mode == "split":
         assets_nsp = out_dir / default_assets_name()
-        produced.append(run_pack_and_verify("assets", args.platform, assets_nsp, None, None))
-        primary_launchers = out_dir / default_launchers_name(args.platform)
-        produced.append(run_pack_and_verify("launchers", args.platform, primary_launchers, args.sp_nso, args.mp_nso))
-        # In split mode, also pack sibling console's Launcher NSP automatically if its NSOs exist!
-        if not custom_nso:
-            other_plat = "switch2" if args.platform == "switch1" else "switch1"
-            other_base = "OpenBLOPS-NX2" if other_plat == "switch2" else "OpenBLOPS-NX"
-            other_sp = repo / "build-nx" / "NX-build" / f"{other_base}.nso"
-            other_mp = repo / "build-nx" / "NX-build" / f"{other_base}-MP.nso"
-            if other_sp.is_file() and other_mp.is_file():
-                sibling_launchers = out_dir / default_launchers_name(other_plat)
-                produced.append(run_pack_and_verify("launchers", other_plat, sibling_launchers, other_sp, other_mp))
+        produced.append(run_pack_and_verify("assets", "switch1", assets_nsp, None, None))
+        for plat in target_platforms:
+            sp_p, mp_p = nso_by_plat[plat]
+            launchers_nsp = out_dir / default_launchers_name(plat)
+            produced.append(run_pack_and_verify("launchers", plat, launchers_nsp, sp_p, mp_p))
 
     for p_out in produced:
         sz = p_out.stat().st_size

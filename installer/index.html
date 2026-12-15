@@ -48,36 +48,46 @@
     </section>
     <section id="nsp-panel" class="setup" aria-label="Multi-Title LZ4 NSP Packing" hidden>
       <div class="step">
-        <div><h2>Pack Mode</h2><p>Combined all-in-one NSP, split (shared Switch 1/2 Assets DLC + tiny Launcher NSPs), launchers-only update, or shared Assets DLC only.</p></div>
+        <div><h2>Pack Mode</h2><p>Choose either a single All-in-One NSP for one console, or Split NSPs (shared OpenBLOPS-Assets.nsp + tiny OpenBLOPS-NX.nsp / OpenBLOPS-NX2.nsp).</p></div>
         <select id="nsp-pack-mode" aria-label="Pack Mode">
-          <option value="all">All-in-One Combined NSP (SP + MP + Shared DLC)</option>
-          <option value="split">Split NSPs (Shared Assets DLC + Launcher NSPs)</option>
-          <option value="launchers">Launchers-Only NSP (~42 MiB SP + MP, no game assets needed)</option>
-          <option value="assets">Shared Assets DLC NSP Only (Switch 1 &amp; Switch 2)</option>
+          <option value="all">All-in-One Combined NSP (SP + MP + Game Assets in 1 file)</option>
+          <option value="split" selected>Split NSPs — OpenBLOPS-Assets.nsp + OpenBLOPS-NX / NX2.nsp (Recommended)</option>
+          <option value="launchers">Console Launcher Only — OpenBLOPS-NX.nsp / OpenBLOPS-NX2.nsp (~42 MiB, no game files)</option>
+          <option value="assets">Shared Assets Only — OpenBLOPS-Assets.nsp (works on Switch 1 &amp; Switch 2)</option>
         </select>
       </div>
-      <div class="step">
-        <div><h2>Local BO1 Folder Path</h2><p>Full path on this PC (contains main/, zone/, localization.txt, and optional mods/; not needed for Launchers-Only).</p></div>
+      <div class="step" id="nsp-platform-row">
+        <div><h2>Target Console(s)</h2><p>Pick Switch 1, Switch 2, or Both (packs both consoles cleanly in one pass).</p></div>
+        <select id="nsp-platform" aria-label="Target Console(s)">
+          <option value="switch1">Nintendo Switch (OpenBLOPS-NX.nsp)</option>
+          <option value="switch2">Nintendo Switch 2 (OpenBLOPS-NX2.nsp)</option>
+          <option value="both">Both Switch 1 &amp; Switch 2 (OpenBLOPS-NX.nsp + OpenBLOPS-NX2.nsp)</option>
+        </select>
+      </div>
+      <div class="step" id="nsp-game-dir-row">
+        <div><h2>Local BO1 Folder Path</h2><p>Full path on this PC containing main/, zone/, localization.txt, and optional mods/.</p></div>
         <input id="nsp-game-dir" type="text" placeholder="C:\Games\Call of Duty Black Ops">
       </div>
       <div class="step">
-        <div><h2>Output NSP Path</h2><p>Destination .nsp file path (packs SP + MP + shared Horizon 12.0+ LZ4 DLC).</p></div>
-        <input id="nsp-out-path" type="text" placeholder="C:\Output\OpenBLOPS-NX-Complete-LZ4.nsp">
+        <div><h2>Output Path</h2><p id="nsp-out-label">Destination folder for the generated NSP file(s).</p></div>
+        <input id="nsp-out-path" type="text" placeholder="C:\Output">
       </div>
       <div class="step">
         <div><h2>Switch prod.keys Path</h2><p>Your dumped Nintendo Switch prod.keys file (stays local on this PC).</p></div>
         <input id="nsp-keys-path" type="text" placeholder="C:\Users\...\prod.keys">
       </div>
-      <div class="step">
+      <div class="step" id="nsp-options-row">
         <div><h2>Packer Options <span class="optional">(optional)</span></h2><p>Lossless KBZZ (Zstd) compresses .kbz zones natively on Switch; optionally unlock all 4 CPU cores or exclude mods/.</p></div>
         <div class="buttons">
-          <label><input id="nsp-kbzz" type="checkbox" checked> Compress .kbz with KBZZ (Zstd)</label>
-          <label>Zstd level <input id="nsp-kbz-level" type="number" min="1" max="19" value="9" style="width:4em"></label>
-          <label><input id="nsp-all-cores" type="checkbox"> Enable all 4 CPU cores</label>
-          <label><input id="nsp-no-mods" type="checkbox"> Exclude mods/ (clean base NSP)</label>
+          <span id="nsp-kbzz-wrap">
+            <label><input id="nsp-kbzz" type="checkbox" checked> Compress .kbz with KBZZ (Zstd)</label>
+            <label>Zstd level <input id="nsp-kbz-level" type="number" min="1" max="19" value="9" style="width:4em"></label>
+          </span>
+          <label id="nsp-all-cores-wrap"><input id="nsp-all-cores" type="checkbox"> Enable all 4 CPU cores</label>
+          <label id="nsp-no-mods-wrap"><input id="nsp-no-mods" type="checkbox"> Exclude mods/ (clean base NSP)</label>
         </div>
       </div>
-      <div class="step">
+      <div class="step" id="nsp-subsdks-row">
         <div><h2>Atmosphere NSO Mods <span class="optional">(optional)</span></h2><p>Verifies exact Build ID match and exports ready-to-drop atmosphere/ folder next to the NSP.</p></div>
         <select id="nsp-with-subsdks" aria-label="Atmosphere NSO Mods">
           <option value="none">None</option>
@@ -87,6 +97,7 @@
         </select>
       </div>
       <div class="action">
+        <p id="nsp-preview">Will create: OpenBLOPS-Assets.nsp + OpenBLOPS-NX.nsp</p>
         <p id="nsp-status">Powered by local serve.py + tools/nx/pack-nsp.py.</p>
         <button id="nsp-run" class="primary" type="button">Pack LZ4 NSP</button>
       </div>

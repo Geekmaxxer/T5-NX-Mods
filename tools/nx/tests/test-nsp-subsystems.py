@@ -567,10 +567,11 @@ def test_split_nsp_layouts(repo: Path, out_dir: Path) -> None:
             "-StageDir", str(td / "split_stage"),
             "-OutPath", str(split_out), "-KeysPath", str(keys),
         ], check=True, stdout=subprocess.DEVNULL)
-        assert (split_out / "OpenBLOPS-Assets-Base-Clean-DLC-LZ4.nsp").is_file()
-        assert (split_out / "OpenBLOPS-NX-Launchers.nsp").is_file()
-        assert "PASS [Assets-DLC-Only]" in run_verify(split_out / "OpenBLOPS-Assets-Base-Clean-DLC-LZ4.nsp")
-        assert "PASS [Launchers-Only]" in run_verify(split_out / "OpenBLOPS-NX-Launchers.nsp")
+        assert (split_out / "OpenBLOPS-Assets.nsp").is_file()
+        assert (split_out / "OpenBLOPS-NX.nsp").is_file()
+        assert not (split_out / "OpenBLOPS-NX2.nsp").exists(), "switch1 split must not emit OpenBLOPS-NX2.nsp"
+        assert "PASS [Assets-DLC-Only]" in run_verify(split_out / "OpenBLOPS-Assets.nsp")
+        assert "PASS [Launchers-Only]" in run_verify(split_out / "OpenBLOPS-NX.nsp")
 
         # Launchers-only via pack-nsp.ps1 with NO -GameDir and -WithSubsdks both
         l_only_dir = td / "launchers_only_out"
@@ -580,9 +581,33 @@ def test_split_nsp_layouts(repo: Path, out_dir: Path) -> None:
             "-WithSubsdks", "both",
             "-OutPath", str(l_only_dir), "-KeysPath", str(keys),
         ], check=True, stdout=subprocess.DEVNULL)
-        assert (l_only_dir / "OpenBLOPS-NX-Launchers.nsp").is_file()
+        assert (l_only_dir / "OpenBLOPS-NX.nsp").is_file()
         assert (l_only_dir / "atmosphere" / "contents" / "0100B01015000000" / "exefs" / "subsdk1").is_file()
         assert (l_only_dir / "atmosphere" / "contents" / "0100B01015000000" / "exefs" / "subsdk0").is_file()
+
+        # If Switch 2 NSOs are built, also verify -Platform switch2 and -Platform both end-to-end
+        sw2_sp_real = repo / "build-nx" / "NX2-build" / "OpenBLOPS-NX2.nso"
+        sw2_mp_real = repo / "build-nx" / "NX2-build" / "OpenBLOPS-NX2-MP.nso"
+        if sw2_sp_real.is_file() and sw2_mp_real.is_file():
+            sw2_only_dir = td / "sw2_only_out"
+            subprocess.run([
+                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1),
+                "-PackMode", "Launchers", "-Platform", "switch2",
+                "-OutPath", str(sw2_only_dir), "-KeysPath", str(keys),
+            ], check=True, stdout=subprocess.DEVNULL)
+            assert (sw2_only_dir / "OpenBLOPS-NX2.nsp").is_file()
+            assert "PASS [Launchers-Only]" in run_verify(sw2_only_dir / "OpenBLOPS-NX2.nsp")
+
+            both_dir = td / "both_launchers_out"
+            subprocess.run([
+                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1),
+                "-PackMode", "Launchers", "-Platform", "both",
+                "-OutPath", str(both_dir), "-KeysPath", str(keys),
+            ], check=True, stdout=subprocess.DEVNULL)
+            assert (both_dir / "OpenBLOPS-NX.nsp").is_file()
+            assert (both_dir / "OpenBLOPS-NX2.nsp").is_file()
+            assert "PASS [Launchers-Only]" in run_verify(both_dir / "OpenBLOPS-NX.nsp")
+            assert "PASS [Launchers-Only]" in run_verify(both_dir / "OpenBLOPS-NX2.nsp")
 
     print("PASS: Split-NSP layouts (Sw1/Sw2 Launchers-Only + Shared Assets-DLC-Only + Split mode + FAC/FAH 0100b01015001001)")
 
