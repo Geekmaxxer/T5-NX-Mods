@@ -93,8 +93,10 @@ by default, and strict IVFC + BKTR + NPDM + NACP cryptographic verification).
 Build `nsppack` once from source before packing:
 
 ```sh
-# Windows (Clang/LLVM x64) or Linux/macOS (g++/clang++)
-clang++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -o tools/nx/nsppack/nsppack.exe tools/nx/nsppack/nsppack.cpp
+# Windows (MSVC x64 Developer Prompt — uses native CNG BCrypt for RSA-2048 PSS header_sign_2)
+cl /nologo /std:c++20 /O2 /EHsc /MD /DNOMINMAX /Fe:tools/nx/nsppack/nsppack.exe tools/nx/nsppack/nsppack.cpp bcrypt.lib
+# Windows (Clang/LLVM or MinGW-w64 x64)
+clang++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -o tools/nx/nsppack/nsppack.exe tools/nx/nsppack/nsppack.cpp -lbcrypt
 ./tools/nx/nsppack/nsppack.exe self-test
 ```
 

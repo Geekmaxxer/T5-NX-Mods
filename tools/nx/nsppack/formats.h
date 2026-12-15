@@ -222,8 +222,8 @@ public:
             wr32(lv + 16, 14); // log2(0x4000)
             wr32(lv + 20, 0);
         }
-        std::memset(fsHdr + 0xC0, 0, 0x20); // salt source
-        std::memcpy(fsHdr + 0xE0, ivfc.masterHash.data(), 0x20);
+        std::memset(p + 0xA0, 0, 0x20);                      // fsHdr + 0xA8..0xC8: salt_source
+        std::memcpy(p + 0xC0, ivfc.masterHash.data(), 0x20); // fsHdr + 0xC8..0xE8: master_hash
     }
 
 private:
@@ -374,8 +374,8 @@ inline std::vector<CompressionEntry> parse(const u8 *table, size_t tableSize, co
 
 // ---- Streaming RomFS v1 Builder ---------------------------------------------
 struct RomFsSourceFile {
-    std::string relPath;     // forward-slash relative path without leading '/'
-    std::string diskPath;    // non-empty if backed by disk file
+    std::string relPath;     // UTF-8 forward-slash relative path without leading '/'
+    fs::path    diskPath;    // non-empty if backed by disk file (native wide path on Windows)
     std::vector<u8> memData; // used if diskPath is empty
     u64 size = 0;
     u64 romfsDataOff = 0;    // relative to header.fileDataOff
@@ -391,9 +391,10 @@ struct RomFsPlan {
 inline u32 romfsBucketCount(u32 entries) {
     if (entries < 3) return 3;
     if (entries < 19) return entries | 1u;
-    u32 n = entries | 1u;
-    while ((n % 2 == 0) || (n % 3 == 0) || (n % 5 == 0) || (n % 7 == 0) || (n % 11 == 0) || (n % 13 == 0))
-        n += 2;
+    u32 n = entries;
+    while ((n % 2 == 0) || (n % 3 == 0) || (n % 5 == 0) || (n % 7 == 0) ||
+           (n % 11 == 0) || (n % 13 == 0) || (n % 17 == 0))
+        ++n;
     return n;
 }
 
@@ -581,7 +582,8 @@ inline std::vector<u8> generateMainNpdm(
     u64 coiMin,
     u64 coiMax,
     const std::vector<u64> &contentOwnerIds,
-    bool allCores = false)
+    bool allCores = false,
+    const u8 *acidModulus256 = nullptr)
 {
     // Build FAC (for ACID): 44 bytes with CoiCount=0 and [CoiMin..CoiMax] range + full FS perms.
     std::vector<u8> fac(44, 0);
@@ -612,11 +614,11 @@ inline std::vector<u8> generateMainNpdm(
             wr64(fah.data() + 32 + i * 8, sortedCois[i]);
     }
 
-    // Service Access Control (SAC): wildcard "*" client access (standard homebrew/NSP app).
-    std::vector<u8> sac = { 0x00, (u8)'*' };
+    // Service Access Control (SAC): wildcard "*" host + client access (matching npdmtool / hacBrewPack).
+    std::vector<u8> sac = { 0x80, (u8)'*', 0x00, (u8)'*' };
 
     // Kernel Access Control (KAC):
-    //   - ThreadInfo (type 3): prio [0x1C..0x3B], cores [0..2]
+    //   - CorePriority (type 3): lowestPrio=0x3B (59), highestPrio=0x1C (28), cores [0..2] (or [0..3])
     //   - EnableSystemCalls (type 4): exact valid Horizon Application SVC masks (indices 0..2)
     //     Index 0 (0x00..0x17): 0xFFFFFE (all except non-existent SVC 0x00)
     //     Index 1 (0x18..0x2F): 0x00F3FEFF (standard retail/libnx application SVCs)
@@ -625,9 +627,10 @@ inline std::vector<u8> generateMainNpdm(
     //   - MinKernelVersion (type 14): 0x0030
     //   - HandleTableSize (type 15): 0x200
     std::vector<u32> kacWords;
-    // ThreadInfo: bits [0..3]=0b0111 (type 3), lowestPrio[4..9]=0x1C, highestPrio[10..15]=0x3B, minCore[16..23]=0, maxCore[24..31]=2 (or 3 when --all-cores)
+    // CorePriority: bits[0..3]=0x7, bits[4..9]=LowestThreadPriority(0x3B=59),
+    // bits[10..15]=HighestThreadPriority(0x1C=28), bits[16..23]=MinCore(0), bits[24..31]=MaxCore(2 or 3)
     const u32 maxCore = allCores ? 3u : 2u;
-    kacWords.push_back(0x07u | (0x1Cu << 4) | (0x3Bu << 10) | (0u << 16) | (maxCore << 24));
+    kacWords.push_back(0x07u | (0x3Bu << 4) | (0x1Cu << 10) | (0u << 16) | (maxCore << 24));
     // EnableSystemCalls (type 4: low 5 bits = 0b01111, mask 24 bits [5..28], index [29..31])
     kacWords.push_back(0x0Fu | (0xFFFFFEu << 5) | (0u << 29));
     kacWords.push_back(0x0Fu | (0x00F3FEFFu << 5) | (1u << 29));
@@ -642,30 +645,14 @@ inline std::vector<u8> generateMainNpdm(
     std::vector<u8> kac(kacWords.size() * 4);
     for (size_t i = 0; i < kacWords.size(); ++i) wr32(kac.data() + i * 4, kacWords[i]);
 
-    // Build ACI0
-    const u32 aci0FahOff = 0x40;
-    const u32 aci0SacOff = (u32)alignUp(aci0FahOff + fah.size(), 0x10);
-    const u32 aci0KacOff = (u32)alignUp(aci0SacOff + sac.size(), 0x10);
-    const u32 aci0Size   = (u32)alignUp(aci0KacOff + kac.size(), 0x10);
-    std::vector<u8> aci0(aci0Size, 0);
-    std::memcpy(aci0.data(), "ACI0", 4);
-    wr64(aci0.data() + 0x10, titleId);
-    wr32(aci0.data() + 0x20, aci0FahOff);
-    wr32(aci0.data() + 0x24, (u32)fah.size());
-    wr32(aci0.data() + 0x28, aci0SacOff);
-    wr32(aci0.data() + 0x2C, (u32)sac.size());
-    wr32(aci0.data() + 0x30, aci0KacOff);
-    wr32(aci0.data() + 0x34, (u32)kac.size());
-    std::memcpy(aci0.data() + aci0FahOff, fah.data(), fah.size());
-    std::memcpy(aci0.data() + aci0SacOff, sac.data(), sac.size());
-    std::memcpy(aci0.data() + aci0KacOff, kac.data(), kac.size());
-
-    // Build ACID (0x200 sig + 0x40 header + FAC + SAC + KAC)
+    // Build ACID (0x200 sig+modulus + 0x40 header + FAC + SAC + KAC), matching npdmtool.c layout
     const u32 acidFacOff = 0x240;
     const u32 acidSacOff = (u32)alignUp(acidFacOff + fac.size(), 0x10);
     const u32 acidKacOff = (u32)alignUp(acidSacOff + sac.size(), 0x10);
-    const u32 acidSize   = (u32)alignUp(acidKacOff + kac.size(), 0x10);
+    const u32 acidSize   = acidKacOff + (u32)kac.size();
     std::vector<u8> acid(acidSize, 0);
+    if (acidModulus256)
+        std::memcpy(acid.data() + 0x100, acidModulus256, 0x100);
     std::memcpy(acid.data() + 0x200, "ACID", 4);
     wr32(acid.data() + 0x204, acidSize - 0x100);
     wr32(acid.data() + 0x20C, 0x01); // IsRetail | PoolPartition=Application (0)
@@ -681,10 +668,28 @@ inline std::vector<u8> generateMainNpdm(
     std::memcpy(acid.data() + acidSacOff, sac.data(), sac.size());
     std::memcpy(acid.data() + acidKacOff, kac.data(), kac.size());
 
-    // Build META header (0x80 bytes) + ACI0 + ACID
-    const u32 metaAci0Off = 0x80;
-    const u32 metaAcidOff = (u32)alignUp(metaAci0Off + aci0.size(), 0x10);
-    const u32 totalSize   = metaAcidOff + (u32)acid.size();
+    // Build ACI0 (0x40 header + FAH + SAC + KAC)
+    const u32 aci0FahOff = 0x40;
+    const u32 aci0SacOff = (u32)alignUp(aci0FahOff + fah.size(), 0x10);
+    const u32 aci0KacOff = (u32)alignUp(aci0SacOff + sac.size(), 0x10);
+    const u32 aci0Size   = aci0KacOff + (u32)kac.size();
+    std::vector<u8> aci0(aci0Size, 0);
+    std::memcpy(aci0.data(), "ACI0", 4);
+    wr64(aci0.data() + 0x10, titleId);
+    wr32(aci0.data() + 0x20, aci0FahOff);
+    wr32(aci0.data() + 0x24, (u32)fah.size());
+    wr32(aci0.data() + 0x28, aci0SacOff);
+    wr32(aci0.data() + 0x2C, (u32)sac.size());
+    wr32(aci0.data() + 0x30, aci0KacOff);
+    wr32(aci0.data() + 0x34, (u32)kac.size());
+    std::memcpy(aci0.data() + aci0FahOff, fah.data(), fah.size());
+    std::memcpy(aci0.data() + aci0SacOff, sac.data(), sac.size());
+    std::memcpy(aci0.data() + aci0KacOff, kac.data(), kac.size());
+
+    // Build META header (0x80 bytes) + ACID + aligned ACI0 (matching npdmtool.c)
+    const u32 metaAcidOff = 0x80;
+    const u32 metaAci0Off = (u32)alignUp(metaAcidOff + acid.size(), 0x10);
+    const u32 totalSize   = metaAci0Off + (u32)aci0.size();
     std::vector<u8> npdm(totalSize, 0);
     std::memcpy(npdm.data(), "META", 4);
     npdm[0x0C] = 0x07; // 64-bit instructions (bit0) + 39-bit AddressSpace64Bit (bits1..3 = 3)
@@ -696,8 +701,8 @@ inline std::vector<u8> generateMainNpdm(
     wr32(npdm.data() + 0x74, (u32)aci0.size());
     wr32(npdm.data() + 0x78, metaAcidOff);
     wr32(npdm.data() + 0x7C, (u32)acid.size());
-    std::memcpy(npdm.data() + metaAci0Off, aci0.data(), aci0.size());
     std::memcpy(npdm.data() + metaAcidOff, acid.data(), acid.size());
+    std::memcpy(npdm.data() + metaAci0Off, aci0.data(), aci0.size());
     return npdm;
 }
 
@@ -720,23 +725,26 @@ inline std::vector<u8> generateControlNacp(
     nacp[0x3026] = 0; // UserAccountSwitchLock = 0
     nacp[0x3027] = 0; // AddOnContentRegistrationType = AllOnLaunch
     wr32(nacp.data() + 0x3028, 0); // AttributeFlag
-    wr32(nacp.data() + 0x302C, 0x00007FFF); // SupportedLanguageFlag (all languages)
+    wr32(nacp.data() + 0x302C, 0x00000001u); // SupportedLanguageFlag (AmericanEnglish; matches icon_AmericanEnglish.dat)
     wr32(nacp.data() + 0x3030, 0); // ParentalControlFlag
-    nacp[0x3034] = 1; // Screenshot = Enabled
+    nacp[0x3034] = 0; // Screenshot = Allow (0=Allow, 1=Deny)
     nacp[0x3035] = 0; // VideoCapture = Disabled
-    nacp[0x3036] = 0; // DataLossConfirmation
-    nacp[0x3037] = 0; // PlayLogPolicy
+    nacp[0x3036] = 0; // DataLossConfirmation = None
+    nacp[0x3037] = 0; // PlayLogPolicy = Open
     wr64(nacp.data() + 0x3038, titleId); // PresenceGroupId
+    std::memset(nacp.data() + 0x3040, 0xFF, 0x20); // RatingAge[0x20] = -1 (unrated)
     std::memcpy(nacp.data() + 0x3060, version.data(), std::min<size_t>(version.size(), 15)); // DisplayVersion
     wr64(nacp.data() + 0x3070, aocBaseId); // AddOnContentBaseId
     wr64(nacp.data() + 0x3078, titleId);   // SaveDataOwnerId
     wr64(nacp.data() + 0x3080, 0x0000000000100000ull); // UserAccountSaveDataSize (1 MiB; profiles live on SD)
     wr64(nacp.data() + 0x3088, 0x0000000000100000ull); // UserAccountSaveDataJournalSize (1 MiB)
-    wr64(nacp.data() + 0x3098, 0x0000000000100000ull); // UserAccountSaveDataSizeMax (1 MiB)
-    wr64(nacp.data() + 0x30A0, 0x0000000000100000ull); // UserAccountSaveDataJournalSizeMax (1 MiB)
-    wr64(nacp.data() + 0x30A8, titleId); // LocalCommunicationId[0]
-    nacp[0x30F0] = 0; // LogoType = LicensedByNintendo
-    nacp[0x30F1] = 0; // LogoHandling
+    // 0x3090..0x30AF: DeviceSaveDataSize, DeviceSaveDataJournalSize, BcatDeliveryCacheStorageSize, ApplicationErrorCodeCategory = 0
+    for (int i = 0; i < 8; ++i)
+        wr64(nacp.data() + 0x30B0 + i * 8, titleId); // LocalCommunicationId[0..7]
+    nacp[0x30F0] = 2; // LogoType = Nintendo
+    nacp[0x30F1] = 0; // LogoHandling = Auto
+    wr64(nacp.data() + 0x3148, 0x0000000000100000ull); // UserAccountSaveDataSizeMax (1 MiB)
+    wr64(nacp.data() + 0x3150, 0x0000000000100000ull); // UserAccountSaveDataJournalSizeMax (1 MiB)
     return nacp;
 }
 
@@ -776,7 +784,8 @@ inline std::vector<u8> generateCnmtBinary(
         std::memcpy(r + 0x00, records[i].sha256.data(), 32);
         std::memcpy(r + 0x20, records[i].sha256.data(), 16); // NCA ID = first 16 bytes of SHA-256
         u64 sz = records[i].size;
-        for (int b = 0; b < 6; ++b) r[0x30 + b] = (u8)((sz >> (b * 8)) & 0xFF);
+        for (int b = 0; b < 5; ++b) r[0x30 + b] = (u8)((sz >> (b * 8)) & 0xFF);
+        r[0x35] = 0; // ContentAttributes
         r[0x36] = records[i].cnmtType;
         r[0x37] = records[i].idOffset;
     }

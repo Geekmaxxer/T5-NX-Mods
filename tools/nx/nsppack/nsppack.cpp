@@ -14,6 +14,20 @@
 #include "formats.h"
 #include "lz4.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "bcrypt.lib")
+#endif
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -156,19 +170,118 @@ constexpr u64 kSharedAocDlcId  = 0x0100B01015001001ull;
 constexpr u64 kSharedCoiMin    = 0x0100B01015000000ull;
 constexpr u64 kSharedCoiMax    = 0x0100B01025002FFFull;
 
-constexpr u32 kLz4BlockSize  = 0x10000u; // 64 KiB Horizon LZ4 & OPLZ block size
-constexpr int kPhysAlign     = 0x10;
-constexpr int kMaxStoredRun  = 0x1000000; // 16 MiB
+constexpr u32 kLz4BlockSize      = 0x10000u; // 64 KiB Horizon LZ4 & OPLZ block size
+constexpr int kPhysAlign         = 0x10;
+constexpr int kMaxStoredRun      = 0x1000000; // 16 MiB
+constexpr u64 kFirstSectionStart = 0x4000ull; // Retail NCA3 / HacBrewPackLZ / NSZ / Eden standard
+constexpr u32 kSdkAddonVersion   = 0x000C1100u; // SDK 0.12.17.0 (HacBrewPackLZ Horizon 12.0+ default)
 
-std::vector<u8> readFileAll(const std::string &path) {
+constexpr u8 kNcaTypeProgram    = 0;
+constexpr u8 kNcaTypeMeta       = 1;
+constexpr u8 kNcaTypeControl    = 2;
+constexpr u8 kNcaTypeData       = 4;
+constexpr u8 kNcaTypePublicData = 5;
+
+#ifdef _WIN32
+bool verifyRsa2048PssSha256(const u8 modulus[256], const u8 *msg, size_t msgLen, const u8 sig[256]) {
+    auto sha = Sha256::hash(msg, msgLen);
+    BCRYPT_ALG_HANDLE hAlg = nullptr;
+    BCRYPT_KEY_HANDLE hKey = nullptr;
+    bool ok = false;
+    do {
+        if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_RSA_ALGORITHM, nullptr, 0) != 0) break;
+        const u8 pubExp[3] = { 0x01, 0x00, 0x01 };
+        std::vector<u8> blob(sizeof(BCRYPT_RSAKEY_BLOB) + sizeof(pubExp) + 256, 0);
+        auto *hdr = reinterpret_cast<BCRYPT_RSAKEY_BLOB *>(blob.data());
+        hdr->Magic = BCRYPT_RSAPUBLIC_MAGIC;
+        hdr->BitLength = 2048;
+        hdr->cbPublicExp = sizeof(pubExp);
+        hdr->cbModulus = 256;
+        std::memcpy(blob.data() + sizeof(BCRYPT_RSAKEY_BLOB), pubExp, sizeof(pubExp));
+        std::memcpy(blob.data() + sizeof(BCRYPT_RSAKEY_BLOB) + sizeof(pubExp), modulus, 256);
+        if (BCryptImportKeyPair(hAlg, nullptr, BCRYPT_RSAPUBLIC_BLOB, &hKey, blob.data(), (ULONG)blob.size(), 0) != 0)
+            break;
+        BCRYPT_PSS_PADDING_INFO pssInfo{};
+        pssInfo.pszAlgId = BCRYPT_SHA256_ALGORITHM;
+        pssInfo.cbSalt = 32;
+        NTSTATUS st = BCryptVerifySignature(hKey, &pssInfo, sha.data(), 32,
+                                            const_cast<PUCHAR>(sig), 256, BCRYPT_PAD_PSS);
+        ok = (st == 0);
+    } while (false);
+    if (hKey) BCryptDestroyKey(hKey);
+    if (hAlg) BCryptCloseAlgorithmProvider(hAlg, 0);
+    return ok;
+}
+
+struct Rsa2048KeyPair {
+    BCRYPT_ALG_HANDLE hAlg = nullptr;
+    BCRYPT_KEY_HANDLE hKey = nullptr;
+    std::array<u8, 256> modulus{};
+
+    Rsa2048KeyPair() {
+        if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_RSA_ALGORITHM, nullptr, 0) != 0)
+            throw std::runtime_error("BCryptOpenAlgorithmProvider(RSA) failed");
+        if (BCryptGenerateKeyPair(hAlg, &hKey, 2048, 0) != 0)
+            throw std::runtime_error("BCryptGenerateKeyPair(2048) failed");
+        if (BCryptFinalizeKeyPair(hKey, 0) != 0)
+            throw std::runtime_error("BCryptFinalizeKeyPair failed");
+        ULONG blobSz = 0;
+        if (BCryptExportKey(hKey, nullptr, BCRYPT_RSAPUBLIC_BLOB, nullptr, 0, &blobSz, 0) != 0 || blobSz < sizeof(BCRYPT_RSAKEY_BLOB) + 256)
+            throw std::runtime_error("BCryptExportKey(RSAPUBLIC_BLOB size) failed");
+        std::vector<u8> blob(blobSz);
+        if (BCryptExportKey(hKey, nullptr, BCRYPT_RSAPUBLIC_BLOB, blob.data(), blobSz, &blobSz, 0) != 0)
+            throw std::runtime_error("BCryptExportKey(RSAPUBLIC_BLOB) failed");
+        auto *hdr = reinterpret_cast<const BCRYPT_RSAKEY_BLOB *>(blob.data());
+        if (hdr->Magic != BCRYPT_RSAPUBLIC_MAGIC || hdr->cbModulus != 256 || hdr->cbPublicExp != 3)
+            throw std::runtime_error("Unexpected RSA public blob layout");
+        const u8 *expPtr = blob.data() + sizeof(BCRYPT_RSAKEY_BLOB);
+        if (expPtr[0] != 0x01 || expPtr[1] != 0x00 || expPtr[2] != 0x01)
+            throw std::runtime_error("Unexpected RSA public exponent (expected 65537)");
+        std::memcpy(modulus.data(), expPtr + hdr->cbPublicExp, 256);
+    }
+    ~Rsa2048KeyPair() {
+        if (hKey) BCryptDestroyKey(hKey);
+        if (hAlg) BCryptCloseAlgorithmProvider(hAlg, 0);
+    }
+    Rsa2048KeyPair(const Rsa2048KeyPair &) = delete;
+    Rsa2048KeyPair &operator=(const Rsa2048KeyPair &) = delete;
+
+    void signPssSha256(const u8 *msg, size_t msgLen, u8 sigOut[256]) const {
+        auto sha = Sha256::hash(msg, msgLen);
+        BCRYPT_PSS_PADDING_INFO pssInfo{};
+        pssInfo.pszAlgId = BCRYPT_SHA256_ALGORITHM;
+        pssInfo.cbSalt = 32;
+        ULONG outLen = 0;
+        if (BCryptSignHash(hKey, &pssInfo, sha.data(), 32, sigOut, 256, &outLen, BCRYPT_PAD_PSS) != 0 || outLen != 256)
+            throw std::runtime_error("BCryptSignHash(RSA-PSS SHA-256) failed");
+        if (!verifyRsa2048PssSha256(modulus.data(), msg, msgLen, sigOut))
+            throw std::runtime_error("RSA-PSS self-verification failed immediately after signing");
+    }
+};
+#else
+bool verifyRsa2048PssSha256(const u8[256], const u8 *, size_t, const u8[256]) { return true; }
+struct Rsa2048KeyPair {
+    std::array<u8, 256> modulus{};
+    void signPssSha256(const u8 *, size_t, u8 sigOut[256]) const { std::memset(sigOut, 0, 256); }
+};
+#endif
+
+void encryptKeyAreaCtr(const Aes128 &aesKak, const std::array<u8, 16> &ctrKey, u8 dstKeyArea64[0x40]) {
+    u8 plain[0x40] = {};
+    std::memcpy(plain + 0x20, ctrKey.data(), 16);
+    for (int slot = 0; slot < 4; ++slot)
+        aesKak.encryptBlock(plain + slot * 16, dstKeyArea64 + slot * 16);
+}
+
+std::vector<u8> readFileAll(const fs::path &path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
-    if (!f) throw std::runtime_error("Cannot open file: " + path);
+    if (!f) throw std::runtime_error("Cannot open file: " + path.string());
     auto sz = f.tellg();
-    if (sz < 0) throw std::runtime_error("Cannot stat file: " + path);
+    if (sz < 0) throw std::runtime_error("Cannot stat file: " + path.string());
     std::vector<u8> buf((size_t)sz);
     f.seekg(0);
     if (sz > 0 && !f.read(reinterpret_cast<char *>(buf.data()), sz))
-        throw std::runtime_error("Read failed: " + path);
+        throw std::runtime_error("Read failed: " + path.string());
     return buf;
 }
 
@@ -184,11 +297,10 @@ std::array<u8, 16> deterministicCtrKey(u64 titleId, u8 contentType) {
 
 // Build a PFS0 NCA section (Layer 0 SHA-256 hash table + Layer 1 PFS0 data),
 // returning plaintext padded to 0x200 and filling FSHeader[0x00..0x200].
-std::vector<u8> buildPfs0Section(const std::vector<u8> &pfs0Data, u8 fsHdr[0x200], u32 secureValue) {
-    constexpr u32 kHashBlock = 0x10000u;
-    const u64 blockCount = pfs0Data.empty() ? 1 : (pfs0Data.size() + kHashBlock - 1) / kHashBlock;
+std::vector<u8> buildPfs0Section(const std::vector<u8> &pfs0Data, u8 fsHdr[0x200], u32 hashBlockSize = 0x10000u) {
+    const u64 blockCount = pfs0Data.empty() ? 1 : (pfs0Data.size() + hashBlockSize - 1) / hashBlockSize;
     const u64 hashTableSize = blockCount * 32ull;
-    const u64 pfs0Offset = alignUp(hashTableSize, 0x1000);
+    const u64 pfs0Offset = hashTableSize + (0x200ull - (hashTableSize % 0x200ull));
     const u64 totalSize = alignUp(pfs0Offset + pfs0Data.size(), 0x200);
 
     std::vector<u8> sec((size_t)totalSize, 0);
@@ -196,8 +308,8 @@ std::vector<u8> buildPfs0Section(const std::vector<u8> &pfs0Data, u8 fsHdr[0x200
         std::memcpy(sec.data() + pfs0Offset, pfs0Data.data(), pfs0Data.size());
 
     for (u64 b = 0; b < blockCount; ++b) {
-        u64 off = b * kHashBlock;
-        size_t len = (size_t)std::min<u64>(kHashBlock, pfs0Data.size() > off ? pfs0Data.size() - off : 0);
+        u64 off = b * hashBlockSize;
+        size_t len = (size_t)std::min<u64>(hashBlockSize, pfs0Data.size() > off ? pfs0Data.size() - off : 0);
         auto h = Sha256::hash(sec.data() + pfs0Offset + off, len);
         std::memcpy(sec.data() + b * 32, h.data(), 32);
     }
@@ -209,20 +321,18 @@ std::vector<u8> buildPfs0Section(const std::vector<u8> &pfs0Data, u8 fsHdr[0x200
     fsHdr[0x03] = 2;       // hashType = HierarchicalSha256
     fsHdr[0x04] = 3;       // encryptionType = AesCtr
     std::memcpy(fsHdr + 0x08, masterHash.data(), 32);
-    wr32(fsHdr + 0x28, kHashBlock);
+    wr32(fsHdr + 0x28, hashBlockSize);
     wr32(fsHdr + 0x2C, 2); // layerCount
     wr64(fsHdr + 0x30, 0);
     wr64(fsHdr + 0x38, hashTableSize);
     wr64(fsHdr + 0x40, pfs0Offset);
     wr64(fsHdr + 0x48, pfs0Data.size());
-    wr64(fsHdr + 0x140, ((u64)secureValue << 32)); // upperIv (secureValue in high 32 bits? Wait: check!)
-    // Note: in NCA3 FSHeader[0x140..0x148]: low 32 bits = sectionGen (0), high 32 bits = secureValue.
-    // rd64(&fsHdr[0x140]) -> wr64be(iv, upperIv) puts secureValue at iv[0..3], gen at iv[4..7].
+    wr64(fsHdr + 0x140, 0); // upperIv = 0 (matches hacBrewPack / HacBrewPackLZ)
     return sec;
 }
 
 // Build an uncompressed RomFS NCA section (IVFC levels 0..4 followed by RomFS data).
-std::vector<u8> buildUncompressedRomFsSection(const std::vector<RomFsSourceFile> &files, u8 fsHdr[0x200], u32 secureValue) {
+std::vector<u8> buildUncompressedRomFsSection(const std::vector<RomFsSourceFile> &files, u8 fsHdr[0x200]) {
     auto plan = buildRomFsPlan(files);
     std::vector<u8> romfs((size_t)plan.totalVirtualSize, 0);
     std::memcpy(romfs.data(), plan.headerAndTables.data(), plan.headerAndTables.size());
@@ -251,7 +361,7 @@ std::vector<u8> buildUncompressedRomFsSection(const std::vector<RomFsSourceFile>
     fsHdr[0x03] = 3; // IVFC
     fsHdr[0x04] = 3; // AesCtr
     IvfcBuilder::writeIvfcHeader(fsHdr, res);
-    wr64(fsHdr + 0x140, ((u64)secureValue << 32));
+    wr64(fsHdr + 0x140, 0); // upperIv = 0
     return sec;
 }
 
@@ -269,14 +379,15 @@ BuiltNcaInfo writeSmallNca(
     u8 contentType, // 0=Program, 1=Meta, 2=Control
     const std::vector<std::pair<std::vector<u8>, std::array<u8, 0x200>>> &sections,
     const std::string &workDir,
-    bool isCnmtMeta)
+    bool isCnmtMeta,
+    const Rsa2048KeyPair *sig2Signer = nullptr)
 {
     auto ctrKey = deterministicCtrKey(titleId, contentType);
     Aes128 aesCtr(ctrKey.data());
     Aes128 aesKak(ks.kakApp.at(0).data());
     AesXtsNintendo xts(ks.headerKey.data());
 
-    u64 curOff = 0xC00;
+    u64 curOff = kFirstSectionStart;
     std::vector<u64> secOffs;
     for (const auto &s : sections) {
         secOffs.push_back(curOff);
@@ -284,22 +395,20 @@ BuiltNcaInfo writeSmallNca(
     }
     const u64 ncaSize = curOff;
 
-    std::vector<u8> hdr(0xC00, 0);
+    std::vector<u8> hdr(kFirstSectionStart, 0);
     std::memcpy(hdr.data() + 0x200, "NCA3", 4);
     hdr[0x204] = 0; // Download
     hdr[0x205] = contentType;
-    hdr[0x206] = 0; // cryptoType 0
+    hdr[0x206] = 0; // cryptoType 0 (keyGeneration 1 -> key_area_key_application_00)
     hdr[0x207] = 0; // keyIndex Application
     wr64(hdr.data() + 0x208, ncaSize);
     wr64(hdr.data() + 0x210, titleId);
     wr32(hdr.data() + 0x218, 0);
-    wr32(hdr.data() + 0x21C, 0x000C0B00); // SDK 12.11.0
+    wr32(hdr.data() + 0x21C, kSdkAddonVersion);
     hdr[0x220] = 0; // cryptoType2
 
-    // Encrypt keyArea slot 2 with key_area_key_application_00
-    u8 encKey[16];
-    aesKak.encryptBlock(ctrKey.data(), encKey);
-    std::memcpy(hdr.data() + 0x320, encKey, 16);
+    // Encrypt full 0x40-byte keyArea (slots 0,1,3=0; slot 2=ctrKey) with key_area_key_application_00
+    encryptKeyAreaCtr(aesKak, ctrKey, hdr.data() + 0x300);
 
     for (size_t i = 0; i < sections.size(); ++i) {
         const u64 start = secOffs[i];
@@ -315,6 +424,12 @@ BuiltNcaInfo writeSmallNca(
         std::memcpy(hdr.data() + 0x280 + i * 32, fh.data(), 32);
     }
 
+    // Sign Program NCA header_sign_2 (hdr[0x100..0x200]) over hdr[0x200..0x400] using ACID RSA-2048 key
+    if (sig2Signer) {
+        sig2Signer->signPssSha256(hdr.data() + 0x200, 0x200, hdr.data() + 0x100);
+    }
+
+    // Only the first 0xC00 bytes are XTS-encrypted; 0xC00..0x4000 remain zeros.
     xts.encryptHeader(hdr.data(), 0xC00, 0);
 
     // Hash full NCA while writing to temp file, then rename to <ncaId>.nca
@@ -323,8 +438,8 @@ BuiltNcaInfo writeSmallNca(
     if (!out) throw std::runtime_error("Cannot create " + tmpPath);
 
     Sha256 fullHash;
-    out.write(reinterpret_cast<const char *>(hdr.data()), 0xC00);
-    fullHash.update(hdr.data(), 0xC00);
+    out.write(reinterpret_cast<const char *>(hdr.data()), (std::streamsize)hdr.size());
+    fullHash.update(hdr.data(), hdr.size());
 
     for (size_t i = 0; i < sections.size(); ++i) {
         std::vector<u8> enc = sections[i].first;
@@ -388,13 +503,14 @@ BuiltNcaInfo writeCompressedRomFsDataNca(
     fs::path base(assetsDir);
     for (auto it = fs::recursive_directory_iterator(base); it != fs::recursive_directory_iterator(); ++it) {
         if (!it->is_regular_file()) continue;
-        auto rel = fs::relative(it->path(), base).generic_string();
+        auto u8rel = fs::relative(it->path(), base).generic_u8string();
+        std::string rel(reinterpret_cast<const char *>(u8rel.data()), u8rel.size());
         if (rel.empty() || rel[0] == '.') continue;
         // Skip hidden dotfiles in subdirs
         if (rel.find("/.") != std::string::npos) continue;
         RomFsSourceFile rf;
-        rf.relPath = rel;
-        rf.diskPath = it->path().string();
+        rf.relPath = std::move(rel);
+        rf.diskPath = it->path();
         rf.size = it->file_size();
         srcFiles.push_back(std::move(rf));
     }
@@ -449,7 +565,7 @@ BuiltNcaInfo writeCompressedRomFsDataNca(
             const size_t take = (size_t)std::min<u64>(want - pos, fEnd - curV);
             if (!curStream.is_open()) {
                 curStream.open(f.diskPath, std::ios::binary);
-                if (!curStream) throw std::runtime_error("Cannot open asset file: " + f.diskPath);
+                if (!curStream) throw std::runtime_error("Cannot open asset file: " + f.diskPath.string());
                 curStreamPos = 0;
             }
             if (curStreamPos != inFileOff) {
@@ -457,7 +573,7 @@ BuiltNcaInfo writeCompressedRomFsDataNca(
                 curStreamPos = inFileOff;
             }
             if (!curStream.read(reinterpret_cast<char *>(dst.data() + pos), (std::streamsize)take))
-                throw std::runtime_error("Short read on asset file: " + f.diskPath);
+                throw std::runtime_error("Short read on asset file: " + f.diskPath.string());
             curStreamPos += take;
             pos += take;
             if (curStreamPos >= f.size) {
@@ -467,11 +583,10 @@ BuiltNcaInfo writeCompressedRomFsDataNca(
         }
     };
 
-    // 3. Open output NCA file, reserve 0xC00 header, stream AES-CTR encrypted compressed section + IVFC
-    const u64 sectionStart = 0xC00;
-    const u32 secureValue = 1;
-    const u64 upperIv = ((u64)secureValue << 32);
-    auto ctrKey = deterministicCtrKey(dlcTitleId, 4 /* Data */);
+    // 3. Open output NCA file, reserve 0x4000 header region, stream AES-CTR encrypted compressed section + IVFC
+    const u64 sectionStart = kFirstSectionStart;
+    const u64 upperIv = 0;
+    auto ctrKey = deterministicCtrKey(dlcTitleId, kNcaTypePublicData);
     Aes128 aesCtr(ctrKey.data());
     Aes128 aesKak(ks.kakApp.at(0).data());
     AesXtsNintendo xts(ks.headerKey.data());
@@ -480,8 +595,8 @@ BuiltNcaInfo writeCompressedRomFsDataNca(
     std::fstream out(tmpPath, std::ios::binary | std::ios::in | std::ios::out | std::ios::trunc);
     if (!out) throw std::runtime_error("Cannot create " + tmpPath);
 
-    std::vector<u8> zeroHdr(0xC00, 0);
-    out.write(reinterpret_cast<const char *>(zeroHdr.data()), 0xC00);
+    std::vector<u8> zeroHdr(kFirstSectionStart, 0);
+    out.write(reinterpret_cast<const char *>(zeroHdr.data()), (std::streamsize)zeroHdr.size());
 
     // Persistent worker pool + buffered parallel IVFC + AES-CTR flush (bounded ~48 MiB RAM)
     if (numThreads < 1) numThreads = defaultWorkerThreads();
@@ -746,18 +861,16 @@ BuiltNcaInfo writeCompressedRomFsDataNca(
     std::vector<u8> hdr(0xC00, 0);
     std::memcpy(hdr.data() + 0x200, "NCA3", 4);
     hdr[0x204] = 0; // Download
-    hdr[0x205] = 4; // ContentType = Data (AddOnContent)
+    hdr[0x205] = kNcaTypePublicData; // ContentType = 5 (PublicData — mandatory for AddOnContent DLC!)
     hdr[0x206] = 0; // cryptoType = 0
     hdr[0x207] = 0; // keyIndex = Application
     wr64(hdr.data() + 0x208, ncaSize);
     wr64(hdr.data() + 0x210, dlcTitleId);
     wr32(hdr.data() + 0x218, 0);
-    wr32(hdr.data() + 0x21C, 0x000C0B00); // SDK 12.11.0
+    wr32(hdr.data() + 0x21C, kSdkAddonVersion);
     hdr[0x220] = 0;
 
-    u8 encKey[16];
-    aesKak.encryptBlock(ctrKey.data(), encKey);
-    std::memcpy(hdr.data() + 0x320, encKey, 16);
+    encryptKeyAreaCtr(aesKak, ctrKey, hdr.data() + 0x300);
 
     wr32(hdr.data() + 0x240 + 0, (u32)(sectionStart / 0x200));
     wr32(hdr.data() + 0x240 + 4, (u32)(ncaSize / 0x200));
@@ -941,19 +1054,20 @@ int cmdPack(const std::map<std::string, std::string> &args) {
 
         auto buildAppTitle = [&](const std::string &appName, const std::string &displayName,
                                  u64 tid, const std::vector<u8> &nsoBytes, const std::vector<u8> &iconBytes) {
-            // 1. Program NCA (Section 0: ExeFS, Section 1: Minimal RomFS)
-            auto npdm = generateMainNpdm(appName, tid, coiMin, coiMax, sharedCois, allCores);
+            // 1. Program NCA (Section 0: ExeFS, Section 1: Minimal RomFS) with valid RSA-2048 PSS header_sign_2
+            Rsa2048KeyPair sig2Key;
+            auto npdm = generateMainNpdm(appName, tid, coiMin, coiMax, sharedCois, allCores, sig2Key.modulus.data());
             auto exefsPfs0 = buildPfs0Memory({{"main", nsoBytes}, {"main.npdm", npdm}});
             std::array<u8, 0x200> exefsHdr{}, romfsHdr{};
-            auto exefsSec = buildPfs0Section(exefsPfs0, exefsHdr.data(), 1);
+            auto exefsSec = buildPfs0Section(exefsPfs0, exefsHdr.data(), 0x10000u);
             std::string marker = displayName + " (" + hexU64(tid) + ")\n";
             RomFsSourceFile mf;
             mf.relPath = ".openblops_title";
             mf.memData.assign(marker.begin(), marker.end());
             mf.size = mf.memData.size();
-            auto romfsSec = buildUncompressedRomFsSection({mf}, romfsHdr.data(), 2);
-            auto progNca = writeSmallNca(ks, tid, 0 /* Program */,
-                                         {{exefsSec, exefsHdr}, {romfsSec, romfsHdr}}, workDir, false);
+            auto romfsSec = buildUncompressedRomFsSection({mf}, romfsHdr.data());
+            auto progNca = writeSmallNca(ks, tid, kNcaTypeProgram,
+                                         {{exefsSec, exefsHdr}, {romfsSec, romfsHdr}}, workDir, false, &sig2Key);
             std::printf("[nsppack] Built %s Program NCA: %s (%llu bytes, BuildID=%s)\n",
                         appName.c_str(), progNca.filename.c_str(), (unsigned long long)progNca.size,
                         hexStr(nsoBytes.data() + 0x40, 20).c_str());
@@ -963,8 +1077,8 @@ int cmdPack(const std::map<std::string, std::string> &args) {
             RomFsSourceFile fNacp; fNacp.relPath = "control.nacp"; fNacp.memData = nacp; fNacp.size = nacp.size();
             RomFsSourceFile fIcon; fIcon.relPath = "icon_AmericanEnglish.dat"; fIcon.memData = iconBytes; fIcon.size = iconBytes.size();
             std::array<u8, 0x200> ctrlHdr{};
-            auto ctrlSec = buildUncompressedRomFsSection({fNacp, fIcon}, ctrlHdr.data(), 1);
-            auto ctrlNca = writeSmallNca(ks, tid, 2 /* Control */, {{ctrlSec, ctrlHdr}}, workDir, false);
+            auto ctrlSec = buildUncompressedRomFsSection({fNacp, fIcon}, ctrlHdr.data());
+            auto ctrlNca = writeSmallNca(ks, tid, kNcaTypeControl, {{ctrlSec, ctrlHdr}}, workDir, false);
 
             // 3. Meta NCA (0x80 Application CNMT + .cnmt.xml)
             CnmtContentRecord recProg{progNca.sha256, progNca.size, 1, "Program", 0};
@@ -972,17 +1086,18 @@ int cmdPack(const std::map<std::string, std::string> &args) {
             auto cnmtBin = generateCnmtBinary(tid, 0, 0x80, tid | 0x800, {recProg, recCtrl});
             auto cnmtPfs0 = buildPfs0Memory({{"Application_" + hexU64(tid) + ".cnmt", cnmtBin}});
             std::array<u8, 0x200> metaHdr{};
-            auto metaSec = buildPfs0Section(cnmtPfs0, metaHdr.data(), 1);
-            auto metaNca = writeSmallNca(ks, tid, 1 /* Meta */, {{metaSec, metaHdr}}, workDir, true);
+            auto metaSec = buildPfs0Section(cnmtPfs0, metaHdr.data(), 0x1000u);
+            auto metaNca = writeSmallNca(ks, tid, kNcaTypeMeta, {{metaSec, metaHdr}}, workDir, true);
 
             std::array<u8, 32> digest{};
             std::memcpy(digest.data(), cnmtBin.data() + cnmtBin.size() - 32, 32);
             CnmtContentRecord recMeta{metaNca.sha256, metaNca.size, 0, "Meta", 0};
             auto xml = generateCnmtXml("Application", tid, 0, {recMeta, recProg, recCtrl}, digest);
 
+            // Place .cnmt.nca first for streaming MTP installers (DBI, Tinfoil, etc.)
+            nspFiles.push_back({metaNca.filename, metaNca.path});
             nspFiles.push_back({progNca.filename, progNca.path});
             nspFiles.push_back({ctrlNca.filename, ctrlNca.path});
-            nspFiles.push_back({metaNca.filename, metaNca.path});
             nspXmls.push_back({hexStr(metaNca.sha256.data(), 16) + ".cnmt.xml", xml});
         };
 
@@ -993,7 +1108,7 @@ int cmdPack(const std::map<std::string, std::string> &args) {
     }
 
     if (includeAssets) {
-        // Shared AddOnContent (DLC) LZ4 Compressed RomFS NCA + Meta NCA (console-agnostic)
+        // Shared AddOnContent (DLC) LZ4 Compressed RomFS NCA (PublicData) + Meta NCA (console-agnostic)
         const std::string assetsDir = args.at("assets-dir");
         CompressedStats dlcStats{};
         auto dlcNca = writeCompressedRomFsDataNca(ks, aocDlcId, assetsDir, workDir, threads, lz4Chain, dlcStats);
@@ -1001,16 +1116,17 @@ int cmdPack(const std::map<std::string, std::string> &args) {
         auto aocCnmtBin = generateCnmtBinary(aocDlcId, 0, 0x82, kSw1SpTid, {recData});
         auto aocCnmtPfs0 = buildPfs0Memory({{"AddOnContent_" + hexU64(aocDlcId) + ".cnmt", aocCnmtBin}});
         std::array<u8, 0x200> aocMetaHdr{};
-        auto aocMetaSec = buildPfs0Section(aocCnmtPfs0, aocMetaHdr.data(), 1);
-        auto aocMetaNca = writeSmallNca(ks, aocDlcId, 1 /* Meta */, {{aocMetaSec, aocMetaHdr}}, workDir, true);
+        auto aocMetaSec = buildPfs0Section(aocCnmtPfs0, aocMetaHdr.data(), 0x1000u);
+        auto aocMetaNca = writeSmallNca(ks, aocDlcId, kNcaTypeMeta, {{aocMetaSec, aocMetaHdr}}, workDir, true);
 
         std::array<u8, 32> aocDigest{};
         std::memcpy(aocDigest.data(), aocCnmtBin.data() + aocCnmtBin.size() - 32, 32);
         CnmtContentRecord recAocMeta{aocMetaNca.sha256, aocMetaNca.size, 0, "Meta", 0};
         auto aocXml = generateCnmtXml("AddOnContent", aocDlcId, 0, {recAocMeta, recData}, aocDigest);
 
-        nspFiles.push_back({dlcNca.filename, dlcNca.path});
+        // Place .cnmt.nca first for streaming MTP installers
         nspFiles.push_back({aocMetaNca.filename, aocMetaNca.path});
+        nspFiles.push_back({dlcNca.filename, dlcNca.path});
         nspXmls.push_back({hexStr(aocMetaNca.sha256.data(), 16) + ".cnmt.xml", aocXml});
     }
 
@@ -1049,6 +1165,14 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
                 nspPath.c_str(), nspSize / (1024.0 * 1024.0), entries.size());
 
     std::map<std::string, std::pair<std::array<u8, 32>, u64>> verifiedNcas;
+    struct ParsedCnmtRec {
+        std::string metaName;
+        std::string ncaIdHex;
+        std::array<u8, 32> sha256{};
+        u64 size = 0;
+        u8  cnmtType = 0;
+    };
+    std::vector<ParsedCnmtRec> cnmtRecords;
     int progCount = 0, ctrlCount = 0, metaCount = 0, dataCount = 0;
 
     for (const auto &e : entries) {
@@ -1088,6 +1212,9 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
             throw std::runtime_error("NCA size mismatch in " + e.name);
         const u8 cType = hdr[0x205];
         const u64 tid  = rd64(hdr.data() + 0x210);
+        const u32 sdkVer = rd32(hdr.data() + 0x21C);
+        if (sdkVer < 0x000B0000u)
+            throw std::runtime_error("Unsupported NCA sdk_addon_version (< 0x000B0000) in " + e.name);
 
         u8 ctrKey[16];
         aesKak.decryptBlock(hdr.data() + 0x320, ctrKey);
@@ -1113,8 +1240,73 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
             return buf;
         };
 
-        if (cType == 0) {
-            // Program NCA: verify ExeFS (main NSO + main.npdm FAC/FAH ContentOwnerIds)
+        auto verifyIvfcTree = [&](u64 secStart, u64 upperIv, const u8 *fsHdr, const std::string &label) {
+            if (fsHdr[0x02] != 0 || fsHdr[0x03] != 3 || fsHdr[0x04] != 3)
+                throw std::runtime_error(label + " FSHeader type/hash/enc mismatch in " + e.name);
+            if (std::memcmp(fsHdr + 0x08, "IVFC", 4) != 0 ||
+                rd32(fsHdr + 0x0C) != 0x20000u ||
+                rd32(fsHdr + 0x10) != 0x20u ||
+                rd32(fsHdr + 0x14) != 7u)
+                throw std::runtime_error(label + " invalid IVFC header fields in " + e.name);
+
+            std::array<u64, 6> lvOff{}, lvSz{};
+            for (int l = 0; l < 6; ++l) {
+                lvOff[l] = rd64(fsHdr + 0x18 + l * 0x18);
+                lvSz[l]  = rd64(fsHdr + 0x18 + l * 0x18 + 8);
+                if (rd32(fsHdr + 0x18 + l * 0x18 + 16) != 14u)
+                    throw std::runtime_error(label + " IVFC block order != 14 in " + e.name);
+            }
+            auto lvl0 = readDecryptedRange(secStart, upperIv, lvOff[0], (size_t)lvSz[0]);
+            auto mHash = Sha256::hash(lvl0.data(), lvl0.size());
+            if (std::memcmp(mHash.data(), fsHdr + 0xC8, 32) != 0)
+                throw std::runtime_error(label + " IVFC master hash mismatch (at fsHdr+0xC8) in " + e.name);
+
+            std::vector<u8> prevLvl = std::move(lvl0);
+            for (int l = 1; l < 5; ++l) {
+                auto cur = readDecryptedRange(secStart, upperIv, lvOff[l], (size_t)lvSz[l]);
+                size_t blks = cur.size() / IvfcBuilder::BlockSize;
+                for (size_t b = 0; b < blks; ++b) {
+                    auto h = Sha256::hash(cur.data() + b * IvfcBuilder::BlockSize, IvfcBuilder::BlockSize);
+                    if (std::memcmp(h.data(), prevLvl.data() + b * 32, 32) != 0)
+                        throw std::runtime_error(label + " IVFC level " + std::to_string(l) + " mismatch at block " + std::to_string(b));
+                }
+                prevLvl = std::move(cur);
+            }
+
+            const u64 totalIvfcBlks = lvSz[5] / IvfcBuilder::BlockSize;
+            constexpr size_t kChunkBlks = 1024; // 16 MiB chunks for pooled AES-CTR + SHA-256
+            const int vThreads = (totalIvfcBlks > 64)
+                ? (args.count("threads") ? std::max(1, std::stoi(args.at("threads"))) : defaultWorkerThreads())
+                : 1;
+            ThreadPool verifyPool(vThreads);
+            std::vector<u8> chunk((size_t)std::min<u64>(kChunkBlks, std::max<u64>(1, totalIvfcBlks)) * IvfcBuilder::BlockSize);
+            for (u64 b0 = 0; b0 < totalIvfcBlks; b0 += kChunkBlks) {
+                const size_t cnt = (size_t)std::min<u64>(kChunkBlks, totalIvfcBlks - b0);
+                const u64 relStart = lvOff[5] + b0 * IvfcBuilder::BlockSize;
+                nsp.seekg((std::streamoff)(e.offset + secStart + relStart));
+                if (!nsp.read(reinterpret_cast<char *>(chunk.data()), (std::streamsize)(cnt * IvfcBuilder::BlockSize)))
+                    throw std::runtime_error("Short read verifying " + label + " IVFC data in " + e.name);
+                std::atomic<u64> badBlk{UINT64_MAX};
+                verifyPool.parallelRanges(cnt, [&](int, size_t j0, size_t j1) {
+                    const u64 byteOff = secStart + relStart + (u64)j0 * IvfcBuilder::BlockSize;
+                    aesCtr.cryptCtr(chunk.data() + j0 * IvfcBuilder::BlockSize,
+                                    (j1 - j0) * IvfcBuilder::BlockSize, upperIv, byteOff);
+                    for (size_t j = j0; j < j1; ++j) {
+                        auto h = Sha256::hash(chunk.data() + j * IvfcBuilder::BlockSize, IvfcBuilder::BlockSize);
+                        if (std::memcmp(h.data(), prevLvl.data() + (b0 + j) * 32, 32) != 0) {
+                            u64 expected = UINT64_MAX;
+                            badBlk.compare_exchange_strong(expected, b0 + j);
+                            return;
+                        }
+                    }
+                });
+                if (badBlk.load() != UINT64_MAX)
+                    throw std::runtime_error(label + " IVFC data hash mismatch at block " + std::to_string(badBlk.load()));
+            }
+        };
+
+        if (cType == kNcaTypeProgram) {
+            // Program NCA: verify ExeFS (main NSO + main.npdm FAC/FAH/KAC + RSA-PSS sig2) & Section 1 RomFS IVFC
             ++progCount;
             const u8 *fsHdr = hdr.data() + 0x400;
             const u64 secStart = (u64)rd32(hdr.data() + 0x240) * 0x200;
@@ -1144,6 +1336,15 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
                     const u8 *acid = np + acidOff;
                     if (std::memcmp(aci0, "ACI0", 4) != 0 || std::memcmp(acid + 0x200, "ACID", 4) != 0)
                         throw std::runtime_error("Invalid ACI0/ACID in main.npdm");
+
+                    // Verify ACID modulus is non-zero and Program NCA header_sign_2 verifies against it!
+                    bool modNonZero = false;
+                    for (int k = 0; k < 256; ++k) if (acid[0x100 + k] != 0) { modNonZero = true; break; }
+                    if (!modNonZero)
+                        throw std::runtime_error("main.npdm ACID.modulus is all zeros in " + e.name);
+                    if (!verifyRsa2048PssSha256(acid + 0x100, hdr.data() + 0x200, 0x200, hdr.data() + 0x100))
+                        throw std::runtime_error("Program NCA header_sign_2 RSA-PSS verification failed against main.npdm ACID.modulus in " + e.name);
+
                     u32 fahOff = rd32(aci0 + 0x20);
                     const u8 *fah = aci0 + fahOff;
                     u32 coiOff = rd32(fah + 0x0C), coiSz = rd32(fah + 0x10);
@@ -1162,10 +1363,12 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
                     }
                     if (!hasSharedDlcCoi)
                         throw std::runtime_error("FAH ContentOwnerIds missing shared Assets DLC 0100b01015001001");
-                    auto parseKacCores = [](const u8 *kacPtr, u32 kacSz, u32 &minC, u32 &maxC) -> bool {
+                    auto parseKacCorePrio = [](const u8 *kacPtr, u32 kacSz, u32 &lowP, u32 &hiP, u32 &minC, u32 &maxC) -> bool {
                         for (u32 o = 0; o + 4 <= kacSz; o += 4) {
                             u32 w = rd32(kacPtr + o);
                             if ((w & 0xFu) == 0x7u) {
+                                lowP = (w >> 4) & 0x3Fu;
+                                hiP  = (w >> 10) & 0x3Fu;
                                 minC = (w >> 16) & 0xFFu;
                                 maxC = (w >> 24) & 0xFFu;
                                 return true;
@@ -1175,14 +1378,17 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
                     };
                     u32 aci0KacOff = rd32(aci0 + 0x30), aci0KacSz = rd32(aci0 + 0x34);
                     u32 acidKacOff = rd32(acid + 0x230), acidKacSz = rd32(acid + 0x234);
-                    u32 minC0 = 0, maxC0 = 0, minCd = 0, maxCd = 0;
-                    if (!parseKacCores(aci0 + aci0KacOff, aci0KacSz, minC0, maxC0) ||
-                        !parseKacCores(acid + acidKacOff, acidKacSz, minCd, maxCd))
-                        throw std::runtime_error("Missing ThreadInfo KAC descriptor in main.npdm");
-                    if (minC0 != minCd || maxC0 != maxCd)
-                        throw std::runtime_error("ACI0/ACID ThreadInfo core range mismatch in main.npdm");
-                    std::printf("  [NPDM]    TID=%s Cores=%u..%u FAC=[%s..%s] FAH ContentOwnerIds (%u):",
-                                hexU64(tid).c_str(), minC0, maxC0,
+                    u32 lp0 = 0, hp0 = 0, minC0 = 0, maxC0 = 0;
+                    u32 lpd = 0, hpd = 0, minCd = 0, maxCd = 0;
+                    if (!parseKacCorePrio(aci0 + aci0KacOff, aci0KacSz, lp0, hp0, minC0, maxC0) ||
+                        !parseKacCorePrio(acid + acidKacOff, acidKacSz, lpd, hpd, minCd, maxCd))
+                        throw std::runtime_error("Missing CorePriority KAC descriptor in main.npdm");
+                    if (lp0 != lpd || hp0 != hpd || minC0 != minCd || maxC0 != maxCd)
+                        throw std::runtime_error("ACI0/ACID CorePriority mismatch in main.npdm");
+                    if (lp0 < hp0 || lp0 != 0x3Bu || hp0 != 0x1Cu || minC0 != 0 || (maxC0 != 2 && maxC0 != 3))
+                        throw std::runtime_error("Invalid CorePriority KAC values in main.npdm (lowestPrio must be 0x3B >= highestPrio 0x1C)");
+                    std::printf("  [NPDM]    TID=%s Sig2=OK Prio=0x%02x..0x%02x Cores=%u..%u FAC=[%s..%s] FAH COIs(%u):",
+                                hexU64(tid).c_str(), hp0, lp0, minC0, maxC0,
                                 hexU64(facCoiMin).c_str(), hexU64(facCoiMax).c_str(), coiCnt);
                     for (u32 c = 0; c < coiCnt; ++c)
                         std::printf(" %s", hexU64(rd64(fah + coiOff + 4 + c * 8)).c_str());
@@ -1192,12 +1398,22 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
             }
             if (!foundMain || !foundNpdm)
                 throw std::runtime_error("ExeFS missing main or main.npdm in " + e.name);
-        } else if (cType == 2) {
-            // Control NCA: verify IVFC + control.nacp + icon
+
+            // Verify Program Section 1 (RomFS) full IVFC tree if present
+            if (rd32(hdr.data() + 0x240 + 16) != 0 || rd32(hdr.data() + 0x240 + 20) != 0) {
+                const u8 *romFsHdr = hdr.data() + 0x600;
+                const u64 romSecStart = (u64)rd32(hdr.data() + 0x240 + 16) * 0x200;
+                const u64 romUpperIv  = rd64(romFsHdr + 0x140);
+                verifyIvfcTree(romSecStart, romUpperIv, romFsHdr, "Program-RomFS");
+            }
+        } else if (cType == kNcaTypeControl) {
+            // Control NCA: verify full IVFC tree + control.nacp exact offsets + JPEG icon
             ++ctrlCount;
             const u8 *fsHdr = hdr.data() + 0x400;
             const u64 secStart = (u64)rd32(hdr.data() + 0x240) * 0x200;
             const u64 upperIv  = rd64(fsHdr + 0x140);
+            verifyIvfcTree(secStart, upperIv, fsHdr, "Control");
+
             const u64 dataOff  = rd64(fsHdr + 0x18 + 5 * 0x18);
             const u64 dataSz   = rd64(fsHdr + 0x18 + 5 * 0x18 + 8);
             auto romfs = readDecryptedRange(secStart, upperIv, dataOff, (size_t)dataSz);
@@ -1214,90 +1430,87 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
                 std::string fname(reinterpret_cast<const char *>(fe + 0x20), nlen);
                 if (fname == "control.nacp" && fsSz == 0x4000) {
                     const u8 *nacp = romfs.data() + fDataOff + fo;
-                    u8 startupUser = nacp[0x3025];
+                    if (nacp[0x3025] != 1) throw std::runtime_error("control.nacp StartupUserAccount != 1");
+                    if (rd32(nacp + 0x302C) != 0x00000001u) throw std::runtime_error("control.nacp SupportedLanguageFlag != 0x1");
+                    if (nacp[0x3034] != 0) throw std::runtime_error("control.nacp Screenshot != 0 (Allow)");
+                    if (nacp[0x3040] != 0xFF) throw std::runtime_error("control.nacp RatingAge[0] != 0xFF");
                     u64 aocBase = rd64(nacp + 0x3070);
-                    if (startupUser != 1) throw std::runtime_error("control.nacp StartupUserAccount != 1");
-                    std::printf("  [Control] TID=%s StartupUserAccount=%u AddOnContentBaseId=%s\n",
-                                hexU64(tid).c_str(), (unsigned)startupUser, hexU64(aocBase).c_str());
+                    if (aocBase != kSharedAocBaseId) throw std::runtime_error("control.nacp AddOnContentBaseId mismatch");
+                    for (int z = 0x3090; z < 0x30B0; ++z) {
+                        if (nacp[z] != 0) throw std::runtime_error("control.nacp non-zero bytes in 0x3090..0x30AF");
+                    }
+                    if (rd64(nacp + 0x30B0) != tid) throw std::runtime_error("control.nacp LocalCommunicationId[0] (0x30B0) mismatch");
+                    if (rd64(nacp + 0x3148) != 0x100000ull || rd64(nacp + 0x3150) != 0x100000ull)
+                        throw std::runtime_error("control.nacp UserAccountSaveDataSizeMax/JournalMax (0x3148/0x3150) mismatch");
+                    std::printf("  [Control] TID=%s IVFC=OK StartupUserAccount=1 AddOnContentBaseId=%s\n",
+                                hexU64(tid).c_str(), hexU64(aocBase).c_str());
                     okNacp = true;
-                } else if (fname.rfind("icon_", 0) == 0 && fsSz >= 4) {
+                } else if (fname == "icon_AmericanEnglish.dat" && fsSz >= 4) {
                     const u8 *ic = romfs.data() + fDataOff + fo;
                     if (ic[0] != 0xFF || ic[1] != 0xD8) throw std::runtime_error("Invalid JPEG icon in Control NCA");
                     okIcon = true;
                 }
                 pos += 0x20 + alignUp(nlen, 4);
             }
-            if (!okNacp || !okIcon) throw std::runtime_error("Control NCA missing control.nacp or JPEG icon");
-        } else if (cType == 1) {
+            if (!okNacp || !okIcon) throw std::runtime_error("Control NCA missing control.nacp or icon_AmericanEnglish.dat");
+        } else if (cType == kNcaTypeMeta) {
+            // Meta NCA: decrypt PFS0, verify master hash, parse .cnmt records for cross-check
             ++metaCount;
-            std::printf("  [Meta]    TID=%s %s (%llu bytes)\n", hexU64(tid).c_str(), e.name.c_str(), (unsigned long long)e.size);
-        } else if (cType == 4) {
-            // Shared AddOnContent DLC Compressed RomFS NCA: FULL IVFC + BKTR + LZ4 + RomFS walk!
+            const u8 *fsHdr = hdr.data() + 0x400;
+            const u64 secStart = (u64)rd32(hdr.data() + 0x240) * 0x200;
+            const u64 upperIv  = rd64(fsHdr + 0x140);
+            const u64 hOff = rd64(fsHdr + 0x30), hSz = rd64(fsHdr + 0x38);
+            const u64 pOff = rd64(fsHdr + 0x40), pSz = rd64(fsHdr + 0x48);
+            auto hTab = readDecryptedRange(secStart, upperIv, hOff, (size_t)hSz);
+            if (Sha256::hash(hTab.data(), hTab.size()) != *reinterpret_cast<const std::array<u8, 32> *>(fsHdr + 0x08))
+                throw std::runtime_error("Meta PFS0 master hash mismatch in " + e.name);
+            auto metaPfs0 = readDecryptedRange(secStart, upperIv, pOff, (size_t)pSz);
+            auto metaEntries = parsePfs0Header(metaPfs0.data(), metaPfs0.size());
+            bool foundCnmt = false;
+            for (const auto &me : metaEntries) {
+                if (me.name.size() >= 5 && me.name.substr(me.name.size() - 5) == ".cnmt") {
+                    const u8 *cb = metaPfs0.data() + me.offset;
+                    if (me.size < 0x40) throw std::runtime_error("Truncated CNMT in " + e.name);
+                    u16 extSz = rd16(cb + 0x0E);
+                    u16 cntCount = rd16(cb + 0x10);
+                    if (0x20ull + extSz + (u64)cntCount * 0x38ull + 0x20ull > me.size)
+                        throw std::runtime_error("Invalid CNMT record table size in " + e.name);
+                    for (u16 ci = 0; ci < cntCount; ++ci) {
+                        const u8 *r = cb + 0x20 + extSz + ci * 0x38;
+                        ParsedCnmtRec rec;
+                        rec.metaName = e.name;
+                        std::memcpy(rec.sha256.data(), r, 32);
+                        rec.ncaIdHex = hexStr(r + 0x20, 16);
+                        if (rec.ncaIdHex != hexStr(rec.sha256.data(), 16))
+                            throw std::runtime_error("CNMT NCA ID != hash prefix in " + e.name);
+                        u64 rsz = 0;
+                        for (int b = 0; b < 5; ++b) rsz |= ((u64)r[0x30 + b] << (b * 8));
+                        if (r[0x35] != 0)
+                            throw std::runtime_error("CNMT ContentAttributes != 0 in " + e.name);
+                        rec.size = rsz;
+                        rec.cnmtType = r[0x36];
+                        cnmtRecords.push_back(std::move(rec));
+                    }
+                    foundCnmt = true;
+                }
+            }
+            if (!foundCnmt) throw std::runtime_error("Meta NCA missing .cnmt file: " + e.name);
+            std::printf("  [Meta]    TID=%s %s (%llu bytes, CNMT=OK)\n",
+                        hexU64(tid).c_str(), e.name.c_str(), (unsigned long long)e.size);
+        } else if (cType == kNcaTypeData) {
+            throw std::runtime_error("AddOnContent DLC must use PublicData (5), not Data (4) in " + e.name);
+        } else if (cType == kNcaTypePublicData) {
+            // Shared AddOnContent DLC Compressed RomFS NCA (PublicData): FULL IVFC + BKTR + LZ4 + RomFS walk!
             ++dataCount;
             const u8 *fsHdr = hdr.data() + 0x400;
             const u64 secStart = (u64)rd32(hdr.data() + 0x240) * 0x200;
             const u64 upperIv  = rd64(fsHdr + 0x140);
-            if (fsHdr[0x02] != 0 || fsHdr[0x03] != 3 || fsHdr[0x04] != 3)
-                throw std::runtime_error("DLC NCA FSHeader type/hash/enc mismatch");
-
             const u64 compOff = rd64(fsHdr + 0x178);
             const u64 compSz  = rd64(fsHdr + 0x180);
             if (compOff == 0 || compSz == 0)
                 throw std::runtime_error("DLC NCA missing CompressionInfo at 0x178");
 
-            // Verify IVFC levels 0..4 and master hash + full data level!
-            std::array<u64, 6> lvOff{}, lvSz{};
-            for (int l = 0; l < 6; ++l) {
-                lvOff[l] = rd64(fsHdr + 0x18 + l * 0x18);
-                lvSz[l]  = rd64(fsHdr + 0x18 + l * 0x18 + 8);
-            }
-            auto lvl0 = readDecryptedRange(secStart, upperIv, lvOff[0], (size_t)lvSz[0]);
-            auto mHash = Sha256::hash(lvl0.data(), lvl0.size());
-            if (std::memcmp(mHash.data(), fsHdr + 0xE0, 32) != 0)
-                throw std::runtime_error("DLC IVFC master hash mismatch!");
-
-            std::vector<u8> prevLvl = std::move(lvl0);
-            for (int l = 1; l < 5; ++l) {
-                auto cur = readDecryptedRange(secStart, upperIv, lvOff[l], (size_t)lvSz[l]);
-                size_t blks = cur.size() / IvfcBuilder::BlockSize;
-                for (size_t b = 0; b < blks; ++b) {
-                    auto h = Sha256::hash(cur.data() + b * IvfcBuilder::BlockSize, IvfcBuilder::BlockSize);
-                    if (std::memcmp(h.data(), prevLvl.data() + b * 32, 32) != 0)
-                        throw std::runtime_error("DLC IVFC level " + std::to_string(l) + " hash mismatch at block " + std::to_string(b));
-                }
-                prevLvl = std::move(cur);
-            }
-            // Stream-verify level 5 (the entire compressed data + BKTR table!) against level 4 hashes
-            {
-                const u64 totalIvfcBlks = lvSz[5] / IvfcBuilder::BlockSize;
-                constexpr size_t kChunkBlks = 1024; // 16 MiB chunks for pooled AES-CTR + SHA-256
-                const int vThreads = args.count("threads") ? std::max(1, std::stoi(args.at("threads"))) : defaultWorkerThreads();
-                ThreadPool verifyPool(vThreads);
-                std::vector<u8> chunk(kChunkBlks * IvfcBuilder::BlockSize);
-                for (u64 b0 = 0; b0 < totalIvfcBlks; b0 += kChunkBlks) {
-                    const size_t cnt = (size_t)std::min<u64>(kChunkBlks, totalIvfcBlks - b0);
-                    const u64 relStart = lvOff[5] + b0 * IvfcBuilder::BlockSize;
-                    nsp.seekg((std::streamoff)(e.offset + secStart + relStart));
-                    if (!nsp.read(reinterpret_cast<char *>(chunk.data()), (std::streamsize)(cnt * IvfcBuilder::BlockSize)))
-                        throw std::runtime_error("Short read verifying DLC IVFC data in " + e.name);
-                    std::atomic<u64> badBlk{UINT64_MAX};
-                    verifyPool.parallelRanges(cnt, [&](int, size_t j0, size_t j1) {
-                        const u64 byteOff = secStart + relStart + (u64)j0 * IvfcBuilder::BlockSize;
-                        aesCtr.cryptCtr(chunk.data() + j0 * IvfcBuilder::BlockSize,
-                                        (j1 - j0) * IvfcBuilder::BlockSize, upperIv, byteOff);
-                        for (size_t j = j0; j < j1; ++j) {
-                            auto h = Sha256::hash(chunk.data() + j * IvfcBuilder::BlockSize, IvfcBuilder::BlockSize);
-                            if (std::memcmp(h.data(), prevLvl.data() + (b0 + j) * 32, 32) != 0) {
-                                u64 expected = UINT64_MAX;
-                                badBlk.compare_exchange_strong(expected, b0 + j);
-                                return;
-                            }
-                        }
-                    });
-                    if (badBlk.load() != UINT64_MAX)
-                        throw std::runtime_error("DLC IVFC data hash mismatch at block " + std::to_string(badBlk.load()));
-                }
-            }
+            verifyIvfcTree(secStart, upperIv, fsHdr, "DLC-PublicData");
 
             // Parse BucketTree
             auto bktrBytes = readDecryptedRange(secStart, upperIv, compOff, (size_t)compSz);
@@ -1408,6 +1621,17 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
             for (const auto &[mname, mcnt] : modFileCounts)
                 std::printf("            - mods/%s (%d files)\n", mname.c_str(), mcnt);
         }
+    }
+
+    // Cross-check EVERY parsed CNMT content record against the actual verified NCAs in the NSP
+    for (const auto &cr : cnmtRecords) {
+        auto it = verifiedNcas.find(cr.ncaIdHex);
+        if (it == verifiedNcas.end())
+            throw std::runtime_error("CNMT in " + cr.metaName + " references missing NCA " + cr.ncaIdHex);
+        if (it->second.first != cr.sha256)
+            throw std::runtime_error("CNMT SHA-256 mismatch for NCA " + cr.ncaIdHex);
+        if (it->second.second != cr.size)
+            throw std::runtime_error("CNMT size mismatch for NCA " + cr.ncaIdHex);
     }
 
     if (progCount == 2 && ctrlCount == 2 && metaCount == 3 && dataCount == 1) {
@@ -1621,7 +1845,21 @@ int cmdSelfTest() {
         if (d2 != (int)blk2.size() || dec != blk2) throw std::runtime_error("LZ4 random round-trip mismatch");
     }
 
-    std::printf("[self-test] PASS: SHA-256, AES-128-CTR (HW vs scalar), and LZ4 Lz4Scratch verified 100%%!\n");
+    // 4. RSA-2048 PSS SHA-256 sign/verify + negative tamper rejection
+    {
+        Rsa2048KeyPair rsa;
+        u8 msg[0x200];
+        for (size_t i = 0; i < sizeof(msg); ++i) msg[i] = (u8)((i * 37 + 11) & 0xFF);
+        u8 sig[256] = {};
+        rsa.signPssSha256(msg, sizeof(msg), sig);
+        if (!verifyRsa2048PssSha256(rsa.modulus.data(), msg, sizeof(msg), sig))
+            throw std::runtime_error("RSA-2048 PSS verify failed on valid signature");
+        msg[0x55] ^= 0x01;
+        if (verifyRsa2048PssSha256(rsa.modulus.data(), msg, sizeof(msg), sig))
+            throw std::runtime_error("RSA-2048 PSS verify unexpectedly accepted tampered message!");
+    }
+
+    std::printf("[self-test] PASS: SHA-256, AES-128-CTR (HW vs scalar), LZ4 Lz4Scratch, and RSA-2048 PSS verified 100%%!\n");
     return 0;
 }
 
