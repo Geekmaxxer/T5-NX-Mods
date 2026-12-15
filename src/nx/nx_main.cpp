@@ -186,10 +186,28 @@ static void nxAppendPlayerName(char *cmdline, size_t size)
 
 static void nxAppendCmdlineFile(char *cmdline, size_t size)
 {
-    // cmdline.txt in the game directory lets the user tweak startup args
-    // (e.g. "+set dedicated 2 +set net_ip 192.168.1.50") without rebuilding.
-    FILE *f = fopen(NX_GAME_DIR "/cmdline.txt", "rb");
+    // cmdline.txt lets the user tweak startup args (e.g. "+set dedicated 2
+    // +set net_ip 192.168.1.50") without rebuilding.
+    // Lookup priority:
+    //   1. romfs:/cmdline.txt (Atmosphere LayeredFS, highest priority; also
+    //      supports compressed romfs:/cmdline.txt.lz4 via romlz4:/)
+    //   2. NX_GAME_DIR "/cmdline.txt" (sdmc:/switch/OpenBLOPS-NX/cmdline.txt,
+    //      or OpenBLOPS-NX2/cmdline.txt on Switch 2)
+    char resolved[512] = {};
+    FILE *f = NULL;
+    if (NX_VfsFindInRomfsIndex("cmdline.txt", resolved, sizeof(resolved))) {
+        f = fopen(resolved, "rb");
+    }
+    if (!f && NX_VfsHasRomfs()) {
+        snprintf(resolved, sizeof(resolved), "romfs:/cmdline.txt");
+        f = fopen(resolved, "rb");
+    }
+    if (!f) {
+        snprintf(resolved, sizeof(resolved), "%s/cmdline.txt", NX_GAME_DIR);
+        f = fopen(resolved, "rb");
+    }
     if (!f) return;
+    printf("[nx] cmdline.txt: %s\n", resolved);
     size_t len = strlen(cmdline);
     if (len + 2 < size) {
         cmdline[len++] = ' ';

@@ -186,11 +186,13 @@ bash tools/nx/subsdk/build-all-subsdks.sh --restamp # fast Build-ID re-stamp fro
 
 ## Settings
 
-`sdmc:/switch/OpenBLOPS-NX/cmdline.txt` is appended to the command line at
-start, so any `+set dvar value` there overrides the defaults (a map command in
-it is moved to the end, so `+set` lines always apply first). Graphics settings
-saved in `config.cfg` (in the same folder) also override the built-in defaults;
-delete it to return to them.
+`cmdline.txt` is appended to the command line at start — checked in
+`romfs:/cmdline.txt` (Atmosphère LayeredFS, highest priority, including `.lz4`)
+first and falling back to `sdmc:/switch/OpenBLOPS-NX/cmdline.txt`
+(`OpenBLOPS-NX2` on Switch 2) — so any `+set dvar value` there overrides the
+defaults (a map command in it is moved to the end, so `+set` lines always apply
+first). Graphics settings saved in `config.cfg` (in the same folder) also
+override the built-in defaults; delete it to return to them.
 
 - `playername.txt` (first line) is the player name; first start writes a
   random `playerNNNN` there.
