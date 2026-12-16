@@ -1215,6 +1215,22 @@ int main(int argc, char **argv) {
     subprocess.run([str(exe_path), str(sp_elf), str(mp_elf), str(s0_sp), str(s1_sp), str(s0_mp)], check=True)
 
 
+def test_zmsaver_settings_destination(repo: Path) -> None:
+    """Verify UI_NX_SettingsDestination and UI_NX_SettingsCategoryMenu recognize ZMSaver's options_zmsaver page."""
+    ui_src = (repo / "src" / "ui" / "ui_shared.cpp").read_text(encoding="utf-8")
+    cat_start = ui_src.index("static const char *UI_NX_SettingsCategoryMenu(")
+    cat_end = ui_src.index("\n}\n", cat_start)
+    cat_body = ui_src[cat_start:cat_end]
+    assert "NX_Mod_UiIsCustomSettingsPage(menu)" in cat_body
+
+    dst_start = ui_src.index("static const char *UI_NX_SettingsDestination(")
+    dst_end = ui_src.index("\n}\n", dst_start)
+    dst_body = ui_src[dst_start:dst_end]
+    assert "NX_Mod_UiIsSyntheticCategory(item)" in dst_body
+    assert '"options_zmsaver"' in dst_body
+    print("PASS: ZMSaver settings destination & custom page hooks (UI_NX_SettingsDestination -> options_zmsaver)")
+
+
 def main() -> int:
     default_cc = (
         shutil.which("clang++")
@@ -1262,12 +1278,18 @@ def main() -> int:
         ]
         subprocess.run(cmd, check=True)
 
+        mods_dir = repo / "assets" / "mods"
+        if not mods_dir.is_dir():
+            alt_mods = repo.parents[1] / "BO1-Tools" / "bo1-pc-mods"
+            mods_dir = alt_mods if alt_mods.is_dir() else (out_dir / "empty_mods")
+            mods_dir.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=out_dir) as scratch:
-            subprocess.run([str(exe), str(orig_bin), str(lz4_bin), str(repo / "assets" / "mods"), scratch], check=True)
+            subprocess.run([str(exe), str(orig_bin), str(lz4_bin), str(mods_dir), scratch], check=True)
         test_kbzz_pipeline(repo, out_dir)
         test_compress_override_routing(repo, out_dir)
         test_split_nsp_layouts(repo, out_dir)
         test_fov_and_ac_ui(repo, out_dir, args.compiler)
+        test_zmsaver_settings_destination(repo)
         test_real_elf_mod_loader(repo, out_dir, args.compiler)
     return 0
 

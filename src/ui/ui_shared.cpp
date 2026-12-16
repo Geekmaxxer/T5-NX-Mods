@@ -4416,6 +4416,8 @@ static const char *UI_NX_SettingsDestination(const itemDef_s *item)
     for (const char *category : settingsCategoryMenus)
         if (UI_NX_OpensSettingsCategory(item, category))
             return category;
+    if (NX_Mod_UiIsSyntheticCategory(item) && UI_NX_OpensSettingsCategory(item, "options_zmsaver"))
+        return "options_zmsaver";
     return nullptr;
 }
 
