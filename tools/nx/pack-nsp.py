@@ -1188,6 +1188,17 @@ def main() -> int:
             print(f"[pack-nsp] DONE: {p_out} ({sz / (1024**3):.2f} GiB)", flush=True)
         else:
             print(f"[pack-nsp] DONE: {p_out} ({sz / (1024**2):.2f} MiB)", flush=True)
+
+    # Keep build-nx/READY-TO-INSTALL/ synchronized whenever packing into build-nx/out/
+    repo_out = (repo / "build-nx" / "out").resolve()
+    sync_script = repo / "tools" / "nx" / "sync-ready-bundle.py"
+    if sync_script.is_file() and any(p.resolve().parent == repo_out for p in produced):
+        sync_cmd = [sys.executable, str(sync_script), "--repo", str(repo)]
+        if args.keys and args.keys.is_file():
+            sync_cmd += ["--keys", str(args.keys.resolve())]
+        rc = subprocess.run(sync_cmd).returncode
+        if rc != 0:
+            print("[pack-nsp] WARNING: sync-ready-bundle.py reported a parity warning", flush=True)
     return 0
 
 

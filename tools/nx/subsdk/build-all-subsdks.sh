@@ -109,4 +109,7 @@ python3 "$SCRIPT_DIR/verify-subsdk.py" --main-elf "$MP_ELF" --main-nso "$MP_NSO"
 python3 "$SCRIPT_DIR/verify-subsdk.py" --main-elf "$SP_ELF" --main-nso "$SP_NSO" \
   --subsdk-elf "$REPO/build-nx/out/subsdk/sp/subsdk1_sp.elf" \
   --subsdk-nso "$REPO/build-nx/out/ZMSaver-Atmosphere/atmosphere/contents/0100B01015000000/exefs/subsdk1" --mode sp
+if [[ -f "$REPO/tools/nx/sync-ready-bundle.py" ]]; then
+  python3 "$REPO/tools/nx/sync-ready-bundle.py" --repo "$REPO" || true
+fi
 echo "=== All 3 Atmosphere subsdks built, staged, and verified ==="
