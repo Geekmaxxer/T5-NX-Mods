@@ -64,7 +64,7 @@ struct T5NxAnimatedCamosHooks
     bool (*isZombiesIntermission)(void);
     void (*resetZombiesIntermission)(void);
 
-    // UI (Options > Graphics FOV Scale + Options > Game 5 texture toggles)
+    // UI (Options > Game FOV / FOV Scale + 5 texture toggles; removes Graphics FOV)
     bool (*isHiddenHighlight)(const itemDef_s *item, const char **outChoiceName);
     void (*prepareSettingsMenu)(UiContext *dc, menuDef_t *menu);
 };

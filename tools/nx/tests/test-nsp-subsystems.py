@@ -616,6 +616,370 @@ def test_split_nsp_layouts(repo: Path, out_dir: Path) -> None:
     print("PASS: Split-NSP layouts (Sw1/Sw2 Launchers-Only + Shared Assets-DLC-Only + Split mode + FAC/FAH 0100b01015001001)")
 
 
+def test_fov_and_ac_ui(repo: Path, out_dir: Path, compiler: str) -> None:
+    """Verify unmodded live FOV slider sync and Animated Camos UI move (Graphics -> Game)."""
+    cg_main_src = (repo / "src" / "cgame" / "cg_main.cpp").read_text(encoding="utf-8")
+    cg_cam_src = (repo / "src" / "cgame" / "cg_camera.cpp").read_text(encoding="utf-8")
+    assert "if ( !NX_Mod_AcFovEnabled() && cg_fov_default )" in cg_main_src
+    assert "Dvar_ClearModified((dvar_s *)cg_fov_default);" in cg_main_src
+    assert "if ( !NX_Mod_AcFovEnabled() && cg_fov_default && cg_fov_default->modified )" in cg_cam_src
+    assert "CG_UpdateFov(cg_fov_default->current.value);" in cg_cam_src
+
+    ac_src = (repo / "AnimatedCamos-NSO" / "src" / "animated_camos_subsdk.cpp").read_text(encoding="utf-8")
+    start_marker = "static bool acIsHiddenHighlight("
+    end_marker = "} // namespace"
+    s_idx = ac_src.index(start_marker)
+    e_idx = ac_src.index(end_marker, s_idx)
+    ac_ui_code = ac_src[s_idx:e_idx]
+
+    fov_harness = r'''
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+static int I_stricmp(const char *a, const char *b) {
+    if (!a || !b) return a == b ? 0 : (a ? 1 : -1);
+    while (*a && *b) {
+        char ca = (*a >= 'A' && *a <= 'Z') ? static_cast<char>(*a + 32) : *a;
+        char cb = (*b >= 'A' && *b <= 'Z') ? static_cast<char>(*b + 32) : *b;
+        if (ca != cb) return static_cast<unsigned char>(ca) - static_cast<unsigned char>(cb);
+        ++a; ++b;
+    }
+    return static_cast<unsigned char>(*a) - static_cast<unsigned char>(*b);
+}
+
+struct rectDef_s { float x = 0, y = 0, w = 0, h = 0; int horzAlign = 0, vertAlign = 0; };
+struct editFieldDef_s { float minVal = 0, maxVal = 0, defVal = 0, range = 0; };
+struct multiDef_s { const char *dvarList[32]; const char *dvarStr[32]; float dvarValue[32]; int count; };
+struct focusItemDef_s { union { editFieldDef_s *editField; multiDef_s *multi; } focusTypeData; };
+struct textDef_s {
+    rectDef_s textRect[1];
+    const char *text = nullptr;
+    void *textExpData = nullptr;
+    struct { focusItemDef_s *focusItemDef = nullptr; } textTypeData;
+};
+struct GenericEventScript { const char *action = nullptr; };
+struct GenericEventHandler { const char *name = nullptr; GenericEventScript *script = nullptr; GenericEventHandler *next = nullptr; };
+struct menuDef_t;
+struct itemDef_s {
+    int type = 0;
+    struct { const char *name = nullptr; rectDef_s rect, rectClient; } window;
+    const char *dvar = nullptr;
+    const char *dvarTest = nullptr;
+    const char *enableDvar = nullptr;
+    int dvarFlags = 0;
+    struct { int numRpn = 0; } visibleExp;
+    unsigned long long showBits = 0, hideBits = ~0ULL;
+    struct { textDef_s *textDef = nullptr; } typeData;
+    GenericEventHandler *onEvent = nullptr;
+    menuDef_t *parent = nullptr;
+};
+struct menuDef_t {
+    struct { const char *name = nullptr; } window;
+    int itemCount = 0;
+    itemDef_s **items = nullptr;
+};
+struct UiContext { std::vector<menuDef_t *> menus; };
+
+static menuDef_t *Menus_FindByName(const UiContext *dc, const char *name) {
+    if (!dc || !name) return nullptr;
+    for (menuDef_t *m : dc->menus)
+        if (m && m->window.name && !I_stricmp(m->window.name, name)) return m;
+    return nullptr;
+}
+static bool Item_IsTextDefType(const itemDef_s *item) {
+    return item && (item->type == 1 || item->type == 8 || item->type == 10);
+}
+static textDef_s *Item_GetTextDef(itemDef_s *item) {
+    return Item_IsTextDefType(item) ? item->typeData.textDef : nullptr;
+}
+static editFieldDef_s *Item_GetEditFieldDef(itemDef_s *item) {
+    if (!item || item->type != 8 || !item->typeData.textDef || !item->typeData.textDef->textTypeData.focusItemDef)
+        return nullptr;
+    return item->typeData.textDef->textTypeData.focusItemDef->focusTypeData.editField;
+}
+
+static std::vector<void *> s_allocs;
+static void *NX_UiMenuAlloc(const menuDef_t *, size_t sz) {
+    void *p = std::calloc(1, sz);
+    s_allocs.push_back(p);
+    return p;
+}
+static itemDef_s *NX_UiFindItemByDvar(menuDef_t *menu, const char *dvar) {
+    for (int i = 0; i < menu->itemCount; ++i)
+        if (menu->items[i] && menu->items[i]->dvar && !I_stricmp(menu->items[i]->dvar, dvar))
+            return menu->items[i];
+    return nullptr;
+}
+static void NX_UiMoveItem(itemDef_s *item, float dy) {
+    item->window.rect.y += dy;
+    item->window.rectClient.y += dy;
+    if (Item_IsTextDefType(item) && item->typeData.textDef)
+        item->typeData.textDef->textRect[0].y += dy;
+}
+static itemDef_s *NX_UiCloneItem(menuDef_t *menu, const itemDef_s *src, const char *name, float dy, bool focusable) {
+    auto *item = static_cast<itemDef_s *>(NX_UiMenuAlloc(menu, sizeof(itemDef_s)));
+    *item = *src;
+    if (Item_IsTextDefType(src) && src->typeData.textDef) {
+        auto *td = static_cast<textDef_s *>(NX_UiMenuAlloc(menu, sizeof(textDef_s)));
+        *td = *src->typeData.textDef;
+        item->typeData.textDef = td;
+    }
+    item->window.name = name;
+    item->onEvent = nullptr;
+    for (GenericEventHandler *h = focusable ? src->onEvent : nullptr; h; h = h->next) {
+        if (h->name && !I_stricmp(h->name, "leavefocus")) {
+            auto *l = static_cast<GenericEventHandler *>(NX_UiMenuAlloc(menu, sizeof(GenericEventHandler)));
+            *l = *h;
+            l->next = nullptr;
+            item->onEvent = l;
+            break;
+        }
+    }
+    item->parent = menu;
+    NX_UiMoveItem(item, dy);
+    return item;
+}
+
+enum AcOption : unsigned {
+    AC_MASTER = 1u << 0, AC_TVS = 1u << 1, AC_BOX = 1u << 2,
+    AC_GEORGE = 1u << 3, AC_TRAPS = 1u << 4, AC_INSTALLED = 1u << 5,
+};
+struct AcSetting { AcOption option; const char *dvar; const char *label; const char *highlight; };
+constexpr AcSetting kAcSettings[] = {
+    {AC_MASTER, "ac_visual_master", "Animated Textures (restart)", "ac_visual_master_hl"},
+    {AC_TVS,    "ac_visual_tvs",    "Main Menu TVs (restart)",      "ac_visual_tvs_hl"},
+    {AC_BOX,    "ac_visual_box",    "Mystery Box (restart)",        "ac_visual_box_hl"},
+    {AC_GEORGE, "ac_visual_george", "George Romero (restart)",      "ac_visual_george_hl"},
+    {AC_TRAPS,  "ac_visual_traps",  "Trap Switches (restart)",      "ac_visual_traps_hl"},
+};
+static bool g_hasSettings = true;
+static bool g_interopAllowed = true;
+static bool acHasSettings() { return g_hasSettings; }
+static bool NX_ModInterop_IsAnimatedCamosAllowed() { return g_interopAllowed; }
+
+''' + ac_ui_code + r'''
+
+static itemDef_s *makeLayer(menuDef_t *m, int type, const char *name, float x, float y, float w, float h,
+                            int ha, int va, int rpn, const char *text = nullptr, const char *dvar = nullptr) {
+    auto *it = static_cast<itemDef_s *>(NX_UiMenuAlloc(m, sizeof(itemDef_s)));
+    it->type = type;
+    it->window.name = name;
+    it->window.rect = {x, y, w, h, ha, va};
+    it->window.rectClient = {x, y, w, h, ha, va};
+    it->visibleExp.numRpn = rpn;
+    it->dvar = dvar;
+    it->parent = m;
+    if (Item_IsTextDefType(it)) {
+        auto *td = static_cast<textDef_s *>(NX_UiMenuAlloc(m, sizeof(textDef_s)));
+        td->textRect[0] = {x, y, w, h, ha, va};
+        td->text = text;
+        it->typeData.textDef = td;
+    }
+    return it;
+}
+
+struct MockMenus {
+    menuDef_t graphics;
+    menuDef_t game;
+    UiContext dc;
+    GenericEventScript gfxLeaveScript{"execnow ui_animate options_graphics options_graphics_36 highlightOff 0"};
+    GenericEventHandler gfxLeave{"leavefocus", &gfxLeaveScript, nullptr};
+    GenericEventScript gameLeaveScript{"setLocalVarInt ui_highlight 0"};
+    GenericEventHandler gameLeave{"leavefocus", &gameLeaveScript, nullptr};
+    editFieldDef_s stockFovEdit{65.0f, 80.0f, 65.0f, 15.0f};
+    focusItemDef_s stockFovFocus{};
+    multiDef_s hudMulti{};
+    focusItemDef_s hudFocus{};
+
+    MockMenus() {
+        graphics.window.name = "options_graphics";
+        game.window.name = "options_game";
+        stockFovFocus.focusTypeData.editField = &stockFovEdit;
+        hudFocus.focusTypeData.multi = &hudMulti;
+
+        // options_graphics: 1 preceding row (r_gamma) + 5-layer cg_fov_default row (slightly offset X to test normalization)
+        std::vector<itemDef_s *> gitems;
+        gitems.push_back(makeLayer(&graphics, 8, "options_graphics_35", -96.0f, 120.0f, 220.0f, 17.0f, 2, 2, 1, nullptr, "r_gamma"));
+        gitems.push_back(makeLayer(&graphics, 0, nullptr, -96.0f, 139.0f, 220.0f, 17.0f, 2, 2, 1));
+        gitems.push_back(makeLayer(&graphics, 1, nullptr, -96.0f, 139.0f, 220.0f, 17.0f, 2, 2, 1, "@PLATFORM_FOV_CAPS"));
+        gitems.push_back(makeLayer(&graphics, 0, nullptr, -96.0f, 139.0f, 220.0f, 17.0f, 2, 2, 7));
+        gitems.push_back(makeLayer(&graphics, 1, nullptr, -96.0f, 139.0f, 220.0f, 17.0f, 2, 2, 7, "@PLATFORM_FOV_CAPS"));
+        itemDef_s *fovCtrl = makeLayer(&graphics, 8, "options_graphics_36", -96.0f, 139.0f, 220.0f, 17.0f, 2, 2, 1, nullptr, "cg_fov_default");
+        fovCtrl->typeData.textDef->textTypeData.focusItemDef = &stockFovFocus;
+        fovCtrl->onEvent = &gfxLeave;
+        gitems.push_back(fovCtrl);
+        graphics.itemCount = static_cast<int>(gitems.size());
+        graphics.items = static_cast<itemDef_s **>(NX_UiMenuAlloc(&graphics, gitems.size() * sizeof(itemDef_s *)));
+        std::memcpy(graphics.items, gitems.data(), gitems.size() * sizeof(itemDef_s *));
+
+        // options_game: 5-layer hud_enable row at x=-92, y=-58
+        std::vector<itemDef_s *> mitems;
+        mitems.push_back(makeLayer(&game, 0, nullptr, -92.0f, -58.0f, 220.0f, 17.0f, 2, 2, 1));
+        mitems.push_back(makeLayer(&game, 1, nullptr, -92.0f, -58.0f, 220.0f, 17.0f, 2, 2, 1, "@MENU_DRAW_HUD_CAPS"));
+        mitems.push_back(makeLayer(&game, 0, nullptr, -92.0f, -58.0f, 220.0f, 17.0f, 2, 2, 7));
+        mitems.push_back(makeLayer(&game, 1, nullptr, -92.0f, -58.0f, 220.0f, 17.0f, 2, 2, 7, "@MENU_DRAW_HUD_CAPS"));
+        itemDef_s *hudCtrl = makeLayer(&game, 10, "options_game_24", -92.0f, -58.0f, 220.0f, 17.0f, 2, 2, 1, nullptr, "hud_enable");
+        hudCtrl->typeData.textDef->textTypeData.focusItemDef = &hudFocus;
+        hudCtrl->onEvent = &gameLeave;
+        mitems.push_back(hudCtrl);
+        game.itemCount = static_cast<int>(mitems.size());
+        game.items = static_cast<itemDef_s **>(NX_UiMenuAlloc(&game, mitems.size() * sizeof(itemDef_s *)));
+        std::memcpy(game.items, mitems.data(), mitems.size() * sizeof(itemDef_s *));
+
+        dc.menus = {&graphics, &game};
+    }
+};
+
+static void verifyPrepared(MockMenus &m, bool expectCamoToggles) {
+    // 1. options_graphics must have NO cg_fov_default and NO cg_fovScale (only r_gamma remains)
+    assert(NX_UiFindItemByDvar(&m.graphics, "cg_fov_default") == nullptr);
+    assert(NX_UiFindItemByDvar(&m.graphics, "cg_fovScale") == nullptr);
+    assert(NX_UiFindItemByDvar(&m.graphics, "r_gamma") != nullptr);
+    assert(m.graphics.itemCount == 1);
+    // Stock editFieldDef in graphics was not mutated
+    assert(m.stockFovEdit.minVal == 65.0f && m.stockFovEdit.maxVal == 80.0f);
+
+    // 2. options_game has hud_enable, cg_fov_default (55..130), cg_fovScale (0.8..2.0), and optionally 5 camo toggles
+    const int expectedCount = 5 + 10 + (expectCamoToggles ? 25 : 0);
+    assert(m.game.itemCount == expectedCount);
+
+    std::vector<std::string> expectedDvars = {"hud_enable", "cg_fov_default", "cg_fovScale"};
+    if (expectCamoToggles) {
+        for (const auto &s : kAcSettings) expectedDvars.push_back(s.dvar);
+    }
+    std::vector<std::string> foundDvars;
+    float prevY = -1e9f;
+    const rectDef_s hudRect = NX_UiFindItemByDvar(&m.game, "hud_enable")->window.rectClient;
+    for (int i = 0; i < m.game.itemCount; ++i) {
+        itemDef_s *it = m.game.items[i];
+        // ZMSaver column filter compatibility: every added row shares x, horzAlign, vertAlign with hud_enable
+        assert(it->window.rectClient.x == hudRect.x);
+        assert(it->window.rectClient.horzAlign == hudRect.horzAlign);
+        assert(it->window.rectClient.vertAlign == hudRect.vertAlign);
+        if (it->dvar) {
+            foundDvars.push_back(it->dvar);
+            assert(it->window.rectClient.y > prevY);
+            prevY = it->window.rectClient.y;
+        }
+    }
+    assert(foundDvars == expectedDvars);
+
+    itemDef_s *fov = NX_UiFindItemByDvar(&m.game, "cg_fov_default");
+    itemDef_s *scale = NX_UiFindItemByDvar(&m.game, "cg_fovScale");
+    assert(fov && fov->type == 8 && !I_stricmp(fov->window.name, "options_game_fov"));
+    assert(scale && scale->type == 8 && !I_stricmp(scale->window.name, "options_game_fov_scale"));
+    assert(Item_GetEditFieldDef(fov)->minVal == 55.0f && Item_GetEditFieldDef(fov)->maxVal == 130.0f);
+    assert(Item_GetEditFieldDef(scale)->minVal == 0.8f && Item_GetEditFieldDef(scale)->maxVal == 2.0f);
+    // Cloned sliders adopted options_game leavefocus, not deleted options_graphics_36
+    assert(fov->onEvent && fov->onEvent->script && std::strstr(fov->onEvent->script->action, "options_graphics_36") == nullptr);
+    assert(scale->onEvent && scale->onEvent->script && std::strstr(scale->onEvent->script->action, "options_graphics_36") == nullptr);
+}
+
+static void verifyStockFovLiveSyncModel() {
+    // Mirrors cg_main.cpp (CG_SetThirdPerson) + cg_camera.cpp (CG_GetViewFov) when !NX_Mod_AcFovEnabled()
+    float cg_fov = 65.0f, cg_fov_default = 80.0f;
+    bool cg_fov_default_modified = true; // e.g. loaded from config.cfg at boot
+    bool thirdPerson = false;
+
+    auto setThirdPerson = [&](bool tp) {
+        thirdPerson = tp;
+        cg_fov = tp ? 40.0f : cg_fov_default;
+        cg_fov_default_modified = false;
+    };
+    auto getViewFov = [&]() {
+        if (cg_fov_default_modified) {
+            cg_fov_default_modified = false;
+            if (!thirdPerson) cg_fov = cg_fov_default;
+        }
+        return cg_fov;
+    };
+
+    // 1. Map start / checkpoint restore: respawn sets default & clears modified, then script sets 45 -> preserved!
+    setThirdPerson(false);
+    assert(cg_fov == 80.0f && !cg_fov_default_modified);
+    cg_fov = 45.0f; // WMD cockpit scripted FOV
+    assert(getViewFov() == 45.0f);
+
+    // 2. User moves FOV slider in Pause > Graphics -> takes effect immediately on next frame!
+    cg_fov_default = 75.0f;
+    cg_fov_default_modified = true;
+    assert(getViewFov() == 75.0f && cg_fov == 75.0f && !cg_fov_default_modified);
+
+    // 3. Third-person camera is not overwritten by first-person slider
+    setThirdPerson(true);
+    cg_fov_default = 80.0f;
+    cg_fov_default_modified = true;
+    assert(getViewFov() == 40.0f);
+}
+
+int main() {
+    verifyStockFovLiveSyncModel();
+
+    // Order A: options_graphics first, then options_game, plus idempotent re-calls
+    {
+        g_hasSettings = true; g_interopAllowed = true;
+        MockMenus m;
+        acPrepareSettingsMenu(&m.dc, &m.graphics);
+        acPrepareSettingsMenu(&m.dc, &m.game);
+        acPrepareSettingsMenu(&m.dc, &m.graphics);
+        acPrepareSettingsMenu(&m.dc, &m.game);
+        verifyPrepared(m, true);
+    }
+
+    // Order B: options_game first, then options_graphics, plus idempotent re-calls
+    {
+        g_hasSettings = true; g_interopAllowed = true;
+        MockMenus m;
+        acPrepareSettingsMenu(&m.dc, &m.game);
+        acPrepareSettingsMenu(&m.dc, &m.graphics);
+        acPrepareSettingsMenu(&m.dc, &m.game);
+        acPrepareSettingsMenu(&m.dc, &m.graphics);
+        verifyPrepared(m, true);
+    }
+
+    // Order C: custom mod disables Animated Camos textures -> FOV & FOV Scale still move to Game; 5 toggles omitted
+    {
+        g_hasSettings = true; g_interopAllowed = false;
+        MockMenus m;
+        acPrepareSettingsMenu(&m.dc, &m.graphics);
+        acPrepareSettingsMenu(&m.dc, &m.game);
+        verifyPrepared(m, false);
+    }
+
+    // Highlight resolution checks
+    {
+        itemDef_s it{};
+        const char *choice = nullptr;
+        it.window.name = "options_game_fov_hl";
+        assert(acIsHiddenHighlight(&it, &choice) && !I_stricmp(choice, "options_game_fov"));
+        it.window.name = "options_game_fov_scale_hl";
+        assert(acIsHiddenHighlight(&it, &choice) && !I_stricmp(choice, "options_game_fov_scale"));
+        it.window.name = "options_graphics_fov_scale_hl";
+        assert(!acIsHiddenHighlight(&it, &choice));
+        for (const auto &s : kAcSettings) {
+            it.window.name = s.highlight;
+            assert(acIsHiddenHighlight(&it, &choice) && !I_stricmp(choice, s.dvar));
+        }
+    }
+
+    for (void *p : s_allocs) std::free(p);
+    std::printf("PASS: Stock FOV live-sync & Animated Camos UI move (Graphics -> Game, both orders, interop, ZMSaver safe)\n");
+    return 0;
+}
+'''
+    src_path = out_dir / "fov_ac_ui_test.cpp"
+    exe_path = out_dir / "fov_ac_ui_test.exe"
+    src_path.write_text(fov_harness, encoding="utf-8")
+    subprocess.run([compiler, "-std=c++20", "-O2", str(src_path), "-o", str(exe_path)], check=True)
+    subprocess.run([str(exe_path)], check=True)
+
+
 def main() -> int:
     default_cc = (
         shutil.which("clang++")
@@ -668,6 +1032,7 @@ def main() -> int:
         test_kbzz_pipeline(repo, out_dir)
         test_compress_override_routing(repo, out_dir)
         test_split_nsp_layouts(repo, out_dir)
+        test_fov_and_ac_ui(repo, out_dir, args.compiler)
     return 0
 
 if __name__ == "__main__":

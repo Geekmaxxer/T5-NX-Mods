@@ -311,6 +311,10 @@ void __cdecl CG_SetThirdPerson(int value)
     }
     DefaultFovForView = CG_GetDefaultFovForView();
     CG_UpdateFov(DefaultFovForView);
+#ifdef KISAK_NX
+    if ( !NX_Mod_AcFovEnabled() && cg_fov_default )
+        Dvar_ClearModified((dvar_s *)cg_fov_default);
+#endif
 }
 
 bool __cdecl CG_IsEntWalkable(int localClientNum, int entityNum)

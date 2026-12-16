@@ -90,6 +90,14 @@ mkdir -p \
 
 cp -f "$REPO/build-nx/out/subsdk/sp/subsdk0" "$REPO/build-nx/out/AnimatedCamos-Atmosphere/atmosphere/contents/0100B01015000000/exefs/subsdk0"
 cp -f "$REPO/build-nx/out/subsdk/mp/subsdk0" "$REPO/build-nx/out/AnimatedCamos-Atmosphere/atmosphere/contents/0100B01015002000/exefs/subsdk0"
+for variant in With-Misty-Normal With-Misty-Goth Without-Misty; do
+  if [[ -d "$REPO/build-nx/out/AnimatedCamos-Atmosphere/$variant/atmosphere/contents/0100B01015000000/exefs" ]]; then
+    cp -f "$REPO/build-nx/out/subsdk/sp/subsdk0" "$REPO/build-nx/out/AnimatedCamos-Atmosphere/$variant/atmosphere/contents/0100B01015000000/exefs/subsdk0"
+  fi
+  if [[ -d "$REPO/build-nx/out/AnimatedCamos-Atmosphere/$variant/atmosphere/contents/0100B01015002000/exefs" ]]; then
+    cp -f "$REPO/build-nx/out/subsdk/mp/subsdk0" "$REPO/build-nx/out/AnimatedCamos-Atmosphere/$variant/atmosphere/contents/0100B01015002000/exefs/subsdk0"
+  fi
+done
 cp -f "$REPO/build-nx/out/subsdk/sp/subsdk1" "$REPO/build-nx/out/ZMSaver-Atmosphere/atmosphere/contents/0100B01015000000/exefs/subsdk1"
 
 python3 "$SCRIPT_DIR/verify-subsdk.py" --main-elf "$SP_ELF" --main-nso "$SP_NSO" \

@@ -894,6 +894,14 @@ double __cdecl CG_GetViewFov(int localClientNum)
     weapIndex = CG_GetPlayerWeapon(&cgameGlob->predictedPlayerState, localClientNum);
     weapVariantDef = BG_GetWeaponVariantDef(weapIndex);
     weapDef = BG_GetWeaponDef(weapIndex);
+#ifdef KISAK_NX
+    if ( !NX_Mod_AcFovEnabled() && cg_fov_default && cg_fov_default->modified )
+    {
+        Dvar_ClearModified((dvar_s *)cg_fov_default);
+        if ( !cg_thirdPerson || !cg_thirdPerson->current.integer )
+            CG_UpdateFov(cg_fov_default->current.value);
+    }
+#endif
     viewFov = cg_fov->current.value;
     if ( (viewFov < 1.0 || viewFov > 160.0)
         && !Assert_MyHandler(
