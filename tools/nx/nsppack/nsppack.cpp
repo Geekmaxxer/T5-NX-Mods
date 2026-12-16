@@ -1073,7 +1073,9 @@ int cmdPack(const std::map<std::string, std::string> &args) {
                         hexStr(nsoBytes.data() + 0x40, 20).c_str());
 
             // 2. Control NCA (Section 0: RomFS with control.nacp + icon_AmericanEnglish.dat)
-            auto nacp = generateControlNacp(displayName, "HDErick, NaGa, TheGabr0", version, tid, aocBaseId);
+            // Standard Switch NACP invariant: AddOnContentBaseId == tid + 0x1000.
+            // Both SP & MP mount the shared Assets DLC (0100B01015001001) directly via FAH ContentOwnerIds.
+            auto nacp = generateControlNacp(displayName, "HDErick, NaGa, TheGabr0", version, tid, tid + 0x1000ull);
             RomFsSourceFile fNacp; fNacp.relPath = "control.nacp"; fNacp.memData = nacp; fNacp.size = nacp.size();
             RomFsSourceFile fIcon; fIcon.relPath = "icon_AmericanEnglish.dat"; fIcon.memData = iconBytes; fIcon.size = iconBytes.size();
             std::array<u8, 0x200> ctrlHdr{};
@@ -1331,6 +1333,12 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
                     const u8 *np = exefs.data() + xe.offset;
                     if (xe.size < 0x100 || std::memcmp(np, "META", 4) != 0)
                         throw std::runtime_error("Invalid main.npdm META");
+                    if (np[0x0C] != 0x37)
+                        throw std::runtime_error("main.npdm META MmuFlags != 0x37 in " + e.name);
+                    if (rd32(np + 0x14) != 0x01000000u)
+                        throw std::runtime_error("main.npdm META SystemResourceSize != 16 MiB in " + e.name);
+                    if (rd32(np + 0x1C) != 0x00100000u)
+                        throw std::runtime_error("main.npdm META MainThreadStackSize != 1 MiB in " + e.name);
                     u32 aci0Off = rd32(np + 0x70), acidOff = rd32(np + 0x78);
                     const u8 *aci0 = np + aci0Off;
                     const u8 *acid = np + acidOff;
@@ -1345,17 +1353,25 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
                     if (!verifyRsa2048PssSha256(acid + 0x100, hdr.data() + 0x200, 0x200, hdr.data() + 0x100))
                         throw std::runtime_error("Program NCA header_sign_2 RSA-PSS verification failed against main.npdm ACID.modulus in " + e.name);
 
+                    u64 acidProgMin = rd64(acid + 0x210);
+                    u64 acidProgMax = rd64(acid + 0x218);
+                    if (tid < acidProgMin || tid > acidProgMax)
+                        throw std::runtime_error("ACID ProgramIdRange does not contain program TID");
+                    if (kSharedAocDlcId < acidProgMin || kSharedAocDlcId > acidProgMax)
+                        throw std::runtime_error("ACID ProgramIdRange does not contain shared Assets DLC 0100b01015001001");
+
                     u32 fahOff = rd32(aci0 + 0x20);
                     const u8 *fah = aci0 + fahOff;
                     u32 coiOff = rd32(fah + 0x0C), coiSz = rd32(fah + 0x10);
                     if (coiSz < 12) throw std::runtime_error("Missing FAH ContentOwnerIds in main.npdm");
                     u32 coiCnt = rd32(fah + coiOff);
                     u32 acidFacOff = rd32(acid + 0x220), acidFacSz = rd32(acid + 0x224);
-                    if (acidFacSz < 0x1C) throw std::runtime_error("Invalid ACID FAC in main.npdm");
+                    if (acidFacSz < 0x2C) throw std::runtime_error("Invalid ACID FAC in main.npdm");
                     const u8 *fac = acid + acidFacOff;
                     u64 facCoiMin = rd64(fac + 0x0C);
                     u64 facCoiMax = rd64(fac + 0x14);
-                    if (kSharedAocDlcId < facCoiMin || kSharedAocDlcId > facCoiMax)
+                    const bool facUnrestricted = (facCoiMin == 0 && facCoiMax == 0);
+                    if (!facUnrestricted && (kSharedAocDlcId < facCoiMin || kSharedAocDlcId > facCoiMax))
                         throw std::runtime_error("ACID FAC range does not authorize shared Assets DLC 0100b01015001001");
                     bool hasSharedDlcCoi = false;
                     for (u32 c = 0; c < coiCnt; ++c) {
@@ -1363,7 +1379,10 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
                     }
                     if (!hasSharedDlcCoi)
                         throw std::runtime_error("FAH ContentOwnerIds missing shared Assets DLC 0100b01015001001");
-                    auto parseKacCorePrio = [](const u8 *kacPtr, u32 kacSz, u32 &lowP, u32 &hiP, u32 &minC, u32 &maxC) -> bool {
+                    auto parseKacInfo = [](const u8 *kacPtr, u32 kacSz, u32 &lowP, u32 &hiP, u32 &minC, u32 &maxC, u32 &svcIdxMask, bool &hasDebug) -> bool {
+                        bool hasPrio = false;
+                        svcIdxMask = 0;
+                        hasDebug = false;
                         for (u32 o = 0; o + 4 <= kacSz; o += 4) {
                             u32 w = rd32(kacPtr + o);
                             if ((w & 0xFu) == 0x7u) {
@@ -1371,24 +1390,35 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
                                 hiP  = (w >> 10) & 0x3Fu;
                                 minC = (w >> 16) & 0xFFu;
                                 maxC = (w >> 24) & 0xFFu;
-                                return true;
+                                hasPrio = true;
+                            } else if ((w & 0x1Fu) == 0x0Fu) {
+                                u32 idx = (w >> 29) & 0x7u;
+                                svcIdxMask |= (1u << idx);
+                            } else if ((w & 0x1FFFFu) == 0x0FFFFu) {
+                                hasDebug = true;
                             }
                         }
-                        return false;
+                        return hasPrio;
                     };
                     u32 aci0KacOff = rd32(aci0 + 0x30), aci0KacSz = rd32(aci0 + 0x34);
                     u32 acidKacOff = rd32(acid + 0x230), acidKacSz = rd32(acid + 0x234);
-                    u32 lp0 = 0, hp0 = 0, minC0 = 0, maxC0 = 0;
-                    u32 lpd = 0, hpd = 0, minCd = 0, maxCd = 0;
-                    if (!parseKacCorePrio(aci0 + aci0KacOff, aci0KacSz, lp0, hp0, minC0, maxC0) ||
-                        !parseKacCorePrio(acid + acidKacOff, acidKacSz, lpd, hpd, minCd, maxCd))
+                    u32 lp0 = 0, hp0 = 0, minC0 = 0, maxC0 = 0, svcMask0 = 0;
+                    u32 lpd = 0, hpd = 0, minCd = 0, maxCd = 0, svcMaskd = 0;
+                    bool dbg0 = false, dbgd = false;
+                    if (!parseKacInfo(aci0 + aci0KacOff, aci0KacSz, lp0, hp0, minC0, maxC0, svcMask0, dbg0) ||
+                        !parseKacInfo(acid + acidKacOff, acidKacSz, lpd, hpd, minCd, maxCd, svcMaskd, dbgd))
                         throw std::runtime_error("Missing CorePriority KAC descriptor in main.npdm");
                     if (lp0 != lpd || hp0 != hpd || minC0 != minCd || maxC0 != maxCd)
                         throw std::runtime_error("ACI0/ACID CorePriority mismatch in main.npdm");
                     if (lp0 < hp0 || lp0 != 0x3Bu || hp0 != 0x1Cu || minC0 != 0 || (maxC0 != 2 && maxC0 != 3))
                         throw std::runtime_error("Invalid CorePriority KAC values in main.npdm (lowestPrio must be 0x3B >= highestPrio 0x1C)");
-                    std::printf("  [NPDM]    TID=%s Sig2=OK Prio=0x%02x..0x%02x Cores=%u..%u FAC=[%s..%s] FAH COIs(%u):",
+                    if (svcMask0 != 0xFFu || svcMaskd != 0xFFu)
+                        throw std::runtime_error("main.npdm KAC missing full 0..7 syscall masks");
+                    if (!dbg0 || !dbgd)
+                        throw std::runtime_error("main.npdm KAC missing DebugFlags descriptor");
+                    std::printf("  [NPDM]    TID=%s Sig2=OK Prio=0x%02x..0x%02x Cores=%u..%u ACID=[%s..%s] FAC=[%s..%s] FAH COIs(%u):",
                                 hexU64(tid).c_str(), hp0, lp0, minC0, maxC0,
+                                hexU64(acidProgMin).c_str(), hexU64(acidProgMax).c_str(),
                                 hexU64(facCoiMin).c_str(), hexU64(facCoiMax).c_str(), coiCnt);
                     for (u32 c = 0; c < coiCnt; ++c)
                         std::printf(" %s", hexU64(rd64(fah + coiOff + 4 + c * 8)).c_str());
@@ -1431,15 +1461,18 @@ int cmdVerify(const std::map<std::string, std::string> &args) {
                 if (fname == "control.nacp" && fsSz == 0x4000) {
                     const u8 *nacp = romfs.data() + fDataOff + fo;
                     if (nacp[0x3025] != 1) throw std::runtime_error("control.nacp StartupUserAccount != 1");
+                    if (nacp[0x3027] != 1) throw std::runtime_error("control.nacp AddOnContentRegistrationType != 1 (OnDemand)");
                     if (rd32(nacp + 0x302C) != 0x00000001u) throw std::runtime_error("control.nacp SupportedLanguageFlag != 0x1");
                     if (nacp[0x3034] != 0) throw std::runtime_error("control.nacp Screenshot != 0 (Allow)");
                     if (nacp[0x3040] != 0xFF) throw std::runtime_error("control.nacp RatingAge[0] != 0xFF");
                     u64 aocBase = rd64(nacp + 0x3070);
-                    if (aocBase != kSharedAocBaseId) throw std::runtime_error("control.nacp AddOnContentBaseId mismatch");
+                    if (aocBase != tid + 0x1000ull && aocBase != kSharedAocBaseId)
+                        throw std::runtime_error("control.nacp AddOnContentBaseId mismatch");
                     for (int z = 0x3090; z < 0x30B0; ++z) {
                         if (nacp[z] != 0) throw std::runtime_error("control.nacp non-zero bytes in 0x3090..0x30AF");
                     }
                     if (rd64(nacp + 0x30B0) != tid) throw std::runtime_error("control.nacp LocalCommunicationId[0] (0x30B0) mismatch");
+                    if (rd64(nacp + 0x30F8) != tid) throw std::runtime_error("control.nacp SeedForPseudoDeviceId (0x30F8) mismatch");
                     if (rd64(nacp + 0x3148) != 0x100000ull || rd64(nacp + 0x3150) != 0x100000ull)
                         throw std::runtime_error("control.nacp UserAccountSaveDataSizeMax/JournalMax (0x3148/0x3150) mismatch");
                     std::printf("  [Control] TID=%s IVFC=OK StartupUserAccount=1 AddOnContentBaseId=%s\n",

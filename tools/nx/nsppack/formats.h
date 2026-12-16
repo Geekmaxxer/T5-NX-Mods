@@ -585,16 +585,14 @@ inline std::vector<u8> generateMainNpdm(
     bool allCores = false,
     const u8 *acidModulus256 = nullptr)
 {
-    // Build FAC (for ACID): 44 bytes with CoiCount=0 and [CoiMin..CoiMax] range + full FS perms.
+    // Build FAC (for ACID): 44 bytes with CoiCount=0, SdoiCount=0, unrestricted 0..0 ranges
+    // (exact match to SciresM's npdmtool.c, hbl.nsp, nsp-forwarder.nro, and retail Horizon 22.0.0 NSPs).
     std::vector<u8> fac(44, 0);
     fac[0] = 1; // Version = 1
-    fac[1] = 0; // CoiCount = 0 (use range CoiMin..CoiMax)
+    fac[1] = 0; // CoiCount = 0
     fac[2] = 0; // SdoiCount = 0
     wr64(fac.data() + 0x04, 0xFFFFFFFFFFFFFFFFull); // Perms (full app + AOC + SD access)
-    wr64(fac.data() + 0x0C, coiMin);
-    wr64(fac.data() + 0x14, coiMax);
-    wr64(fac.data() + 0x1C, coiMin);
-    wr64(fac.data() + 0x24, coiMax);
+    // CoiMin/CoiMax/SdoiMin/SdoiMax remain 0 (unrestricted range, matching npdmtool.c)
 
     // Build FAH (for ACI0): 28 bytes header + ContentOwnerInfo { u32 count; u64 ids[count]; }
     std::vector<u64> sortedCois = contentOwnerIds;
@@ -617,30 +615,32 @@ inline std::vector<u8> generateMainNpdm(
     // Service Access Control (SAC): wildcard "*" host + client access (matching npdmtool / hacBrewPack).
     std::vector<u8> sac = { 0x80, (u8)'*', 0x00, (u8)'*' };
 
-    // Kernel Access Control (KAC):
+    // Kernel Access Control (KAC) — Horizon 19.0-22.0+ Application profile:
     //   - CorePriority (type 3): lowestPrio=0x3B (59), highestPrio=0x1C (28), cores [0..2] (or [0..3])
-    //   - EnableSystemCalls (type 4): exact valid Horizon Application SVC masks (indices 0..2)
-    //     Index 0 (0x00..0x17): 0xFFFFFE (all except non-existent SVC 0x00)
-    //     Index 1 (0x18..0x2F): 0x00F3FEFF (standard retail/libnx application SVCs)
-    //     Index 2 (0x30..0x47): 0x000000FF (0x30..0x37: resource limits, thread ctx, addr wait/signal)
-    //   - ApplicationType (type 13): Application (1)
-    //   - MinKernelVersion (type 14): 0x0030
-    //   - HandleTableSize (type 15): 0x200
+    //   - EnableSystemCalls (type 4): all 8 syscall masks (0x00..0xBF = 0xFFFFFF), matching nsp-forwarder.nro & hbl.nsp
+    //   - ApplicationType (type 13): Application (1 -> 0x5FFF)
+    //   - MinKernelVersion (type 14): 0x0091 (Horizon 9.1 -> 0x48BFFF, required for MmuFlags=0x37 + SystemResourceSize)
+    //   - HandleTableSize (type 15): 0x200 (0x2007FFF)
+    //   - DebugFlags (type 16): force_debug_prod=1 (0x4FFFF, matching Horizon 19.0-22.0+ nsp-forwarder.nro)
+    //   - MapRegion (type 10): KernelTraceBuffer RO (0x20BFF, matching nsp-forwarder.nro & hbl.nsp)
     std::vector<u32> kacWords;
     // CorePriority: bits[0..3]=0x7, bits[4..9]=LowestThreadPriority(0x3B=59),
     // bits[10..15]=HighestThreadPriority(0x1C=28), bits[16..23]=MinCore(0), bits[24..31]=MaxCore(2 or 3)
     const u32 maxCore = allCores ? 3u : 2u;
     kacWords.push_back(0x07u | (0x3Bu << 4) | (0x1Cu << 10) | (0u << 16) | (maxCore << 24));
     // EnableSystemCalls (type 4: low 5 bits = 0b01111, mask 24 bits [5..28], index [29..31])
-    kacWords.push_back(0x0Fu | (0xFFFFFEu << 5) | (0u << 29));
-    kacWords.push_back(0x0Fu | (0x00F3FEFFu << 5) | (1u << 29));
-    kacWords.push_back(0x0Fu | (0x000000FFu << 5) | (2u << 29));
+    for (u32 idx = 0; idx < 8; ++idx)
+        kacWords.push_back(0x0Fu | (0xFFFFFFu << 5) | (idx << 29));
     // ApplicationType (type 13: low 14 bits = 0x1FFF, value [14..16] = 1 Application)
     kacWords.push_back(0x1FFFu | (1u << 14));
-    // MinKernelVersion (type 14: low 15 bits = 0x3FFF, value [15..31] = 0x0030)
-    kacWords.push_back(0x3FFFu | (0x0030u << 15));
+    // MinKernelVersion (type 14: low 15 bits = 0x3FFF, value [15..31] = 0x0091 / 9.1)
+    kacWords.push_back(0x3FFFu | (0x0091u << 15));
     // HandleTableSize (type 15: low 16 bits = 0x7FFF, value [16..25] = 0x200)
     kacWords.push_back(0x7FFFu | (0x200u << 16));
+    // DebugFlags (type 16: low 17 bits = 0xFFFF, value [17..19] = 2 force_debug_prod)
+    kacWords.push_back(0xFFFFu | (2u << 17));
+    // MapRegion (type 10: low 11 bits = 0x3FF, region[0] = {region_type=1 KernelTraceBuffer, is_ro=1})
+    kacWords.push_back(0x03FFu | (((1u & 0x3Fu) | (1u << 6)) << 11));
 
     std::vector<u8> kac(kacWords.size() * 4);
     for (size_t i = 0; i < kacWords.size(); ++i) wr32(kac.data() + i * 4, kacWords[i]);
@@ -692,11 +692,13 @@ inline std::vector<u8> generateMainNpdm(
     const u32 totalSize   = metaAci0Off + (u32)aci0.size();
     std::vector<u8> npdm(totalSize, 0);
     std::memcpy(npdm.data(), "META", 4);
-    npdm[0x0C] = 0x07; // 64-bit instructions (bit0) + 39-bit AddressSpace64Bit (bits1..3 = 3)
+    npdm[0x0C] = 0x37; // Is64Bit | AddressSpace64Bit (39-bit) | OptimizeMemoryAllocation | DisableDeviceAddressSpaceMerge
     npdm[0x0E] = 0x2C; // MainThreadPriority = 44
     npdm[0x0F] = 0x00; // MainThreadCpuId = 0
-    wr32(npdm.data() + 0x1C, 0x00200000); // MainThreadStackSize = 2 MiB (matches BO1 engine stack needs!)
-    std::memcpy(npdm.data() + 0x20, appName.data(), std::min<size_t>(appName.size(), 15));
+    wr32(npdm.data() + 0x14, 0x01000000u); // SystemResourceSize = 16 MiB (2 MiB-aligned; kernel slab/page-table pool)
+    wr32(npdm.data() + 0x1C, 0x00100000u); // MainThreadStackSize = 1 MiB (matches retail & Horizon 22.0.0 titles)
+    (void)appName;
+    std::memcpy(npdm.data() + 0x20, "Application", 11); // Standard Switch retail process name
     wr32(npdm.data() + 0x70, metaAci0Off);
     wr32(npdm.data() + 0x74, (u32)aci0.size());
     wr32(npdm.data() + 0x78, metaAcidOff);
@@ -723,7 +725,7 @@ inline std::vector<u8> generateControlNacp(
     }
     nacp[0x3025] = 1; // StartupUserAccount = 1 (Required -> triggers Switch profile picker!)
     nacp[0x3026] = 0; // UserAccountSwitchLock = 0
-    nacp[0x3027] = 0; // AddOnContentRegistrationType = AllOnLaunch
+    nacp[0x3027] = 1; // AddOnContentRegistrationType = OnDemand (nx_vfs mounts shared DLC directly via FAH COI)
     wr32(nacp.data() + 0x3028, 0); // AttributeFlag
     wr32(nacp.data() + 0x302C, 0x00000001u); // SupportedLanguageFlag (AmericanEnglish; matches icon_AmericanEnglish.dat)
     wr32(nacp.data() + 0x3030, 0); // ParentalControlFlag
@@ -743,6 +745,7 @@ inline std::vector<u8> generateControlNacp(
         wr64(nacp.data() + 0x30B0 + i * 8, titleId); // LocalCommunicationId[0..7]
     nacp[0x30F0] = 2; // LogoType = Nintendo
     nacp[0x30F1] = 0; // LogoHandling = Auto
+    wr64(nacp.data() + 0x30F8, titleId); // SeedForPseudoDeviceId
     wr64(nacp.data() + 0x3148, 0x0000000000100000ull); // UserAccountSaveDataSizeMax (1 MiB)
     wr64(nacp.data() + 0x3150, 0x0000000000100000ull); // UserAccountSaveDataJournalSizeMax (1 MiB)
     return nacp;

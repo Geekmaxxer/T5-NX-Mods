@@ -518,9 +518,11 @@ def test_split_nsp_layouts(repo: Path, out_dir: Path) -> None:
         out_l3 = run_verify(sw1_l3)
         assert "PASS [Launchers-Only]" in out_l3
         assert "Cores=0..2" in out_l3
-        assert "FAC=[0100b01015000000..0100b01025002fff]" in out_l3
+        assert "ACID=[0100b01015000000..0100b01025002fff]" in out_l3
+        assert "FAC=[0000000000000000..0000000000000000]" in out_l3
         assert "0100b01015001001" in out_l3
         assert "AddOnContentBaseId=0100b01015001000" in out_l3
+        assert "AddOnContentBaseId=0100b01015003000" in out_l3
 
         sw1_l4 = td / "sw1_launchers_4c.nsp"
         subprocess.run([
@@ -543,9 +545,11 @@ def test_split_nsp_layouts(repo: Path, out_dir: Path) -> None:
         out_sw2 = run_verify(sw2_l)
         assert "PASS [Launchers-Only]" in out_sw2
         assert "TID=0100b01025000000" in out_sw2 and "TID=0100b01025002000" in out_sw2
-        assert "FAC=[0100b01015000000..0100b01025002fff]" in out_sw2
+        assert "ACID=[0100b01015000000..0100b01025002fff]" in out_sw2
+        assert "FAC=[0000000000000000..0000000000000000]" in out_sw2
         assert "0100b01015001001" in out_sw2
-        assert "AddOnContentBaseId=0100b01015001000" in out_sw2
+        assert "AddOnContentBaseId=0100b01025001000" in out_sw2
+        assert "AddOnContentBaseId=0100b01025003000" in out_sw2
 
         # 3. Shared Assets-DLC-Only — zero NSOs required!
         assets_nsp = td / "shared_assets.nsp"
