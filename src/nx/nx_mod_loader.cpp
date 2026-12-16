@@ -107,19 +107,24 @@ static bool parseDynamic(uintptr_t base, const Elf64Dyn *dyn, DynTableInfo &out)
     if (!dyn)
         return false;
 
+    auto rebasePtr = [base](uint64_t val) -> uintptr_t {
+        return (base != 0 && val >= base) ? static_cast<uintptr_t>(val)
+                                          : (base + static_cast<uintptr_t>(val));
+    };
+
     for (const Elf64Dyn *d = dyn; d->d_tag != kDtNull; ++d)
     {
         switch (d->d_tag)
         {
-        case kDtSymTab:   out.symtab   = reinterpret_cast<const Elf64Sym *>(base + d->d_val); break;
-        case kDtStrTab:   out.strtab   = reinterpret_cast<const char *>(base + d->d_val); break;
-        case kDtHash:     out.hash     = reinterpret_cast<const uint32_t *>(base + d->d_val); break;
-        case kDtGnuHash:  out.gnuHash  = reinterpret_cast<const uint32_t *>(base + d->d_val); break;
-        case kDtRela:     out.rela     = reinterpret_cast<const Elf64Rela *>(base + d->d_val); break;
+        case kDtSymTab:   out.symtab   = reinterpret_cast<const Elf64Sym *>(rebasePtr(d->d_val)); break;
+        case kDtStrTab:   out.strtab   = reinterpret_cast<const char *>(rebasePtr(d->d_val)); break;
+        case kDtHash:     out.hash     = reinterpret_cast<const uint32_t *>(rebasePtr(d->d_val)); break;
+        case kDtGnuHash:  out.gnuHash  = reinterpret_cast<const uint32_t *>(rebasePtr(d->d_val)); break;
+        case kDtRela:     out.rela     = reinterpret_cast<const Elf64Rela *>(rebasePtr(d->d_val)); break;
         case kDtRelaSz:   out.relaSz   = static_cast<size_t>(d->d_val); break;
-        case kDtJmpRel:   out.jmprel   = reinterpret_cast<const Elf64Rela *>(base + d->d_val); break;
+        case kDtJmpRel:   out.jmprel   = reinterpret_cast<const Elf64Rela *>(rebasePtr(d->d_val)); break;
         case kDtPltRelSz: out.jmprelSz = static_cast<size_t>(d->d_val); break;
-        case kDtRelr:     out.relr     = reinterpret_cast<const uint64_t *>(base + d->d_val); break;
+        case kDtRelr:     out.relr     = reinterpret_cast<const uint64_t *>(rebasePtr(d->d_val)); break;
         case kDtRelrSz:   out.relrSz   = static_cast<size_t>(d->d_val); break;
         default: break;
         }
@@ -143,25 +148,28 @@ static uintptr_t lookupSymbol(const DynTableInfo &host, const char *name)
         const uint32_t *chains    = buckets + nbuckets;
 
         const uint32_t h = gnuHashFunc(name);
-        const uint64_t word = bloom[(h / 64u) % bloomSize];
-        const uint64_t mask = (1ull << (h % 64u)) | (1ull << ((h >> bloomShift) % 64u));
-        if ((word & mask) == mask && nbuckets > 0)
+        if (bloomSize > 0 && nbuckets > 0)
         {
-            uint32_t idx = buckets[h % nbuckets];
-            if (idx >= symoffset)
+            const uint64_t word = bloom[(h / 64u) % bloomSize];
+            const uint64_t mask = (1ull << (h % 64u)) | (1ull << ((h >> bloomShift) % 64u));
+            if ((word & mask) == mask)
             {
-                for (;;)
+                uint32_t idx = buckets[h % nbuckets];
+                if (idx >= symoffset)
                 {
-                    const uint32_t chainHash = chains[idx - symoffset];
-                    if ((chainHash | 1u) == (h | 1u))
+                    for (;;)
                     {
-                        const Elf64Sym &s = host.symtab[idx];
-                        if (s.st_shndx != 0 && std::strcmp(host.strtab + s.st_name, name) == 0)
-                            return host.base + s.st_value;
+                        const uint32_t chainHash = chains[idx - symoffset];
+                        if ((chainHash | 1u) == (h | 1u))
+                        {
+                            const Elf64Sym &s = host.symtab[idx];
+                            if (s.st_shndx != 0 && std::strcmp(host.strtab + s.st_name, name) == 0)
+                                return host.base + s.st_value;
+                        }
+                        if (chainHash & 1u)
+                            break;
+                        ++idx;
                     }
-                    if (chainHash & 1u)
-                        break;
-                    ++idx;
                 }
             }
         }
@@ -265,7 +273,9 @@ static bool applyRelaTable(const DynTableInfo &host, const DynTableInfo &mod,
                     }
                 }
             }
-            *slot = addr + (type == kRAarch64Abs64 ? static_cast<uint64_t>(r.r_addend) : 0ull);
+            const uint64_t addend = (type == kRAarch64Abs64 || type == kRAarch64GlobDat)
+                ? static_cast<uint64_t>(r.r_addend) : 0ull;
+            *slot = addr + addend;
             continue;
         }
 
@@ -282,7 +292,6 @@ static bool s_loaderInited = false;
 // Parse main's 20-byte GNU Build ID from .note.gnu.build-id in main's rodata segment.
 // Linker symbols from switch.ld: __rodata_start .. __relro_start.
 extern "C" {
-extern const uint8_t __start__[];
 extern const uint8_t __rodata_start[];
 extern const uint8_t __relro_start[];
 extern const Elf64Dyn _DYNAMIC[];
@@ -405,13 +414,39 @@ extern "C" int NX_ModLoader_Init(void)
         return 0;
     }
 
-    const uintptr_t mainBase = reinterpret_cast<uintptr_t>(__start__);
+    MemoryInfo textInfo = {};
+    u32 textPageInfo = 0;
+    if (R_FAILED(svcQueryMemory(&textInfo, &textPageInfo, reinterpret_cast<u64>(&NX_ModLoader_Init)))
+        || textInfo.addr == 0)
+    {
+        std::printf("[nx-mod-loader] WARNING: could not determine main text base via svcQueryMemory\n");
+        return 0;
+    }
+    const uintptr_t mainBase = static_cast<uintptr_t>(textInfo.addr);
+
+    const Elf64Dyn *hostDynPtr = _DYNAMIC;
+    const uint32_t mod0Off = *reinterpret_cast<const uint32_t *>(mainBase + 4);
+    if (mod0Off >= 8 && mod0Off + sizeof(Mod0Header) <= textInfo.size)
+    {
+        const auto *mod0 = reinterpret_cast<const Mod0Header *>(mainBase + mod0Off);
+        if (mod0->magic == 0x30444F4Du && mod0->dynamicOff != 0)
+        {
+            hostDynPtr = reinterpret_cast<const Elf64Dyn *>(
+                reinterpret_cast<const uint8_t *>(mod0) + mod0->dynamicOff);
+        }
+    }
+
     DynTableInfo hostDyn = {};
-    if (!parseDynamic(mainBase, _DYNAMIC, hostDyn))
+    if (!parseDynamic(mainBase, hostDynPtr, hostDyn))
     {
         std::printf("[nx-mod-loader] WARNING: main has no .dynsym/.dynstr; subsdk mods disabled\n");
         return 0;
     }
+    std::printf("[nx-mod-loader] main base=0x%llx dyn=%p symtab=%p gnuHash=%p\n",
+                (unsigned long long)mainBase,
+                (const void *)hostDynPtr,
+                (const void *)hostDyn.symtab,
+                (const void *)hostDyn.gnuHash);
 
     const uint32_t expectedMode =
 #ifdef KISAK_SP

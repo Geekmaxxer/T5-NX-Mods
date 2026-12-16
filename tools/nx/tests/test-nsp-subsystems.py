@@ -980,6 +980,241 @@ int main() {
     subprocess.run([str(exe_path)], check=True)
 
 
+def test_real_elf_mod_loader(repo: Path, out_dir: Path, compiler: str) -> None:
+    """Verify nx_mod_loader.cpp has no SHN_ABS __start__ bug and relocates real built ELFs cleanly."""
+    loader_src = (repo / "src" / "nx" / "nx_mod_loader.cpp").read_text(encoding="utf-8")
+    assert "__start__" not in loader_src, "nx_mod_loader.cpp must not reference SHN_ABS __start__"
+    assert "svcQueryMemory(&textInfo" in loader_src, "nx_mod_loader.cpp must resolve mainBase via svcQueryMemory"
+    assert "0x30444F4Du" in loader_src, "nx_mod_loader.cpp must resolve host .dynamic via MOD0"
+
+    # Extract exact ELF structures + parseDynamic/lookupSymbol/applyRelr/applyRelaTable from nx_mod_loader.cpp
+    start_idx = loader_src.index("struct Elf64Dyn")
+    end_idx = loader_src.index("static uint8_t s_mainBuildId[20]")
+    loader_core = loader_src[start_idx:end_idx]
+
+    harness = r'''
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "nx/nx_mod_hooks.h"
+#include "nx/nx_mod_loader.h"
+
+extern "C" size_t NX_ModExports_Keep(void) { return 0; }
+
+namespace {
+''' + loader_core + r'''
+} // namespace
+
+struct Elf64Ehdr {
+    uint8_t  e_ident[16];
+    uint16_t e_type, e_machine;
+    uint32_t e_version;
+    uint64_t e_entry, e_phoff, e_shoff;
+    uint32_t e_flags;
+    uint16_t e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx;
+};
+struct Elf64Phdr {
+    uint32_t p_type, p_flags;
+    uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align;
+};
+struct Elf64Shdr {
+    uint32_t sh_name, sh_type;
+    uint64_t sh_flags, sh_addr, sh_offset, sh_size;
+    uint32_t sh_link, sh_info;
+    uint64_t sh_addralign, sh_entsize;
+};
+
+struct LoadedElf {
+    std::vector<uint8_t> mem;
+    uint64_t textEnd = 0;
+    uint8_t buildId[20] = {};
+    bool hasBuildId = false;
+    uintptr_t base() const { return reinterpret_cast<uintptr_t>(mem.data()); }
+    size_t size() const { return mem.size(); }
+};
+
+static LoadedElf loadElfImage(const std::string &path) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    assert(f && "failed to open ELF");
+    const size_t sz = static_cast<size_t>(f.tellg());
+    f.seekg(0);
+    std::vector<uint8_t> raw(sz);
+    assert(f.read(reinterpret_cast<char *>(raw.data()), sz));
+
+    Elf64Ehdr eh{};
+    std::memcpy(&eh, raw.data(), sizeof(eh));
+    assert(std::memcmp(eh.e_ident, "\x7f""ELF", 4) == 0);
+
+    uint64_t maxEnd = 0;
+    LoadedElf out;
+    for (uint16_t i = 0; i < eh.e_phnum; ++i) {
+        Elf64Phdr ph{};
+        std::memcpy(&ph, raw.data() + eh.e_phoff + i * eh.e_phentsize, sizeof(ph));
+        if (ph.p_type != 1 /* PT_LOAD */) continue;
+        if (ph.p_vaddr + ph.p_memsz > maxEnd) maxEnd = ph.p_vaddr + ph.p_memsz;
+        if ((ph.p_flags & 1u) && ph.p_vaddr == 0) out.textEnd = ph.p_memsz;
+    }
+    assert(maxEnd > 0);
+    out.mem.assign(static_cast<size_t>(maxEnd), 0);
+    for (uint16_t i = 0; i < eh.e_phnum; ++i) {
+        Elf64Phdr ph{};
+        std::memcpy(&ph, raw.data() + eh.e_phoff + i * eh.e_phentsize, sizeof(ph));
+        if (ph.p_type != 1) continue;
+        assert(ph.p_offset + ph.p_filesz <= raw.size());
+        std::memcpy(out.mem.data() + ph.p_vaddr, raw.data() + ph.p_offset, static_cast<size_t>(ph.p_filesz));
+    }
+
+    // Extract NT_GNU_BUILD_ID from SHT_NOTE section
+    for (uint16_t i = 0; i < eh.e_shnum; ++i) {
+        Elf64Shdr sh{};
+        std::memcpy(&sh, raw.data() + eh.e_shoff + i * eh.e_shentsize, sizeof(sh));
+        if (sh.sh_type == 7 /* SHT_NOTE */ && sh.sh_size >= 36 && sh.sh_offset + sh.sh_size <= raw.size()) {
+            const uint8_t *p = raw.data() + sh.sh_offset;
+            uint32_t namesz = 0, descsz = 0, type = 0;
+            std::memcpy(&namesz, p + 0, 4);
+            std::memcpy(&descsz, p + 4, 4);
+            std::memcpy(&type,   p + 8, 4);
+            if (namesz == 4 && descsz == 20 && type == 3 && std::memcmp(p + 12, "GNU\0", 4) == 0) {
+                std::memcpy(out.buildId, p + 16, 20);
+                out.hasBuildId = true;
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+static size_t verifyRelocTable(const LoadedElf &mainImg, const LoadedElf &modImg,
+                               const DynTableInfo &modDyn, const Elf64Rela *tbl, size_t sz) {
+    if (!tbl || sz == 0) return 0;
+    const size_t n = sz / sizeof(Elf64Rela);
+    const uintptr_t mainLo = mainImg.base(), mainHi = mainLo + mainImg.size();
+    const uintptr_t modLo  = modImg.base(),  modHi  = modLo  + modImg.size();
+    for (size_t i = 0; i < n; ++i) {
+        const Elf64Rela &r = tbl[i];
+        const uint32_t type = static_cast<uint32_t>(r.r_info & 0xFFFFFFFFu);
+        const uint32_t symIdx = static_cast<uint32_t>(r.r_info >> 32);
+        const uint64_t val = *reinterpret_cast<const uint64_t *>(modLo + r.r_offset);
+        if (type == kRAarch64Relative) {
+            assert(val >= modLo && val <= modHi);
+        } else {
+            const Elf64Sym &sym = modDyn.symtab[symIdx];
+            const bool isWeak = (sym.st_info >> 4) == 2;
+            if (val == 0) {
+                assert(isWeak);
+            } else {
+                const bool inMain = (val >= mainLo && val < mainHi);
+                const bool inMod  = (val >= modLo  && val < modHi);
+                assert(inMain || inMod);
+            }
+        }
+    }
+    return n;
+}
+
+static void verifyPair(const std::string &mainElfPath, const std::string &subsdkElfPath,
+                       uint32_t expectedMode, const char *label) {
+    LoadedElf mainImg = loadElfImage(mainElfPath);
+    assert(mainImg.hasBuildId);
+    const uintptr_t mainBase = mainImg.base();
+    assert(mainBase != 0);
+
+    // Resolve main .dynamic via MOD0 (identical to NX_ModLoader_Init on Switch)
+    uint32_t mod0Off = 0;
+    std::memcpy(&mod0Off, mainImg.mem.data() + 4, 4);
+    assert(mod0Off >= 8 && mod0Off + sizeof(Mod0Header) <= mainImg.textEnd);
+    const auto *mod0 = reinterpret_cast<const Mod0Header *>(mainBase + mod0Off);
+    assert(mod0->magic == 0x30444F4Du && mod0->dynamicOff != 0);
+    const auto *hostDynPtr = reinterpret_cast<const Elf64Dyn *>(
+        reinterpret_cast<const uint8_t *>(mod0) + mod0->dynamicOff);
+
+    DynTableInfo hostDyn{};
+    assert(parseDynamic(mainBase, hostDynPtr, hostDyn));
+    const uintptr_t mainLo = mainBase, mainHi = mainBase + mainImg.size();
+    assert(reinterpret_cast<uintptr_t>(hostDyn.symtab) >= mainLo && reinterpret_cast<uintptr_t>(hostDyn.symtab) < mainHi);
+    assert(reinterpret_cast<uintptr_t>(hostDyn.strtab) >= mainLo && reinterpret_cast<uintptr_t>(hostDyn.strtab) < mainHi);
+    assert(reinterpret_cast<uintptr_t>(hostDyn.gnuHash) >= mainLo && reinterpret_cast<uintptr_t>(hostDyn.gnuHash) < mainHi);
+
+    // Verify parseDynamic also handles pre-relocated pointer values idempotently
+    std::vector<Elf64Dyn> preRelocDyn;
+    for (const Elf64Dyn *d = hostDynPtr; ; ++d) {
+        Elf64Dyn c = *d;
+        if (c.d_tag == kDtSymTab || c.d_tag == kDtStrTab || c.d_tag == kDtGnuHash || c.d_tag == kDtHash)
+            c.d_val += mainBase;
+        preRelocDyn.push_back(c);
+        if (c.d_tag == kDtNull) break;
+    }
+    DynTableInfo hostDyn2{};
+    assert(parseDynamic(mainBase, preRelocDyn.data(), hostDyn2));
+    assert(hostDyn2.symtab == hostDyn.symtab && hostDyn2.strtab == hostDyn.strtab && hostDyn2.gnuHash == hostDyn.gnuHash);
+
+    // Load subsdk at a distinct non-zero base and run full validation + relocation
+    LoadedElf modImg = loadElfImage(subsdkElfPath);
+    const uintptr_t modBase = modImg.base();
+    assert(modBase != 0 && modBase != mainBase);
+
+    char err[192] = {};
+    assert(NX_ModLoader_ValidateHeader(modImg.mem.data(), expectedMode, mainImg.buildId, err, sizeof(err)));
+
+    const auto *hdr = reinterpret_cast<const T5NxModHeader *>(modBase + 0x40);
+    const auto *modDynPtr = reinterpret_cast<const Elf64Dyn *>(modBase + hdr->dynamicOffset);
+    DynTableInfo modDyn{};
+    assert(parseDynamic(modBase, modDynPtr, modDyn));
+    assert(applyRelr(modBase, modDyn.relr, modDyn.relrSz));
+    assert(applyRelaTable(hostDyn, modDyn, modDyn.rela, modDyn.relaSz, label));
+    assert(applyRelaTable(hostDyn, modDyn, modDyn.jmprel, modDyn.jmprelSz, label));
+
+    const size_t relaCnt = verifyRelocTable(mainImg, modImg, modDyn, modDyn.rela, modDyn.relaSz);
+    const size_t jmpCnt  = verifyRelocTable(mainImg, modImg, modDyn, modDyn.jmprel, modDyn.jmprelSz);
+    assert(relaCnt + jmpCnt > 0);
+
+    // Verify relocated .init_array function pointers fall inside subsdk .text
+    for (uint64_t off = hdr->initArrayStart; off + 8 <= hdr->initArrayEnd; off += 8) {
+        const uint64_t fn = *reinterpret_cast<const uint64_t *>(modBase + off);
+        assert(fn >= modBase && fn < modBase + modImg.textEnd);
+    }
+
+    std::printf("  OK %s: MOD0+parseDynamic+reloc verified (%zu rela + %zu jmprel, init=%llu bytes)\n",
+                label, relaCnt, jmpCnt, (unsigned long long)(hdr->initArrayEnd - hdr->initArrayStart));
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 6);
+    verifyPair(argv[1], argv[3], T5_NX_TARGET_SP, "SP subsdk0 (AnimatedCamos)");
+    verifyPair(argv[1], argv[4], T5_NX_TARGET_SP, "SP subsdk1 (ZMSaver)");
+    verifyPair(argv[2], argv[5], T5_NX_TARGET_MP, "MP subsdk0 (AnimatedCamos)");
+    std::printf("PASS: Real-ELF dynamic mod loader relocation simulation (SP subsdk0/subsdk1 + MP subsdk0)\n");
+    return 0;
+}
+'''
+    sp_elf = repo / "build-nx" / "NX-build" / "sp" / "KisakBlack.elf"
+    mp_elf = repo / "build-nx" / "NX-build" / "mp" / "KisakBlack.elf"
+    s0_sp  = repo / "build-nx" / "out" / "subsdk" / "sp" / "subsdk0_sp.elf"
+    s1_sp  = repo / "build-nx" / "out" / "subsdk" / "sp" / "subsdk1_sp.elf"
+    s0_mp  = repo / "build-nx" / "out" / "subsdk" / "mp" / "subsdk0_mp.elf"
+    if not all(p.is_file() for p in (sp_elf, mp_elf, s0_sp, s1_sp, s0_mp)):
+        print("SKIP: Real-ELF mod loader simulation (built ELFs not all present)")
+        return
+
+    src_path = out_dir / "real_elf_mod_loader_test.cpp"
+    exe_path = out_dir / "real_elf_mod_loader_test.exe"
+    src_path.write_text(harness, encoding="utf-8")
+    subprocess.run([
+        compiler, "-std=c++20", "-O2", "-D_CRT_SECURE_NO_WARNINGS",
+        "-I" + str(repo / "src"),
+        str(src_path),
+        str(repo / "src" / "nx" / "nx_mod_loader.cpp"),
+        "-o", str(exe_path),
+    ], check=True)
+    subprocess.run([str(exe_path), str(sp_elf), str(mp_elf), str(s0_sp), str(s1_sp), str(s0_mp)], check=True)
+
+
 def main() -> int:
     default_cc = (
         shutil.which("clang++")
@@ -1033,6 +1268,7 @@ def main() -> int:
         test_compress_override_routing(repo, out_dir)
         test_split_nsp_layouts(repo, out_dir)
         test_fov_and_ac_ui(repo, out_dir, args.compiler)
+        test_real_elf_mod_loader(repo, out_dir, args.compiler)
     return 0
 
 if __name__ == "__main__":
