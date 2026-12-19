@@ -34,3 +34,9 @@ void __cdecl Huff_Init(huffman_t *huff);
 nodetype *__cdecl Huff_initNode(huff_t *huff, int ch, int weight);
 int __cdecl nodeCmp(const void *left, const void *right);
 void __cdecl Huff_BuildFromData(huff_t *huff, const int *msg_hData);
+
+#define HUFF_DECODE_BITS 11
+bool Huff_BuildCodeTable(huff_t *huff, unsigned int *codes, unsigned char *lengths);
+int Huff_WriteWithTable(const unsigned int *codes, const unsigned char *lengths, const unsigned __int8 *from,
+                        int count, unsigned __int8 *to);
+void Huff_BuildDecodeTable(const nodetype *tree, unsigned short *table);

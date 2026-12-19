@@ -129,6 +129,14 @@ const dvar_t *sv_loadMyChanges;
 const dvar_t *sv_debugPlayerstate;
 const dvar_t *sv_debugPacketContentsQuick;
 const dvar_t *sv_printMessageSize;
+const dvar_t *sv_loopbackUncompressed;
+const dvar_t *sv_linkLeafStop;
+#ifdef KISAK_SP
+const dvar_t *sv_alwaysArchive;
+#endif
+#ifdef KISAK_NX
+const dvar_t *sv_lagWaitSleep;
+#endif
 const dvar_t *sv_mapRotation;
 const dvar_t *sv_mapRotationCurrent;
 const dvar_t *sv_debugRate;
@@ -1448,6 +1456,22 @@ void __cdecl SV_Init()
                                                                     0,
                                                                     "print out snapshot entity changed fields");
     sv_printMessageSize = _Dvar_RegisterBool("sv_printMessageSize", 0, 0, "print out size of client messages");
+    sv_loopbackUncompressed = _Dvar_RegisterBool("sv_loopbackUncompressed", 1, 0,
+        "Send the local players' snapshots uncompressed when that takes no more netchan fragments");
+    sv_linkLeafStop = _Dvar_RegisterBool("sv_linkLeafStop", 1, 0,
+        "Linking an entity stops its BSP leaf walk once the leaf list is full (the same clusters)");
+#ifdef KISAK_SP
+    sv_alwaysArchive = _Dvar_RegisterBool("sv_alwaysArchive", 0, 0,
+        "Archive every snapshot, even when no client is watching past snapshots");
+#endif
+#ifdef KISAK_NX
+    sv_lagWaitSleep = _Dvar_RegisterBool("sv_lagWaitSleep", 1, 0,
+        "The main thread sleeps between checks while it waits for a lagging server, instead of spinning");
+#endif
+    cm_staticModelArrays = _Dvar_RegisterBool("cm_staticModelArrays", 1, 0,
+        "Static model traces read contents and bounds from compact arrays made at map load (the same results)");
+    cm_staticModelClip = _Dvar_RegisterBool("cm_staticModelClip", 1, 0,
+        "Static model traces stop walking world sectors past their current hit (the same results)");
     sv_mapRotation = _Dvar_RegisterString(
                                          "sv_mapRotation",
                                          (char *)"",

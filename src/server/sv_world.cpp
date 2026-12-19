@@ -18,6 +18,7 @@
 #include <game_mp/g_main_mp.h>
 #include <glass/glass_server.h>
 #include <DynEntity/DynEntity_server.h>
+#include <server_mp/sv_init_mp.h>
 
 unsigned int __cdecl SV_ClipHandleForEntity(const gentity_s *ent)
 {
@@ -243,9 +244,16 @@ void    SV_LinkEntity(gentity_s *gEnt)
     gEnt->r.absmax[2] = gEnt->r.absmax[2] + 1.0;
     ent->numClusters = 0;
     ent->lastCluster = 0;
+    // sv_linkLeafStop: only the first 128 leaves are kept, and the last leaf
+    // is read only when 16 clusters came first, so the walk stops with the
+    // list full and the last leaf is found only when it is read.
+    const bool leafStop = sv_linkLeafStop && sv_linkLeafStop->current.enabled;
     if ((gEnt->r.svFlags & 0x19) == 0)
     {
-        num_leafs = CM_BoxLeafnums(gEnt->r.absmin, gEnt->r.absmax, leafs, 128, &lastLeaf);
+        if (leafStop)
+            num_leafs = CM_BoxLeafnumsFirst(gEnt->r.absmin, gEnt->r.absmax, leafs, 128);
+        else
+            num_leafs = CM_BoxLeafnums(gEnt->r.absmin, gEnt->r.absmax, leafs, 128, &lastLeaf);
         if (!num_leafs)
         {
         LABEL_42:
@@ -264,6 +272,8 @@ void    SV_LinkEntity(gentity_s *gEnt)
         }
         if (*(_DWORD *)&cluster[2] != num_leafs)
         {
+            if (leafStop)
+                lastLeaf = CM_BoxLastLeaf(gEnt->r.absmin, gEnt->r.absmax);
             v2 = CM_LeafCluster(lastLeaf);
             ent->lastCluster = v2;
         }

@@ -2,6 +2,7 @@
 #include <server/sv_world.h>
 #include "cm_staticmodel.h"
 #include "cm_trace.h"
+#include <universal/dvar.h>
 
 #define SECTOR_HEAD 1
 
@@ -18,7 +19,12 @@ struct locTraceWork_t // sizeof=0x34
 {                                       // XREF: ?CM_PointTraceStaticModels@@YAXPAUtrace_t@@QBM1H@Z/r
     int contents;                       // XREF: CM_PointTraceStaticModels(trace_t *,float const * const,float const * const,int)+2A/w
     TraceExtents extents;               // XREF: CM_PointTraceStaticModels(trace_t *,float const * const,float const * const,int)+1F/o
+    float clipScale;                    // cm_staticModelClip: the walk's w at the segment's end, 0 = off
+    float clipMargin;                   // one unit as a fraction of the segment
 };
+
+extern const dvar_t *cm_staticModelArrays;
+extern const dvar_t *cm_staticModelClip;
 
 struct areaParms_t // sizeof=0x18
 {                                       // XREF: ?CM_AreaEntities@@YAHQBM0PAHHH@Z/r

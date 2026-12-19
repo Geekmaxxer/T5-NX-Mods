@@ -1617,6 +1617,14 @@ void __cdecl SV_FrameInternal(int controllerIndex, int msec)
             && !sv.threadWaitActive_SP && !sv.threadWaitRequest_SP)
         {
             Sys_WakeServer();
+#ifdef KISAK_NX
+            // sv_lagWaitSleep: the main thread waits here while the server is
+            // over 150 ms behind. Spinning on the wake and the clock takes a
+            // whole core the server and the job threads could use; a 1 ms
+            // sleep between checks ends the wait on the same condition.
+            if (sv_lagWaitSleep && sv_lagWaitSleep->current.enabled)
+                Sleep(1);
+#endif
             elapsed = static_cast<int>(Sys_Milliseconds() - start);
         }
     }

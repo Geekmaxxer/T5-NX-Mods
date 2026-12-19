@@ -2742,6 +2742,32 @@ unsigned int kbitmask[33] =
 int msgInit;
 huffman_t msgHuff;
 unsigned int huffBytesSeen[256];
+
+// Code and decode tables of the message tree (Huff_BuildCodeTable), made with
+// it in MSG_initHuffmanInternal: the same bytes as the walk up the tree a bit
+// at a time, each way. msg_huffmanTables 0 walks the tree.
+static unsigned int msgHuffCodes[256];
+static unsigned char msgHuffLengths[256];
+static unsigned short msgHuffDecode[1 << HUFF_DECODE_BITS];
+static bool msgHuffTables;
+
+static bool MSG_UseHuffmanTables()
+{
+    return msgHuffTables && msg_huffmanTables && msg_huffmanTables->current.enabled;
+}
+
+// The size MSG_WriteBitsCompress would return for these bytes, from the code
+// lengths alone; -1 when it would not use them (zlib, or no tables).
+int MSG_HuffmanCompressedSize(const unsigned __int8 *from, int fromSizeBytes)
+{
+    if (msg_zlibCompress->current.enabled || !MSG_UseHuffmanTables())
+        return -1;
+    unsigned int bits = 0;
+    for (int i = 0; i < fromSizeBytes; ++i)
+        bits += msgHuffLengths[from[i]];
+    const int compressedSize = (int)((bits + 7) >> 3) + 1;
+    return compressedSize > fromSizeBytes + 1 ? fromSizeBytes + 1 : compressedSize;
+}
 netFieldOrderInfo_t orderInfo;
 
 float (*__cdecl MSG_GetMapCenter())[3]
@@ -3092,8 +3118,11 @@ int __cdecl MSG_WriteBitsCompress(
         *to = COMPRESSION_TYPE_HUFFMAN;
         bit = 0;
 
-        for ( int i = 0; i < fromSizeBytes; ++i )
-            Huff_offsetTransmit(&msgHuff.compressDecompress, from[i], to + 1, &bit);
+        if ( MSG_UseHuffmanTables() )
+            bit = Huff_WriteWithTable(msgHuffCodes, msgHuffLengths, from, fromSizeBytes, to + 1);
+        else
+            for ( int i = 0; i < fromSizeBytes; ++i )
+                Huff_offsetTransmit(&msgHuff.compressDecompress, from[i], to + 1, &bit);
         compressedSize = ((bit + 7) >> 3) + 1;
         if ( compressedSize > fromSizeBytes + 1 )
         {
@@ -3182,6 +3211,28 @@ unsigned int __cdecl MSG_ReadBitsCompress(
         i = 0;
         data = to;
         bit = 0;
+        if ( MSG_UseHuffmanTables() )
+        {
+            // While the window's three bytes lie in the message; the last
+            // symbols are walked below as before.
+            while ( bit + HUFF_DECODE_BITS + 8 <= bits )
+            {
+                const int byte = bit >> 3;
+                const unsigned int window = ((unsigned int)from[byte] | (unsigned int)from[byte + 1] << 8
+                                             | (unsigned int)from[byte + 2] << 16) >> (bit & 7);
+                const unsigned int entry = msgHuffDecode[window & ((1u << HUFF_DECODE_BITS) - 1)];
+                if ( entry )
+                {
+                    *data++ = (unsigned __int8)(entry & 511);
+                    bit += entry >> 9;
+                }
+                else
+                {
+                    Huff_offsetReceive(msgHuff.compressDecompress.tree, &get, from, &bit);
+                    *data++ = get;
+                }
+            }
+        }
         while ( bit < bits )
         {
             Huff_offsetReceive(msgHuff.compressDecompress.tree, &get, from, &bit);
@@ -5655,6 +5706,8 @@ void MSG_initHuffmanInternal()
     Huff_Init(&msgHuff);
     time = Sys_Milliseconds();
     Huff_BuildFromData(&msgHuff.compressDecompress, msg_hData);
+    msgHuffTables = Huff_BuildCodeTable(&msgHuff.compressDecompress, msgHuffCodes, msgHuffLengths);
+    Huff_BuildDecodeTable(msgHuff.compressDecompress.tree, msgHuffDecode);
     time2 = Sys_Milliseconds();
     Com_Printf(16, "Huffman Took %d Milliseconds\n", time2 - time);
 }

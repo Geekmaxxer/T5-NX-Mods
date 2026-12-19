@@ -1,6 +1,7 @@
 #include "sv_msg_write_mp.h"
 #include "msg.h"
 #include "sv_msg_write.h"
+#include "net_chan_mp.h"
 
 #include <cstring>
 #include <server_mp/sv_snapshot_profile_mp.h>
@@ -265,8 +266,27 @@ int __cdecl MSG_WriteEntityDelta(
     }
     i = 0;
     field = stateFields;
+    // msg_deltaSkipEqual: a field whose 1, 2 or 4 bytes are the same in both
+    // states is sent only when forced, and only the bits codes
+    // 0xFFFFFFBB..0xFFFFFFC3 can be (MSG_ShouldEntityFieldBeForcedSent), so
+    // every other such field is skipped without the tests.
+    const bool skipEqual = fromES && msg_deltaSkipEqual && msg_deltaSkipEqual->current.enabled;
     while ( i < numFields )
     {
+        if ( skipEqual && ((unsigned int)field->bits < 0xFFFFFFBBu || (unsigned int)field->bits > 0xFFFFFFC3u) )
+        {
+            const char *a = (const char *)&fromES->number + field->offset;
+            const char *b = (const char *)&toES->number + field->offset;
+            const bool equal = field->size == 4 ? !memcmp(a, b, 4)
+                             : field->size == 2 ? !memcmp(a, b, 2)
+                             : field->size == 1 && *a == *b;
+            if ( equal )
+            {
+                ++i;
+                ++field;
+                continue;
+            }
+        }
         if ( MSG_ShouldSendEntityField(snapInfo, fromES, toES, field) )
         {
             lc = i;

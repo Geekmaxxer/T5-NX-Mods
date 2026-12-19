@@ -2716,7 +2716,35 @@ void __cdecl SV_SendMessageToClient(msg_t *msg, client_t *client, bool reliable)
     *(unsigned int *)svCompressedBuf = *(unsigned int *)msg->data;
     // 'to' is not used anywhere, leading svCompressedBuf to be used (with only the 1st 4 bytes set, rest zero). Great!
     //compressedSize = MSG_WriteBitsCompress(client->header.state == CS_ACTIVE, msg->data + 4, msg->cursize - 4, to, 65532) + 4;
-    compressedSize = MSG_WriteBitsCompress(client->header.state == CS_ACTIVE, msg->data + 4, msg->cursize - 4, svCompressedBuf + 4, 65532) + 4;
+    // sv_loopbackUncompressed: a local player's snapshot (loopback: this
+    // process reads it back) goes out as COMPRESSION_TYPE_NONE, which every
+    // client reads and MSG_WriteBitsCompress itself falls back to, when it
+    // takes as many netchan fragments as the Huffman-coded one, so it never
+    // arrives later. compressedSize stays the Huffman size, from the code
+    // lengths, for what reads it (the SP spawn gate, the frame's messageSize):
+    // the game decides the same. Remote players get the same packets.
+    int rawSize = -1;
+    if ( sv_loopbackUncompressed && sv_loopbackUncompressed->current.enabled
+        && client->header.netchan.remoteAddress.type == NA_LOOPBACK && msg->cursize - 4 + 1 <= 65532 )
+    {
+        const int huffSize = MSG_HuffmanCompressedSize(msg->data + 4, msg->cursize - 4);
+        const int fragment = 1264 - 100; // FRAGMENT_SIZE (net_chan_mp.cpp)
+        const int rawLength = msg->cursize - 4 + 1 + 4, codedLength = huffSize + 4;
+        const int rawFragments = rawLength >= fragment ? (rawLength + fragment - 1) / fragment : 0;
+        const int codedFragments = codedLength >= fragment ? (codedLength + fragment - 1) / fragment : 0;
+        if ( huffSize > 0 && rawFragments == codedFragments )
+        {
+            if ( client->header.state == CS_ACTIVE ) // (the counts MSG_WriteBitsCompress keeps)
+                for ( int i = 4; i < msg->cursize; ++i )
+                    ++huffBytesSeen[msg->data[i]];
+            svCompressedBuf[4] = COMPRESSION_TYPE_NONE;
+            memcpy(svCompressedBuf + 5, msg->data + 4, msg->cursize - 4);
+            rawSize = rawLength;
+            compressedSize = codedLength;
+        }
+    }
+    if ( rawSize < 0 )
+        compressedSize = MSG_WriteBitsCompress(client->header.state == CS_ACTIVE, msg->data + 4, msg->cursize - 4, svCompressedBuf + 4, 65532) + 4;
 #ifdef KISAK_SP
     if (client == svs.clients)
         G_ResetSpawnMessagePeak_SP();
@@ -2750,7 +2778,7 @@ void __cdecl SV_SendMessageToClient(msg_t *msg, client_t *client, bool reliable)
     client->frames[client->header.netchan.outgoingSequence & 0x1F].messageSize = compressedSize;
     client->frames[client->header.netchan.outgoingSequence & 0x1F].messageSent = Sys_Milliseconds();
     client->frames[client->header.netchan.outgoingSequence & 0x1F].messageAcked = -1;
-    SV_Netchan_Transmit(client, svCompressedBuf, compressedSize, reliable);
+    SV_Netchan_Transmit(client, svCompressedBuf, rawSize > 0 ? rawSize : compressedSize, reliable);
     if ( msg->flush && client->header.netchan.unsentFragments )
     {
         if ( reliable )
@@ -3286,6 +3314,30 @@ void __cdecl SV_GetServerStaticHeader()
     svsHeaderValid = 0;
 }
 
+// Whether this frame's snapshot is archived (SV_ArchiveSnapshot). The archive
+// serves a client watching past snapshots and, in MP, killcam, spectating
+// and lag compensation through SV_GetCachedSnapshot. In the SP executable
+// (Campaign, Zombies) the only reader is a client whose archive time a script
+// set above 0: following a teammate reads the live player state
+// (SV_GetArchivedClientInfo) and the antilag rewind does nothing. So SP
+// archives only for such a client, a demo, or sv_alwaysArchive.
+static bool SV_ArchiveNeeded()
+{
+#ifdef KISAK_SP
+    if ((sv_alwaysArchive && sv_alwaysArchive->current.enabled) || Demo_IsRecording())
+        return true;
+    for (int i = 0; i < com_maxclients->current.integer; ++i)
+    {
+        const client_t *client = &svs.clients[i];
+        if (client->header.state >= CS_CONNECTED && client->gentity && G_GetClientArchiveTime(i) > 0)
+            return true;
+    }
+    return false;
+#else
+    return true;
+#endif
+}
+
 int lastClientSent = -1;
 #ifdef KISAK_SP
 static bool SV_ShouldSendClientSnapshot_SP(const client_t *client, bool sendSnapshots)
@@ -3467,15 +3519,16 @@ void __cdecl SV_SendClientMessages()
                 (float)(sv.ucompAve / (float)++sv.ucompNum));
         }
     }
+    const bool archive = sv.state == SS_GAME && SV_ArchiveNeeded();
     g_archivingSnapshot = 1;
-    if (sv.state == SS_GAME)
+    if (archive)
     {
         PROF_SCOPED("SV_ArchiveSnapshot");
         MSG_Init(&g_archiveMsg, tempServerMsgBuf, 0x10000);
         SV_ArchiveSnapshot(&g_archiveMsg);
     }
     SV_GetServerStaticHeader();
-    if (sv.state == SS_GAME)
+    if (archive)
     {
         if (g_archiveMsg.overflowed)
         {
