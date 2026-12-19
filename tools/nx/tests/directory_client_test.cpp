@@ -146,7 +146,32 @@ int main(int argc, char **argv)
         assert(f.client.TakeConnect(e) && e == re);
         f.client.ConnectionStarted(re);
         f.client.Tick(8019, true);
-        assert(!f.client.Joining());
+        assert(!f.client.Joining() && !f.client.TakeJoinFailure());
+    }
+    {
+        // The host never binds its side: the relay only says "waiting" and the
+        // join ends with a one-time failure the menus show to the player.
+        Fixture f;
+        f.Listed();
+        Endpoint e;
+        assert(f.client.Join(0, true, true, 10));
+        auto id = f.Last().Get("request").text;
+        assert(f.Last().Get("via").text == "relay");
+        f.Reply("{\"op\":\"join\",\"request\":" + Quote(id) +
+                    ",\"via\":\"relay\",\"port\":31000,\"token\":\"client_token\",\"host\":" + f.HostWire() +
+                    "}",
+                11);
+        f.client.Tick(12);
+        assert(f.packets.back().second == "T5RB1 client client_token");
+        auto re = Fixture::Address("192.0.2.10:31000");
+        std::string ack = "T5RA1 waiting client_token";
+        f.client.Receive(re, ack.data(), ack.size(), 13);
+        f.client.Tick(14000);
+        assert(f.client.Joining() && !f.client.TakeJoinFailure());
+        f.client.Tick(15012);
+        assert(!f.client.Joining() && !f.client.TakeConnect(e));
+        assert(f.client.Status() == "Failed to connect to host via relay");
+        assert(f.client.TakeJoinFailure() && !f.client.TakeJoinFailure());
     }
     {
         Fixture f;

@@ -51,8 +51,9 @@ std::string selectedAddress, selectedCohort, lastStatus;
 std::string passwordJoinId;
 unsigned passwordJoinGeneration = 0;
 enum class PendingJoinStage { None, AwaitFrontend, Refreshing };
-std::string pendingJoinId, pendingJoinMap, pendingJoinPassword, pendingDirectoryError;
+std::string pendingJoinId, pendingJoinMap, pendingJoinPassword, pendingDirectoryError, relayJoinError;
 PendingJoinStage pendingJoinStage = PendingJoinStage::None;
+bool frontendLost = false; // SP: a failed join shut down the frontend level
 uint64_t pendingJoinFrontendReadyAt = 0;
 uint64_t pendingJoinStartedAt = 0;
 unsigned lastRevision = ~0u, lastGeneration = 0;
@@ -744,14 +745,55 @@ void Directory_Frame()
         Dvar_SetStringByName("bo1_directory_status", const_cast<char *>(Directory_Status()));
         Com_Printf(14, "Directory: %s\n", lastStatus.c_str());
     }
+    if (client->TakeJoinFailure())
+        relayJoinError = Directory_Status();
     if (client->TakeDisconnect() && CL_GetLocalClientConnectionState(0) >= CA_CONNECTING)
+    {
         CL_Disconnect(0, 1);
+#ifdef KISAK_SP
+        // SP's menus are the map "frontend", a local server that connecting
+        // shut down. A plain disconnect does not bring it back (a dropped
+        // connection does, through Com_Error), so a join that fails here, the
+        // direct attempt or the relay, left no level: the UI reopened the main
+        // menu every frame over an empty screen until the game was closed.
+        frontendLost = !com_sv_running->current.enabled;
+#endif
+    }
+#ifdef KISAK_SP
+    if (frontendLost && CL_GetLocalClientConnectionState(0) >= CA_CONNECTING)
+        frontendLost = false; // the relay (or a retry) is connecting
+    else if (frontendLost && !client->Joining() && !com_sv_running->current.enabled)
+    {
+        frontendLost = false;
+        Com_Printf(14, "Directory: join failed; reloading the menus\n");
+        Cbuf_AddText(0, "map frontend\n");
+    }
+#endif
     Endpoint destination;
     if (client->TakeConnect(destination))
     {
         // Text is constructed only from validated numeric address components.
         Cbuf_AddText(0, va("set onlinegame 0; set systemlink 1; set xblive_basictraining 0; connect %s\n",
                            destination.Text().c_str()));
+    }
+    if (!relayJoinError.empty() && !client->Joining())
+    {
+#ifdef KISAK_SP
+        // Wait for the reloaded menu level, or the popup opens on menus it replaces.
+        auto *ui = UI_GetInfo(0);
+        const int ctx = ui ? ui->uiDC.contextIndex : 0;
+        const bool menusReady = !frontendLost && com_sv_running->current.enabled && Com_IsMenuLevel(nullptr)
+            && (Menu_IsMenuOpenAndVisible(ctx, "main_text") || Menu_IsMenuOpenAndVisible(ctx, "main")
+                || Menu_IsMenuOpenAndVisible(ctx, "main_online") || Menu_IsMenuOpenAndVisible(ctx, "menu_xboxlive")
+                || Menu_IsMenuOpenAndVisible(ctx, "server_browser_unranked"));
+#else
+        const bool menusReady = CL_GetLocalClientConnectionState(0) < CA_CONNECTING;
+#endif
+        if (menusReady)
+        {
+            ShowDirectoryError(relayJoinError.c_str());
+            relayJoinError.clear();
+        }
     }
     if (!pendingDirectoryError.empty())
     {

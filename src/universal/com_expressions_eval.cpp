@@ -38,6 +38,7 @@
 #include <client_mp/cl_main_pc_mp.h>
 #include <win32/win_gamerprofile.h>
 #include <live/live_storage_pub.h>
+#include <openblops_directory/directory_engine.h>
 #include <ui/ui_feeders.h>
 #include <cgame/cg_drawtools.h>
 #include <stringed/stringed_hooks.h>
@@ -2022,6 +2023,10 @@ void __cdecl GetDvarBoolValue(int localClientNum, itemDef_s *item, OperandStack 
     {
         result.internals.intVal = 0;
     }
+#if defined(OPENBLOPS_NO_STEAM_AUTH) && defined(KISAK_SP)
+    if ( source.dataType == VAL_STRING && Directory_ZombiesGuestMenuDvar(item, source.internals.string) )
+        result.internals.intVal = 1;
+#endif
     if ( uiscript_debug && uiscript_debug->current.integer )
     {
         if ( dvar )
