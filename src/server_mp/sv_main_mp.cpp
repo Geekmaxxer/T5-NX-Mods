@@ -1233,7 +1233,16 @@ void __cdecl SV_UpdateBots()
     {
         if ( bot->header.state != CS_FREE && bot->header.state != CS_RECONNECTING && bot->bIsTestClient && !bot->bIsDemoClient )
         {
+#ifdef KISAK_SP
+            // The campaign and Zombies have no multiplayer bot AI or its data: a
+            // bot a script adds (addTestClient) stands still, with no buttons.
+            memcpy(&botcmd, &bot->lastUsercmd, sizeof(botcmd));
+            botcmd.button_bits.array[0] = botcmd.button_bits.array[1] = 0;
+            botcmd.forwardmove = botcmd.rightmove = 0;
+            botcmd.serverTime = svs.time;
+#else
             SV_BotThink(bot, &botcmd);
+#endif
             SV_ClientThink(bot, &botcmd);
         }
         ++i;

@@ -579,6 +579,12 @@ void __cdecl    SV_SpawnServer(int controllerIndex, char *server, int mapIsPrelo
     int i; // [esp+80h] [ebp-4h]
 
     Com_SyncThreads();
+    // Internet players get snapshots only up to sv_maxRate bytes a second.
+    // The old 5000 default, still saved in many config.cfg files, sends a few
+    // of the 20 snapshots a second, so other players and the AI jump; it
+    // becomes the new 25000 default. A value set on purpose is kept.
+    if ( sv_maxRate->current.integer == 5000 )
+        Dvar_SetInt((dvar_s *)sv_maxRate, 25000);
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
     // Retire P2 while its old connection/server slot are still available,
     // before allocation or hunk teardown can erase that identity.
@@ -1319,7 +1325,7 @@ void __cdecl SV_Init()
                                         5u,
                                         "The maximum number of clients that can connect to a server");
 #endif
-    sv_maxRate = _Dvar_RegisterInt("sv_maxRate", 5000, 0, 25000, 5u, "Maximum bit rate");
+    sv_maxRate = _Dvar_RegisterInt("sv_maxRate", 25000, 0, 25000, 5u, "Maximum bit rate");
     sv_minPing = _Dvar_RegisterInt("sv_minPing", 0, 0, 999, 5u, "Minimum ping allowed on the server");
     sv_maxPing = _Dvar_RegisterInt("sv_maxPing", 0, 0, 999, 5u, "Maximum ping allowed on the server");
     sv_timeout = _Dvar_RegisterInt("sv_timeout", 240, 0, 1800, 0, "seconds without any message");

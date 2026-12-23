@@ -1,4 +1,5 @@
 #include "cscr_parser.h"
+#include <t5/t5_pluto.h>
 #ifdef KISAK_MP
 #include <server_mp/sv_bot_mp.h>
 #endif
@@ -1297,6 +1298,21 @@ char *__cdecl Scr_ReadFile(
         0,
         "Load scripts exclusively from fastfiles even when fs_game is set");
 
+    if (const char *loose = T5_Pluto_ScriptPath(extFilename))   // scripts/ next to the game (Plutonium layout)
+    {
+        if (FILE *f = fopen(loose, "rb"))
+        {
+            fseek(f, 0, SEEK_END);
+            const long len = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            char *sourceBuf = (char *)Hunk_AllocateTempMemoryHigh(len + 1, "Scr_ReadFile");
+            const size_t got = len > 0 ? fread(sourceBuf, 1, (size_t)len, f) : 0;
+            fclose(f);
+            sourceBuf[got] = 0;
+            Scr_AddSourceBufferInternal(inst, extFilename, codePos, sourceBuf, (int)got, 1, archive);
+            return sourceBuf;
+        }
+    }
     if ( (!scr_useFastFileOnly || !scr_useFastFileOnly->current.enabled)
         && fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string )
     {
@@ -2033,6 +2049,18 @@ void __cdecl RuntimeError(
     int sourcePos; // [esp+424h] [ebp-8h]
     int col; // [esp+428h] [ebp-4h] BYREF
 
+    // Without developer a runtime error stops its thread silently: say where, for script mods.
+    if (!gScrVarPub[inst].developer && !gScrVmPub[inst].terminal_error && Scr_IsInOpcodeMemory(inst, codePos))
+    {
+        static int reported;
+        if (reported < 40)
+        {
+            ++reported;
+            // no file and line here: those tables exist only with developer
+            const char *func = inst == SCRIPTINSTANCE_SERVER ? T5_Pluto_FunctionAt(codePos) : nullptr;
+            Com_Printf(23, "Scripts: script error: %s (in %s)\n", msg ? msg : "?", func ? func : "?");
+        }
+    }
     if (gScrVarPub[inst].developer)
         goto LABEL_30;
     if (!Scr_IsInOpcodeMemory(inst, codePos)
@@ -2077,6 +2105,12 @@ void __cdecl RuntimeError(
                 Scr_IgnoreLeaks(inst);
             Monkey_Error(0);
 #endif
+            // No source table (scripts loaded without developer, as a mod's client scripts are): the lookup
+            // below reads past it. The error alone.
+            if (gScrParserPub[inst].sourceBufferLookupLen <= 0 || !gScrParserPub[inst].sourceBufferLookup)
+                Com_Error((errorParm_t)(gScrVmPub[inst].terminal_error + 4), "\x15%s script runtime error\n%s%s%s",
+                          inst == SCRIPTINSTANCE_CLIENT ? "client" : "server", msg ? msg : "", dialogMessage ? "\n" : "",
+                          dialogMessage ? dialogMessage : "");
             bufferIndex = Scr_GetSourceBuffer(inst, codePos - 1);
             sourcePos = Scr_GetPrevSourcePos(inst, codePos - 1, index);
             lineNum = Scr_GetLineInfo(gScrParserPub[inst].sourceBufferLookup[bufferIndex].sourceBuf, sourcePos, &col, line);

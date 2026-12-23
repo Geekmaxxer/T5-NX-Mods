@@ -1,4 +1,5 @@
 #include <bgame/bg_unlock_policy.h>
+#include <t5/t5_pluto.h>
 #include "g_checkpoint_sp.h"
 #include <cgame/cg_spawn.h>
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
@@ -647,8 +648,10 @@ void __cdecl    GScr_LoadScripts(scriptInstance_t inst)
     // post-compile pass. Retail has it in the same relative position.
     GScr_LoadScriptsAndAnimsForEntities(inst);
 #endif
+    T5_Pluto_LoadScripts(inst);   // loose scripts/ (Plutonium layout)
     Scr_PostCompileScripts(inst);
     GScr_PostLoadScripts(inst);
+    T5_Pluto_ScriptsLoaded(inst);
 #ifdef KISAK_SP
     G_CacheCubaScriptFields_SP();
 #endif
@@ -22121,6 +22124,8 @@ void (__cdecl *__cdecl Scr_GetFunction(const char **pName, int *type))()
             return functions[i].actionFunc;
         }
     }
+    if (void (*pluto)() = T5_Pluto_GetFunction(*pName))   // getFunction, replaceFunc, ...
+        return pluto;
     return 0;
 }
 
@@ -23368,6 +23373,8 @@ void (__cdecl *__cdecl Scr_GetMethod(const char **pName, int *type))(scr_entref_
         return method;
 
     method = BuiltIn_GetMethod(pName, type);
+    if (!method)
+        method = T5_Pluto_ApiMethod(*pName);   // Plutonium's methods (getField, notifyOnPlayerCommand...)
 
     return method;
 }

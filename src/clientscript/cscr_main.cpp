@@ -1,4 +1,5 @@
 #include "cscr_main.h"
+#include <t5/t5_pluto.h>
 #ifdef KISAK_SP
 #include "cscr_checkpoint_identity.h"
 #endif
@@ -553,6 +554,7 @@ void __cdecl Scr_EndLoadScripts(scriptInstance_t inst)
             gScriptHighRefMark,
             gScriptHighIndentMark);
     Scr_EndLoadEvaluate(inst);
+    T5_Pluto_SnapshotCanonicals(inst);   // field names for structGet & co, before the strings go
     //BG_EvalVehicleName();
     SL_ShutdownSystem(inst, 2u);
     if (com_sv_running->current.enabled)

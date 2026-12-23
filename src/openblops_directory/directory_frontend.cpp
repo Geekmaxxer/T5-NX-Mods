@@ -571,13 +571,6 @@ bool Directory_HandleMenuEvent(int localClientNum, UiContext *dc, itemDef_s *ite
 }
 void Directory_ApplyHostPlayerLimit(const char *mode, bool publicMatch)
 {
-    // A player over the internet (not LAN or this machine) is sent snapshots
-    // only up to sv_maxRate bytes a second, saved in config.cfg at its 5000
-    // default: a few of the 20 snapshots a second, and gaps of a second after
-    // big ones, so other players and the AI jump. A host raises it to the
-    // client's own 25000 cap.
-    if (Dvar_GetInt("sv_maxRate") < 25000)
-        Dvar_SetIntByName("sv_maxRate", 25000);
     const auto *setting = _Dvar_RegisterInt("bo1_host_maxplayers", 0, 0, 18, 1u,
         "Max players override (zero uses mode defaults)");
     const int override = setting->current.integer;
