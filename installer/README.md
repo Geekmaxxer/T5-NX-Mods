@@ -24,7 +24,7 @@ affect the map or mode that uses that zone.
 Optionally choose a **mod folder** too: a PC mod or custom map folder that
 contains `mod.ff` (for example `mods/Nuketown`). It is installed to
 `switch/OpenBLOPS-NX/mods/<folder name>/` with a converted `.kbz` beside each
-of its zones, and it appears under **CUSTOM MAPS** in Zombies. Log files the PC
+of its zones, and it appears under **MODS** in Zombies. Log files the PC
 game wrote into the folder are left out.
 
 Choose only a mod folder, without the Black Ops folder, to add it to an
