@@ -85,6 +85,24 @@ kisak_tow_drop_if_killed( guy )
     return true;
 }
 
+// Executive Order: the two guards Woods and the player knife walk in with
+// animations of the same length. Guard 1's end starts the attack when the
+// player is already in place, and arming the knife prompt on guard 2 ends the
+// thread that holds him. If guard 1 has the lower entity number that is before
+// guard 2's own end is handled, so nothing holds him and he walks off to his
+// goal. Start the attack one tick later, when both are standing.
+inline bool Scr_PatchExecutiveOrderKnifeSource(std::string &source)
+{
+    static const char ready[] = "flag_set( \"KARAMBIT_GUARDS_READY\" );";
+    static const char wait[] = "wait( 0.05 ); /* kisak: guard 2 first */ ";
+    const auto at = source.find(ready);
+    if (at == std::string::npos || source.find(ready, at + 1) != std::string::npos ||
+        source.find(wait) != std::string::npos)
+        return false; // Leave unknown/modded script bodies unchanged.
+    source.insert(at, wait);
+    return true;
+}
+
 inline bool Scr_PatchCampaignSceneSource(const char *filename, std::string &source)
 {
     const std::string name(filename);
@@ -92,5 +110,7 @@ inline bool Scr_PatchCampaignSceneSource(const char *filename, std::string &sour
         return Scr_PatchKowloonInterrogationSource(source);
     if (name == "maps/underwaterbase_rendezvous.gsc")
         return Scr_PatchRedemptionTowSource(source);
+    if (name == "maps/flashpoint_e2.gsc")
+        return Scr_PatchExecutiveOrderKnifeSource(source);
     return false;
 }

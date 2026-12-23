@@ -317,7 +317,6 @@ void __cdecl CG_DestructibleRadiusDamage(
                 float radius,
                 int mod,
                 int lazyprocess);
-void Destructible_DumpEventInfo();
 char __cdecl CG_DamagePiece(
                 int localClientNum,
                 centity_s *self,

@@ -21,6 +21,7 @@
 #include "cg_predict_mp.h"
 #include <gfx_d3d/r_dpvs.h>
 #include <client_mp/cl_scrn_mp.h>
+#include <client_mp/cl_view_angles.h>
 #include <bgame/bg_weapons_view.h>
 #include <demo/demo_playback.h>
 #include <gfx_d3d/r_adszscale.h>
@@ -5097,6 +5098,8 @@ int CG_DrawActiveFrame(
     }
     else
     {
+        for ( int axis = 0; axis < 3; ++axis )
+            CL_RepairKick(&cgameGlob->kickAngles[axis], &cgameGlob->kickAVel[axis]);
         CG_KickAngles(cgameGlob);
     }
     CL_SyncGpu();
