@@ -4297,7 +4297,12 @@ LABEL_14:
     {
         UI_SetActiveMenu(0, UIMENU_NONE);
     }
+#if defined(KISAK_NX) && defined(KISAK_SP)
+    else if ( !LocalClientUIGlobals->keyCatchers && CL_ShouldAllowInGameMenu(0)
+        && !(com_sv_running && com_sv_running->current.enabled && G_ZMSaverRestoringScreen_SP()) )
+#else
     else if ( !LocalClientUIGlobals->keyCatchers && CL_ShouldAllowInGameMenu(0) )
+#endif
     {
         UI_SetActiveMenu(0, UIMENU_INGAME);
     }
@@ -4306,8 +4311,7 @@ LABEL_14:
 bool __cdecl CL_ShouldAllowInGameMenu(int localClientNum)
 {
 #if defined(KISAK_NX) && defined(KISAK_SP)
-    if (com_sv_running && com_sv_running->current.enabled
-        && (G_ZombiesIntermission_SP() || G_ZMSaverRestoringScreen_SP()))
+    if (com_sv_running && com_sv_running->current.enabled && G_ZombiesIntermission_SP())
         return false;
 #endif
     if ( !CL_LocalClient_IsCUIFlagSet(localClientNum, 32) )

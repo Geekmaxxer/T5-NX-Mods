@@ -1114,6 +1114,14 @@ void __cdecl VM_Notify(
     unsigned int notifyListEntry; // [esp+98h] [ebp-4h]
 
 #if defined(KISAK_NX) && defined(KISAK_SP)
+    if (inst == SCRIPTINSTANCE_SERVER && notifyListOwnerId == gScrVarPub[inst].levelId
+        && zombiemode && zombiemode->current.enabled
+        && !std::strcmp(SL_ConvertToString(stringValue, inst), "end_game"))
+        G_MarkZombiesIntermission_SP();
+#endif
+    if (inst == SCRIPTINSTANCE_SERVER && (stringValue == scr_const.death || stringValue == scr_const.disconnect))
+        VM_Notify(SCRIPTINSTANCE_SERVER, notifyListOwnerId, scr_const.death_or_disconnect, top);
+#if defined(KISAK_NX) && defined(KISAK_SP)
     if (inst == SCRIPTINSTANCE_SERVER && zombiemode && zombiemode->current.enabled)
     {
         struct NotifyIds {
@@ -1149,8 +1157,6 @@ void __cdecl VM_Notify(
             ids.spawn_zombies = SL_FindString("spawn_zombies", inst);
             ids.door_opened = SL_FindString("door_opened", inst);
         }
-        if (notifyListOwnerId == curLevel && stringValue == ids.end_game)
-            G_MarkZombiesIntermission_SP();
         if (stringValue == ids.trigger && G_ZMSaverWaterfallHoldsTrigger_SP(notifyListOwnerId))
             return;
         if (stringValue == ids.trigger || stringValue == ids.reel_set || stringValue == ids.exploding
@@ -1176,8 +1182,6 @@ void __cdecl VM_Notify(
             G_ZMSaverNotifyWorldChanged_SP();
     }
 #endif
-    if (inst == SCRIPTINSTANCE_SERVER && (stringValue == scr_const.death || stringValue == scr_const.disconnect))
-        VM_Notify(SCRIPTINSTANCE_SERVER, notifyListOwnerId, scr_const.death_or_disconnect, top);
     notifyListId = FindVariable(inst, notifyListOwnerId, 0x17FFEu);
     if (notifyListId)
     {

@@ -47,10 +47,10 @@
 #include <cgame/cg_sound.h>
 #ifdef KISAK_NX
 #include <algorithm>
-#include <nx/nx_mod_interop.h>
 #include "ui_keyboard.h"
 #endif
 #if defined(KISAK_NX) && defined(KISAK_SP)
+#include <nx/nx_mod_interop.h>
 #include <game_mp/g_zmsaver_sp.h>
 #include <gfx_d3d/r_screenshot.h>
 #include <t5/t5_pluto.h>

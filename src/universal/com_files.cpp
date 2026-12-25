@@ -1,9 +1,9 @@
 #include "com_files.h"
+#include "assertive.h"
+#include "q_shared.h"
 #ifdef KISAK_NX
 #include <nx/nx_mod_interop.h>
 #endif
-#include "assertive.h"
-#include "q_shared.h"
 
 #include <ShlObj.h>
 #include <qcommon/threads.h>
