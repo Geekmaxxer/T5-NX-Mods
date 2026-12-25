@@ -131,6 +131,7 @@ void Directory_PostOpenMenu(int localClientNum, UiContext *dc, menuDef_t *menu);
 bool Directory_ZombiesPrepareMenus(UiContext *dc);
 bool Directory_StartZombieMapNotify(int localClientNum, const char *notify);
 bool Directory_IsHiddenMapTabItem(int contextIndex, const itemDef_s *item);
+bool Directory_ZombiesGuestMenuDvar(const itemDef_s *item, const char *dvarName);
 bool Directory_HandleZombiesControllerKey(int localClientNum, UiContext *dc, menuDef_t *menu, int key);
 bool Directory_IsStockZombieMap(const char *map);
 bool Directory_ActiveModEditsMap(const char *map);
@@ -139,6 +140,7 @@ bool Directory_FindInstalledModForServer(const char *map, const char *wireMod, c
 inline void Directory_PostOpenMenu(int, UiContext *, menuDef_t *) {}
 inline bool Directory_StartZombieMapNotify(int, const char *) { return false; }
 inline bool Directory_IsHiddenMapTabItem(int, const itemDef_s *) { return false; }
+inline bool Directory_ZombiesGuestMenuDvar(const itemDef_s *, const char *) { return false; }
 inline bool Directory_HandleZombiesControllerKey(int, UiContext *, menuDef_t *, int) { return false; }
 inline bool Directory_IsStockZombieMap(const char *) { return false; }
 inline bool Directory_ActiveModEditsMap(const char *) { return false; }

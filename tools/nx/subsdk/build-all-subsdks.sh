@@ -73,7 +73,7 @@ else
     --mode sp --name "ZMSaver" \
     --main-nso "$SP_NSO" --main-elf "$SP_ELF" \
     --out-dir "$REPO/build-nx/out/subsdk/sp" --out-name subsdk1 \
-    -I"$REPO/ZMSaver-NSO/src" \
+    -I"$REPO/ZMSaver-NSO/src" -I"$REPO/src/game_mp" -fexceptions -fpermissive -Wno-narrowing -w \
     -- \
     "$REPO/ZMSaver-NSO/src/zmsaver_subsdk.cpp" \
     "$REPO/ZMSaver-NSO/src/zmsaver_thumbnail.cpp" \

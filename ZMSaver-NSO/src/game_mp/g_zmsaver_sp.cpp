@@ -12,6 +12,7 @@
 #include "../zmsaver_thumbnail.h"
 #include <nx/nx_mod_hooks.h>
 #include <nx/nx_mod_interop.h>
+#include <t5/t5_pluto.h>
 #include <nx/nx_profile.h>
 #include <cgame_mp/cg_servercmds_mp.h>
 #include "actor_mp.h"
@@ -3014,7 +3015,7 @@ const char *ScriptString(unsigned object, unsigned field)
 
 bool SoloMatch()
 {
-    if (!NX_ModInterop_IsZMSaverAllowed()
+    if (!NX_ModInterop_IsZMSaverAllowed() || T5_Pluto_HasActiveScripts()
         || !zombiemode || !zombiemode->current.enabled || zombietron->current.enabled
         || NX_Mod_AcIsZombiesIntermission() || level.initializing
         || !zmsaver::IsMapSupported(Dvar_GetString("mapname"))
@@ -32653,7 +32654,8 @@ void CancelRestore()
 
 bool QueueSave(SaveRequest request)
 {
-    if (G_ZMSaverSaveBlocked_SP() || restoringWorld.load() || !enabled || !enabled->current.enabled || !com_sv_running || !com_sv_running->current.enabled
+    if (!NX_ModInterop_IsZMSaverAllowed() || T5_Pluto_HasActiveScripts()
+        || G_ZMSaverSaveBlocked_SP() || restoringWorld.load() || !enabled || !enabled->current.enabled || !com_sv_running || !com_sv_running->current.enabled
         || Dvar_GetBool("onlinegame") || Dvar_GetBool("systemlink") || !zmsaver::IsMapSupported(Dvar_GetString("mapname")))
         return false;
     std::lock_guard lock(saveMutex);
@@ -33536,6 +33538,10 @@ bool G_ZMSaverQueueUiSave_SP(unsigned slot, std::optional<zmsaver::SlotRevision>
 
 const char *G_ZMSaverSaveBlocked_SP()
 {
+    if (!NX_ModInterop_IsZMSaverAllowed())
+        return "ZMSaver is disabled while a mod is loaded.";
+    if (T5_Pluto_HasActiveScripts())
+        return "ZMSaver is disabled while custom GSC scripts are active.";
     if (restoringWorld.load() || equipmentRestoring.load() || postRestoreFreezeActive.load() || restoreBlackScreenActive.load())
         return "Wait for the current restore to finish.";
     return saveBlockReason.load();
@@ -37139,6 +37145,8 @@ void G_ZMSaverObserveScriptWait_SP(unsigned thread, unsigned leaf, const char *r
 
 void G_ZMSaverNotifyRoundStart_SP()
 {
+    if (!NX_ModInterop_IsZMSaverAllowed() || T5_Pluto_HasActiveScripts())
+        return;
     waveActive = true;
     const int round = ScriptInteger(gScrVarPub[script].levelId, roundField).value_or(0);
     if (round <= lastStartedRound)

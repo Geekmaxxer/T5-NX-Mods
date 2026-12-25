@@ -23,6 +23,7 @@ class Client
     void Stop();
     bool TakeConnect(Endpoint &);
     bool TakeDisconnect();
+    bool TakeJoinFailure();
     const std::vector<Row> &Rows() const
     {
         return rows;
@@ -77,7 +78,7 @@ class Client
     Request hello, list, heartbeat, join;
     Phase phase = Idle;
     bool refreshing = false, publishing = false, announced = false, allowRelay = false;
-    bool connectReady = false, disconnectReady = false, nativeStarted = false;
+    bool connectReady = false, disconnectReady = false, nativeStarted = false, joinFailed = false;
     unsigned revision = 0;
     int cursor = 0;
     uint64_t cookieAt = 0, refreshAt = 0, pageAt = 0, joinAt = 0, phaseAt = 0, heartbeatAt = 0,
@@ -90,5 +91,10 @@ class Client
     void Fail(Request &, const std::string &, uint64_t now);
     void RequestJoin(bool relay, uint64_t now);
     void Connect(Endpoint e, Phase next, uint64_t now);
+    bool RelayPhase() const
+    {
+        return phase == AwaitRelay || phase == BindingRelay || phase == ConnectingRelay;
+    }
+    void FailRelayJoin();
 };
 } // namespace bo1dir

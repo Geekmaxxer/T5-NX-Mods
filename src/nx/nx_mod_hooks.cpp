@@ -49,20 +49,12 @@ extern "C" bool NX_Mod_AcSkipZone(const char *zoneName)
 {
     if (!g_nxModHost.ac.registered || !g_nxModHost.ac.skipZone)
         return false;
-    // When Animated Camos is loaded but disabled by Mod-Launcher interop,
-    // skip AC-only zones (mod, mp_animatedcamos, patch_ui) cleanly.
-    if (!NX_ModInterop_IsAnimatedCamosAllowed())
-    {
-        if (!zoneName)
-            return false;
-        return std::strcmp(zoneName, "mp_animatedcamos") == 0;
-    }
     return g_nxModHost.ac.skipZone(zoneName);
 }
 
 extern "C" const char *NX_Mod_AcZoneProfile(const char *zoneName)
 {
-    if (!NX_Mod_AcActive() || !g_nxModHost.ac.zoneProfile)
+    if (!g_nxModHost.ac.registered || !g_nxModHost.ac.zoneProfile)
         return nullptr;
     return g_nxModHost.ac.zoneProfile(zoneName);
 }

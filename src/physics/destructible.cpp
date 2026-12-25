@@ -2548,7 +2548,6 @@ void __cdecl CG_DestructibleRadiusDamage(
         if ( g_destructible_events_count >= 64 )
         {
             Com_PrintWarning(20, "CG_DestructibleRadiusDamage: Destructible events buffer full.\n");
-            Destructible_DumpEventInfo();
         }
         else
         {
@@ -2669,58 +2668,6 @@ void __cdecl CG_DestructibleRadiusDamage(
                 CG_DestructibleUpdateDObj(self);
         }
     }
-}
-
-void Destructible_DumpEventInfo()
-{
-    centity_s *cent; // [esp+0h] [ebp-Ch]
-    int i; // [esp+8h] [ebp-4h]
-
-    Com_PrintWarning(20, "***DESTRUCTIBLE EVENT INFO DUMP BEGIN***\n");
-    Com_PrintWarning(20, "NUM DESTRUCTIBLE EVENTS: %d\n", g_destructible_events_count);
-    for ( i = 0; i < g_destructible_events_count; ++i )
-    {
-        Com_PrintWarning(20, "Event %d:\n", i);
-        if ( g_destructible_events[i].type == 2 )
-        {
-            Com_PrintWarning(20, "\tDestructible HITEVENT.\n");
-        }
-        else
-        {
-            cent = g_destructible_events[i].ed.self;
-            if ( cent->destructible )
-            {
-                if ( cent->destructible->ddef )
-                {
-                    Com_PrintWarning(20, "\tEnt Num: %d\n", cent->destructible->entNum);
-                    Com_PrintWarning(20, "\tName: ");
-                    if ( cent->destructible->ddef->name )
-                        Com_PrintWarning(20, "%s\n", cent->destructible->ddef->name);
-                    else
-                        Com_PrintWarning(20, "[Blank]\n");
-                    if ( cent->destructible->ddef->model && cent->destructible->ddef->model->name )
-                        Com_PrintWarning(20, "\tModel Name: %s\n", cent->destructible->ddef->model->name);
-                    if ( cent->destructible->ddef->pristineModel && cent->destructible->ddef->pristineModel->name )
-                        Com_PrintWarning(20, "\tModel Name: %s\n", cent->destructible->ddef->pristineModel->name);
-                    Com_PrintWarning(20, "\tNum Pieces: %d\n", cent->destructible->ddef->numPieces);
-                    Com_PrintWarning(20, "\tClient Only: ");
-                    if ( cent->destructible->ddef->clientOnly )
-                        Com_PrintWarning(20, "YES\n");
-                    else
-                        Com_PrintWarning(20, "NO\n");
-                }
-                else
-                {
-                    Com_PrintWarning(20, "\tNull destructible def pointer\n");
-                }
-            }
-            else
-            {
-                Com_PrintWarning(20, "\tNull destructible pointer\n");
-            }
-        }
-    }
-    Com_PrintWarning(20, "***DESTRUCTIBLE EVENT INFO DUMP END***\n");
 }
 
 char __cdecl CG_DamagePiece(
@@ -2985,9 +2932,6 @@ void __cdecl CG_DestructibleHitEvent(int localClientNum, int event, const entity
         if ( g_destructible_events_count >= 64 )
         {
             Com_PrintWarning(20, "CG_DestructibleHitEvent: Destructible events buffer full.\n");
-#ifndef KISAK_SP
-            Destructible_DumpEventInfo();
-#endif
         }
         else
         {
@@ -3166,7 +3110,6 @@ void __cdecl CG_DestructibleDamage(
         if ( g_destructible_events_count >= 64 )
         {
             Com_PrintWarning(20, "CG_DestructibleDamage: Destructible events buffer full.\n");
-            Destructible_DumpEventInfo();
         }
         else
         {

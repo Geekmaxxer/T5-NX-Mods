@@ -1,5 +1,6 @@
 #include <universal/local_client_limits.h>
 #include "cl_input_mp.h"
+#include "cl_view_angles.h"
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
 #include <client/splitscreen.h>
 #endif
@@ -523,6 +524,14 @@ void __cdecl CL_CreateNewCommands(int localClientNum)
     }
 }
 
+void CL_CheckViewAngles(float *angles, const float *previous, const playerState_s *ps)
+{
+    float fallback[3];
+    for ( int i = 0; i < 3; ++i )
+        fallback[i] = ps->viewangles[i] - ps->delta_angles[i];
+    CL_RepairViewAngles(angles, previous ? previous : fallback, fallback);
+}
+
 usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
 {
     int ControllerIndex; // eax
@@ -534,6 +543,9 @@ usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
     for ( i = 0; i < 2; ++i )
         cmd.button_bits.array[i] = 0;
     LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
+    CL_CheckViewAngles(LocalClientGlobals->viewangles, nullptr, &LocalClientGlobals->snap.ps);
+    const float previousAngles[3] = { LocalClientGlobals->viewangles[0], LocalClientGlobals->viewangles[1],
+                                      LocalClientGlobals->viewangles[2] };
     oldAngles = LocalClientGlobals->viewangles[0];
     CL_AdjustAngles(localClientNum);
     memset(&cmd, 0, sizeof(cmd));
@@ -559,6 +571,8 @@ usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
             )
             CL_GamepadMove(localClientNum, &cmd);
         CL_RandomMove(&cmd);
+        // Before the pitch limiter, which would turn a bad pitch into a 90-degree jump.
+        CL_CheckViewAngles(LocalClientGlobals->viewangles, previousAngles, &LocalClientGlobals->snap.ps);
         if ( (float)(LocalClientGlobals->viewangles[0] - oldAngles) <= 90.0 )
         {
             if ( (float)(oldAngles - LocalClientGlobals->viewangles[0]) > 90.0 )
@@ -579,6 +593,7 @@ usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
             CL_ClampViewAngle(localClientNum, 0, -90.0, 90.0);
         }
     }
+    CL_WrapViewAngles(LocalClientGlobals->viewangles);
     CL_FinishMove(localClientNum, &cmd);
     memcpy(result, &cmd, sizeof(usercmd_s));
     return result;

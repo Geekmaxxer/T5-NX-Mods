@@ -56,11 +56,91 @@ void __cdecl add_bit(char bit, unsigned __int8 *fout)
     bloc = bloc + 1;
 }
 
+// The bits huffman_send writes, without its thread-local bit position (read
+// once per bit, a large share of the server thread's snapshot time): the
+// symbol's path is read from its leaf up to the root, then written root first.
 void __cdecl Huff_offsetTransmit(huff_t *huff, int ch, unsigned __int8 *fout, int *offset)
 {
-    bloc = *offset;
-    huffman_send(huff->loc[ch], 0, fout);
-    *offset = bloc;
+    unsigned char path[768];
+    int n = 0;
+    for (const nodetype *child = huff->loc[ch], *node = child ? child->parent : nullptr; node && n < 768;
+         child = node, node = node->parent)
+        path[n++] = node->right == child ? 1 : 0;
+    int b = *offset;
+    while (n > 0)
+    {
+        const int bit = path[--n];
+        if ((b & 7) == 0)
+            fout[b >> 3] = 0;
+        fout[b >> 3] |= (unsigned __int8)(bit << (b & 7));
+        ++b;
+    }
+    *offset = b;
+}
+
+// Tables for a tree that no longer changes (the message tree, built once).
+// Each byte's code as Huff_offsetTransmit writes it, first bit lowest. False
+// when a code is empty or longer than 32 bits: then the tree is walked.
+bool Huff_BuildCodeTable(huff_t *huff, unsigned int *codes, unsigned char *lengths)
+{
+    for (int ch = 0; ch < 256; ++ch)
+    {
+        unsigned __int8 scratch[96] = {};
+        int bits = 0;
+        Huff_offsetTransmit(huff, ch, scratch, &bits);
+        if (bits <= 0 || bits > 32)
+            return false;
+        unsigned int code = 0;
+        for (int b = 0; b < bits; ++b)
+            code |= (unsigned int)((scratch[b >> 3] >> (b & 7)) & 1) << b;
+        codes[ch] = code;
+        lengths[ch] = (unsigned char)bits;
+    }
+    return true;
+}
+
+// The same bytes as Huff_offsetTransmit for each of count bytes from bit 0:
+// every byte touched zeroed first, the codes packed low bit first. Returns the
+// bits written.
+int Huff_WriteWithTable(const unsigned int *codes, const unsigned char *lengths, const unsigned __int8 *from,
+                        int count, unsigned __int8 *to)
+{
+    unsigned long long acc = 0;
+    int have = 0, pos = 0, bits = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        const unsigned int ch = from[i];
+        acc |= (unsigned long long)codes[ch] << have;
+        have += lengths[ch];
+        bits += lengths[ch];
+        while (have >= 8)
+        {
+            to[pos++] = (unsigned __int8)acc;
+            acc >>= 8;
+            have -= 8;
+        }
+    }
+    if (have > 0)
+        to[pos] = (unsigned __int8)acc;
+    return bits;
+}
+
+// The decoder's lookup: the next HUFF_DECODE_BITS bits (first bit lowest) give
+// symbol | length << 9 when the symbol's code fits in them, 0 when the tree
+// has to be walked (Huff_offsetReceive).
+void Huff_BuildDecodeTable(const nodetype *tree, unsigned short *table)
+{
+    for (unsigned int w = 0; w < (1u << HUFF_DECODE_BITS); ++w)
+    {
+        const nodetype *node = tree;
+        int len = 0;
+        while (node && node->symbol == 257 && len < HUFF_DECODE_BITS)
+        {
+            node = ((w >> len) & 1) ? node->right : node->left;
+            ++len;
+        }
+        table[w] = node && node->symbol < 256 ? (unsigned short)(node->symbol | len << 9) : 0;
+    }
 }
 
 void __cdecl Huff_Init(huffman_t *huff)

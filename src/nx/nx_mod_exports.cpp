@@ -6,6 +6,7 @@
 #include "nx_mod_loader.h"
 #include "nx_profile.h"
 #include "nx_vfs.h"
+#include <t5/t5_pluto.h>
 
 #include <charconv>
 #include <cmath>
@@ -128,6 +129,7 @@ extern "C" __attribute__((used)) const void * const g_nxModExportPinTable[] = {
     reinterpret_cast<const void *>(&NX_ModInterop_IsZMSaverAllowed),
     reinterpret_cast<const void *>(&NX_ModInterop_IsAnimatedCamosAllowed),
     reinterpret_cast<const void *>(&NX_ModInterop_GetAnimatedCamosReason),
+    reinterpret_cast<const void *>(&T5_Pluto_HasActiveScripts),
     reinterpret_cast<const void *>(&NX_ModLoader_GetMainBuildId),
     reinterpret_cast<const void *>(&NX_ModLoader_FormatBuildId),
     reinterpret_cast<const void *>(&NX_GetPlayersDir),

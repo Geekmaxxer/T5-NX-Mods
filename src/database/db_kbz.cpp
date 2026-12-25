@@ -769,7 +769,7 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
 int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone, bool besideFirst)
 {
 #ifdef KISAK_NX
-    if (NX_Mod_AcSkipZone(zoneName))
+    if (!besideFirst && NX_Mod_AcSkipZone(zoneName))
         return 1;
 #endif
     char cand[4][512];

@@ -1,4 +1,5 @@
 #include "g_cmds_mp.h"
+#include <t5/t5_pluto.h>
 #include "g_main_mp.h"
 #include <server/sv_game.h>
 #include <server_mp/sv_main_mp.h>
@@ -1475,6 +1476,7 @@ void __cdecl ClientCommand(int clientNum)
     ent = &g_entities[clientNum];
     if ( ent->client )
     {
+        T5_Pluto_ClientCommand(clientNum);   // notifyOnPlayerCommand and the "say" event
         SV_Cmd_ArgvBuffer(0, cmd, 1024);
         if ( I_stricmp(cmd, "say") )
         {

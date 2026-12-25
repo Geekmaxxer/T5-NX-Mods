@@ -129,6 +129,14 @@ const dvar_t *sv_loadMyChanges;
 const dvar_t *sv_debugPlayerstate;
 const dvar_t *sv_debugPacketContentsQuick;
 const dvar_t *sv_printMessageSize;
+const dvar_t *sv_loopbackUncompressed;
+const dvar_t *sv_linkLeafStop;
+#ifdef KISAK_SP
+const dvar_t *sv_alwaysArchive;
+#endif
+#ifdef KISAK_NX
+const dvar_t *sv_lagWaitSleep;
+#endif
 const dvar_t *sv_mapRotation;
 const dvar_t *sv_mapRotationCurrent;
 const dvar_t *sv_debugRate;
@@ -571,6 +579,12 @@ void __cdecl    SV_SpawnServer(int controllerIndex, char *server, int mapIsPrelo
     int i; // [esp+80h] [ebp-4h]
 
     Com_SyncThreads();
+    // Internet players get snapshots only up to sv_maxRate bytes a second.
+    // The old 5000 default, still saved in many config.cfg files, sends a few
+    // of the 20 snapshots a second, so other players and the AI jump; it
+    // becomes the new 25000 default. A value set on purpose is kept.
+    if ( sv_maxRate->current.integer == 5000 )
+        Dvar_SetInt((dvar_s *)sv_maxRate, 25000);
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
     // Retire P2 while its old connection/server slot are still available,
     // before allocation or hunk teardown can erase that identity.
@@ -1311,7 +1325,7 @@ void __cdecl SV_Init()
                                         5u,
                                         "The maximum number of clients that can connect to a server");
 #endif
-    sv_maxRate = _Dvar_RegisterInt("sv_maxRate", 5000, 0, 25000, 5u, "Maximum bit rate");
+    sv_maxRate = _Dvar_RegisterInt("sv_maxRate", 25000, 0, 25000, 5u, "Maximum bit rate");
     sv_minPing = _Dvar_RegisterInt("sv_minPing", 0, 0, 999, 5u, "Minimum ping allowed on the server");
     sv_maxPing = _Dvar_RegisterInt("sv_maxPing", 0, 0, 999, 5u, "Maximum ping allowed on the server");
     sv_timeout = _Dvar_RegisterInt("sv_timeout", 240, 0, 1800, 0, "seconds without any message");
@@ -1448,6 +1462,22 @@ void __cdecl SV_Init()
                                                                     0,
                                                                     "print out snapshot entity changed fields");
     sv_printMessageSize = _Dvar_RegisterBool("sv_printMessageSize", 0, 0, "print out size of client messages");
+    sv_loopbackUncompressed = _Dvar_RegisterBool("sv_loopbackUncompressed", 1, 0,
+        "Send the local players' snapshots uncompressed when that takes no more netchan fragments");
+    sv_linkLeafStop = _Dvar_RegisterBool("sv_linkLeafStop", 1, 0,
+        "Linking an entity stops its BSP leaf walk once the leaf list is full (the same clusters)");
+#ifdef KISAK_SP
+    sv_alwaysArchive = _Dvar_RegisterBool("sv_alwaysArchive", 0, 0,
+        "Archive every snapshot, even when no client is watching past snapshots");
+#endif
+#ifdef KISAK_NX
+    sv_lagWaitSleep = _Dvar_RegisterBool("sv_lagWaitSleep", 1, 0,
+        "The main thread sleeps between checks while it waits for a lagging server, instead of spinning");
+#endif
+    cm_staticModelArrays = _Dvar_RegisterBool("cm_staticModelArrays", 1, 0,
+        "Static model traces read contents and bounds from compact arrays made at map load (the same results)");
+    cm_staticModelClip = _Dvar_RegisterBool("cm_staticModelClip", 1, 0,
+        "Static model traces stop walking world sectors past their current hit (the same results)");
     sv_mapRotation = _Dvar_RegisterString(
                                          "sv_mapRotation",
                                          (char *)"",

@@ -2,7 +2,7 @@
 
 OpenBLOPS-NX is a source reconstruction of **Black Ops** for Windows PC and Nintendo Switch. Campaign, Multiplayer, and Zombies are playable, including the base-game and DLC Zombies maps.
 
-The port was made primarily by me and [NaGaa95](https://github.com/NaGaa95/)
+The port was made primarily by me and [NaGaa95](https://github.com/NaGaa95/), then later improved by Voyd, [Bap](https://github.com/Geekmaxxer) and [Joolace](https://github.com/Joolace)
 
 - **Campaign** uses the single-player build and supports saving and resuming at checkpoints.
 - **Multiplayer** uses a separate build. Direct-connect builds include a community server browser, public and password-protected hosting, and offline matches with bots.

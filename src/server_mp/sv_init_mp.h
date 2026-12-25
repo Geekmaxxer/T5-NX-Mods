@@ -193,6 +193,14 @@ extern const dvar_t *sv_loadMyChanges;
 extern const dvar_t *sv_debugPlayerstate;
 extern const dvar_t *sv_debugPacketContentsQuick;
 extern const dvar_t *sv_printMessageSize;
+extern const dvar_t *sv_loopbackUncompressed;
+extern const dvar_t *sv_linkLeafStop;
+#ifdef KISAK_SP
+extern const dvar_t *sv_alwaysArchive;
+#endif
+#ifdef KISAK_NX
+extern const dvar_t *sv_lagWaitSleep;
+#endif
 extern const dvar_t *sv_mapRotation;
 extern const dvar_t *sv_mapRotationCurrent;
 extern const dvar_t *sv_debugRate;

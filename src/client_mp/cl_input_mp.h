@@ -96,6 +96,9 @@ bool __cdecl CL_ReadyToSendPacket(int localClientNum);
 void __cdecl CL_CreateCmdsDuringConnection(int localClientNum);
 void __cdecl CL_CreateNewCommands(int localClientNum);
 usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum);
+struct playerState_s;
+// Repairs invalid view angles (cl_view_angles.h); ps gives the fallback direction.
+void CL_CheckViewAngles(float *angles, const float *previous, const playerState_s *ps);
 void __cdecl CL_AdjustAngles(int localClientNum);
 double __cdecl CL_KeyState(kbutton_t *key);
 void __cdecl CL_KeyMove(int localClientNum, usercmd_s *cmd);

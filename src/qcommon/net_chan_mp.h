@@ -182,5 +182,7 @@ extern const dvar_t *msg_dumpEnts;
 extern const dvar_t *msg_zlibCompress;
 extern const dvar_t *msg_zlibCompressOutput;
 extern const dvar_t *msg_hudelemspew;
+extern const dvar_t *msg_huffmanTables;
+extern const dvar_t *msg_deltaSkipEqual;
 
 extern int g_qport;

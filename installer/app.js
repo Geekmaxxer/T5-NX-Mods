@@ -129,7 +129,7 @@ sourceInput.addEventListener('change', () => {
 });
 
 // A mod is copied to switch/<console folder>/mods/<folder name>/, where the
-// Zombies CUSTOM MAPS screen finds it. Logs and linker temp/backup files the
+// Zombies MODS screen finds it. Logs and linker temp/backup files the
 // PC tools wrote into the mod folder are left out, as are .kbz files: every
 // zone is converted again.
 const skippedModFile = name => /\.(log|dmp|mdmp|kbz|files)$/i.test(name) || /\.iwd\.(tmp|old)$/i.test(name);
@@ -480,7 +480,7 @@ async function install(toZip) {
     const modText = mod
       ? (modFailed
         ? ` Converted ${modZones - modFailed} of ${modZones} zones of mod ${mod.name}; the map may not load.`
-        : ` Converted mod ${mod.name} (${modZones} zone${modZones === 1 ? '' : 's'}): it is listed under CUSTOM MAPS in Zombies.`)
+        : ` Converted mod ${mod.name} (${modZones} zone${modZones === 1 ? '' : 's'}): it is listed under MODS in Zombies.`)
       : '';
     let text;
     if (!game) {

@@ -1290,6 +1290,18 @@ def main() -> int:
         test_split_nsp_layouts(repo, out_dir)
         test_fov_and_ac_ui(repo, out_dir, args.compiler)
         test_zmsaver_settings_destination(repo)
+        # Regression checks for v1.2.0 audit fixes + loose-GSC coexistence
+        db_kbz_src = (repo / "src" / "database" / "db_kbz.cpp").read_text(encoding="utf-8")
+        assert "if (!besideFirst && NX_Mod_AcSkipZone(zoneName))" in db_kbz_src, "db_kbz.cpp must guard NX_Mod_AcSkipZone with !besideFirst"
+        hooks_src = (repo / "src" / "nx" / "nx_mod_hooks.cpp").read_text(encoding="utf-8")
+        zp_block = hooks_src[hooks_src.index("NX_Mod_AcZoneProfile("):hooks_src.index("NX_Mod_AcAllowSearchPath(")]
+        assert "NX_Mod_AcActive()" not in zp_block and "g_nxModHost.ac.zoneProfile(zoneName)" in zp_block, "NX_Mod_AcZoneProfile must delegate even when AC is disabled by a mod"
+        exports_list = (repo / "tools" / "nx" / "subsdk" / "main_exports.list").read_text(encoding="utf-8")
+        exports_cpp = (repo / "src" / "nx" / "nx_mod_exports.cpp").read_text(encoding="utf-8")
+        zms_sp_src = (repo / "ZMSaver-NSO" / "src" / "game_mp" / "g_zmsaver_sp.cpp").read_text(encoding="utf-8")
+        assert "T5_Pluto_HasActiveScripts;" in exports_list and "&T5_Pluto_HasActiveScripts" in exports_cpp
+        assert "T5_Pluto_HasActiveScripts()" in zms_sp_src
+        print("PASS: v1.2.0 mod-interop audit guards (!besideFirst, AcZoneProfile delegation, T5_Pluto_HasActiveScripts export & ZMSaver gating)")
         test_real_elf_mod_loader(repo, out_dir, args.compiler)
     return 0
 

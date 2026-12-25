@@ -126,6 +126,9 @@ UI *UI_GetInfo(int){return &ui;}
 bool Com_IsMenuLevel(const char*){return vars["mapname"]=="frontend";}
 bool Com_IsZombieMap(const char *map){return !strncmp(map,"zombie_",7);}
 bool Dvar_GetBool(const char *name){return vars[name]=="1";}
+enum {CA_DISCONNECTED=0,CA_CONNECTING=3,CA_CONNECTED=6};
+int clientState=CA_DISCONNECTED;
+int CL_GetLocalClientConnectionState(int){return clientState;}
 bool guestConnected=false,splitSelected=false;
 bool CL_IsSplitGuest(int){return guestConnected;}
 bool CL_SplitScreenSessionRequested(){return splitSelected;}
@@ -509,6 +512,18 @@ int main(){
  vars["bo1_directory_publish"]="1";assert(!Directory_HandleMenuEvent(0,dc,&soloEntry,"action"));assert(vars["bo1_directory_publish"]=="0");
  // Frontend zone reload reinstalls independent controls and list state.
  dc->menuCount=1;assert(Directory_ZombiesPrepareMenus(dc));assert(dc->menuCount==4&&Menus_FindByName(dc,browserName)!=browser&&lb.special==9);
+ // Pause menu as a non-host Zombies client: onlinegame/systemlinkparty read true so
+ // the shipped menu hides Restart and shows the client Quit; never for the host.
+ {menuDef_t paused;paused.window.name="pausedmenu";itemDef_s pausedItem;pausedItem.parent=&paused;
+  menuDef_t other;other.window.name="main";itemDef_s otherItem;otherItem.parent=&other;
+  vars["zombiemode"]="1";running.current.enabled=false;clientState=CA_CONNECTED;
+  assert(Directory_ZombiesGuestMenuDvar(&pausedItem,"onlinegame")&&Directory_ZombiesGuestMenuDvar(&pausedItem,"systemlinkparty"));
+  assert(!Directory_ZombiesGuestMenuDvar(&pausedItem,"sv_running")&&!Directory_ZombiesGuestMenuDvar(&otherItem,"onlinegame")&&!Directory_ZombiesGuestMenuDvar(nullptr,"onlinegame"));
+  running.current.enabled=true;assert(!Directory_ZombiesGuestMenuDvar(&pausedItem,"onlinegame"));
+  running.current.enabled=false;clientState=CA_CONNECTING;assert(!Directory_ZombiesGuestMenuDvar(&pausedItem,"onlinegame"));
+  clientState=CA_CONNECTED;vars["zombiemode"]="0";assert(!Directory_ZombiesGuestMenuDvar(&pausedItem,"onlinegame"));
+  running.current.enabled=true;clientState=CA_DISCONNECTED;}
+ puts("PASS: non-host Zombies pause menu reads onlinegame/systemlinkparty as set; host and other menus unchanged");
  puts("PASS: native Zombies browser/host captions, MODS row/scan/load, CUSTOM MAPS tabs, Back menu-stack rebuild, rows, sorting/join/refresh, password events, private UI state, map selection/cancel, validated co-op launch, capacity and publication lifecycle");
 }
 '''

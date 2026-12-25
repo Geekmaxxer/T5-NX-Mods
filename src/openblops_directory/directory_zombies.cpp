@@ -3,6 +3,7 @@
 #include "directory_protocol.h"
 #include <client/splitscreen.h>
 #include <ui/ui_splitscreen.h>
+#include <client/client.h>
 #include <client_mp/cl_main_mp.h>
 #include <gfx_d3d/r_material.h>
 #include <qcommon/cmd.h>
@@ -2035,6 +2036,23 @@ bool Directory_HandleMenuEvent(int localClientNum, UiContext *dc, itemDef_s *ite
         }
     }
     return false;
+}
+
+// A player in someone else's Zombies game (joined through the directory or
+// direct connect) has onlinegame 0 and systemlink 1, and systemlinkparty is not
+// a dvar here. The pause menu reads that as a solo game: it shows RESTART LEVEL,
+// and its QUIT button, whose branches all want either a running server or
+// onlinegame with systemlinkparty, opens nothing. The pause menu alone reads
+// both as set, as it would for a co-op client in the retail game: RESTART LEVEL
+// shows greyed and QUIT opens popup_coop_client_quit, which disconnects.
+bool Directory_ZombiesGuestMenuDvar(const itemDef_s *item, const char *dvarName)
+{
+    if (!item || !item->parent || !Named(item->parent->window.name, "pausedmenu"))
+        return false;
+    if (!Named(dvarName, "onlinegame") && !Named(dvarName, "systemlinkparty"))
+        return false;
+    return Dvar_GetBool("zombiemode") && !com_sv_running->current.enabled
+        && CL_GetLocalClientConnectionState(0) >= CA_CONNECTED;
 }
 
 bool Directory_IsHiddenMapTabItem(int, const itemDef_s *item)

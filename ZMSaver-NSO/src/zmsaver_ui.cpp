@@ -3,6 +3,8 @@
 #if defined(KISAK_NX) && defined(KISAK_SP)
 #include "game_mp/g_zmsaver_sp.h"
 #include "zmsaver_thumbnail.h"
+#include <nx/nx_mod_interop.h>
+#include <t5/t5_pluto.h>
 
 #include <ui/ui_shared.h>
 #include <ui/ui_shared_obj.h>
@@ -305,14 +307,16 @@ void ZMSaverTextRow(ZMSaverUiRow &row, menuDef_t *parent, const char *name, cons
 
 bool ZMSaverAvailable(const char *menu)
 {
-    if (!menu || !Dvar_GetBool("zmsaver_enabled"))
+    if (!menu || !Dvar_GetBool("zmsaver_enabled") || !NX_ModInterop_IsZMSaverAllowed())
         return false;
     if (!I_stricmp(menu, zmsaverSettingsMenu))
         return true;
     if (Dvar_GetBool("onlinegame") || Dvar_GetBool("systemlink") || Dvar_GetBool("splitscreen"))
         return false;
-    return !I_stricmp(menu, "levels_zombie")
-        || (!I_stricmp(menu, "pausedmenu") && zmsaver::IsMapSupported(Dvar_GetString("mapname")));
+    if (!I_stricmp(menu, "levels_zombie"))
+        return true;
+    return !I_stricmp(menu, "pausedmenu") && !T5_Pluto_HasActiveScripts()
+        && zmsaver::IsMapSupported(Dvar_GetString("mapname"));
 }
 
 bool OpenZMSaver(int localClientNum, UiContext *dc, menuDef_t *source, int font, ZMSaverPopupMode mode,
@@ -508,7 +512,7 @@ bool OpenZMSaver(int localClientNum, UiContext *dc, menuDef_t *source, int font,
         if (map0)
         {
             const rectDef_s &r0 = map0->window.rectClient;
-            if (const textDef_s *td = Item_GetTextDef(map0))
+            if (const textDef_s *td = Item_GetTextDef(const_cast<itemDef_s *>(map0)))
             {
                 slotFont = td->fontEnum;
                 slotTextScale = std::clamp(td->textscale, .26f, .32f);
@@ -1263,7 +1267,6 @@ static itemDef_s *UI_NX_FindLevelsZombieButton(menuDef_t *menu, unsigned targetM
 }
 
 int __cdecl UI_SetActiveMenu(int localClientNum, uiMenuCommand_t menu);
-static itemDef_s *NX_UiFindItemByDvar(menuDef_t *menu, const char *dvar);
 
 static void UI_NX_ZMSaverAcceptTick(UiContext *dc, bool isUiDc)
 {
