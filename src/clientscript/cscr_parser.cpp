@@ -1,4 +1,5 @@
 #include "cscr_parser.h"
+#include <t5/t5_pluto.h>
 #ifdef KISAK_MP
 #include <server_mp/sv_bot_mp.h>
 #endif
@@ -1342,23 +1343,30 @@ static char *Scr_AddZMSaverSource(scriptInstance_t inst, const char *filename, c
 #ifdef KISAK_SP
 static char *Scr_AdjustCampaignScenes(scriptInstance_t inst, const char *filename, char *source, int *length)
 {
-    const bool kowloon = !I_stricmp(filename, "maps/kowloon_interrogate.gsc");
-    const bool redemption = !I_stricmp(filename, "maps/underwaterbase_rendezvous.gsc");
-    if (inst != SCRIPTINSTANCE_SERVER || (zombiemode && zombiemode->current.enabled) || (!kowloon && !redemption))
+    static const struct { const char *file, *unchanged, *applied; } scenes[] = {
+        { "maps/kowloon_interrogate.gsc", "interrogation handoff unchanged",
+          "Numbers combat waits for interrogation camera release" },
+        { "maps/underwaterbase_rendezvous.gsc", "Valkyrie Rockets drop unchanged",
+          "Redemption drops the Valkyrie Rockets even if their carrier dies first" },
+        { "maps/flashpoint_e2.gsc", "knife scene unchanged",
+          "Executive Order's knife scene waits for both guards" },
+    };
+    const auto *scene = scenes;
+    while (scene != std::end(scenes) && I_stricmp(filename, scene->file))
+        ++scene;
+    if (inst != SCRIPTINSTANCE_SERVER || (zombiemode && zombiemode->current.enabled) || scene == std::end(scenes))
         return source;
     std::string adjusted(source, *length);
-    if (!Scr_PatchCampaignSceneSource(kowloon ? "maps/kowloon_interrogate.gsc" : "maps/underwaterbase_rendezvous.gsc", adjusted))
+    if (!Scr_PatchCampaignSceneSource(scene->file, adjusted))
     {
-        Com_PrintWarning(16, kowloon ? "Campaign scenes: unrecognized %s; interrogation handoff unchanged.\n"
-                                     : "Campaign scenes: unrecognized %s; Valkyrie Rockets drop unchanged.\n", filename);
+        Com_PrintWarning(16, "Campaign scenes: unrecognized %s; %s.\n", filename, scene->unchanged);
         return source;
     }
     *length = static_cast<int>(adjusted.size());
     char *result = (char *)Hunk_AllocateTempMemoryHigh(*length + 1, "CampaignSceneScript");
     memcpy(result, adjusted.data(), *length);
     result[*length] = 0;
-    Com_Printf(16, kowloon ? "Campaign scenes: Numbers combat waits for interrogation camera release.\n"
-                           : "Campaign scenes: Redemption drops the Valkyrie Rockets even if their carrier dies first.\n");
+    Com_Printf(16, "Campaign scenes: %s.\n", scene->applied);
     return result;
 }
 #endif
@@ -1434,8 +1442,29 @@ char *__cdecl Scr_ReadFile(
                 bool archive)
 {
     int file; // [esp+34h] [ebp-4h] BYREF
+    static const dvar_t *scr_useFastFileOnly = _Dvar_RegisterBool(
+        "scr_useFastFileOnly",
+        0,
+        0,
+        "Load scripts exclusively from fastfiles even when fs_game is set");
 
-    if ( fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string )
+    if (const char *loose = T5_Pluto_ScriptPath(extFilename))   // scripts/ next to the game (Plutonium layout)
+    {
+        if (FILE *f = fopen(loose, "rb"))
+        {
+            fseek(f, 0, SEEK_END);
+            const long len = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            char *sourceBuf = (char *)Hunk_AllocateTempMemoryHigh(len + 1, "Scr_ReadFile");
+            const size_t got = len > 0 ? fread(sourceBuf, 1, (size_t)len, f) : 0;
+            fclose(f);
+            sourceBuf[got] = 0;
+            Scr_AddSourceBufferInternal(inst, extFilename, codePos, sourceBuf, (int)got, 1, archive);
+            return sourceBuf;
+        }
+    }
+    if ( (!scr_useFastFileOnly || !scr_useFastFileOnly->current.enabled)
+        && fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string )
     {
         if ( (FS_FOpenFileRead(extFilename, &file) & 0x80000000) != 0 )
         {
@@ -2174,6 +2203,18 @@ void __cdecl RuntimeError(
     int sourcePos; // [esp+424h] [ebp-8h]
     int col; // [esp+428h] [ebp-4h] BYREF
 
+    // Without developer a runtime error stops its thread silently: say where, for script mods.
+    if (!gScrVarPub[inst].developer && !gScrVmPub[inst].terminal_error && Scr_IsInOpcodeMemory(inst, codePos))
+    {
+        static int reported;
+        if (reported < 40)
+        {
+            ++reported;
+            // no file and line here: those tables exist only with developer
+            const char *func = inst == SCRIPTINSTANCE_SERVER ? T5_Pluto_FunctionAt(codePos) : nullptr;
+            Com_Printf(23, "Scripts: script error: %s (in %s)\n", msg ? msg : "?", func ? func : "?");
+        }
+    }
     if (gScrVarPub[inst].developer)
         goto LABEL_30;
     if (!Scr_IsInOpcodeMemory(inst, codePos)
@@ -2203,6 +2244,13 @@ void __cdecl RuntimeError(
             abort_on_error = 0;
 #endif
         RuntimeErrorInternal(inst, abort_on_error ? 24 : 6, codePos, index, msg);
+        static const dvar_t *scr_suppressErrors = _Dvar_RegisterBool(
+            "scr_suppressErrors",
+            0,
+            0,
+            "Log script runtime errors without dropping the game");
+        if (abort_on_error && scr_suppressErrors && scr_suppressErrors->current.enabled)
+            return;
         if (abort_on_error)
         {
         error:
@@ -2211,6 +2259,12 @@ void __cdecl RuntimeError(
                 Scr_IgnoreLeaks(inst);
             Monkey_Error(0);
 #endif
+            // No source table (scripts loaded without developer, as a mod's client scripts are): the lookup
+            // below reads past it. The error alone.
+            if (gScrParserPub[inst].sourceBufferLookupLen <= 0 || !gScrParserPub[inst].sourceBufferLookup)
+                Com_Error((errorParm_t)(gScrVmPub[inst].terminal_error + 4), "\x15%s script runtime error\n%s%s%s",
+                          inst == SCRIPTINSTANCE_CLIENT ? "client" : "server", msg ? msg : "", dialogMessage ? "\n" : "",
+                          dialogMessage ? dialogMessage : "");
             bufferIndex = Scr_GetSourceBuffer(inst, codePos - 1);
             sourcePos = Scr_GetPrevSourcePos(inst, codePos - 1, index);
             lineNum = Scr_GetLineInfo(gScrParserPub[inst].sourceBufferLookup[bufferIndex].sourceBuf, sourcePos, &col, line);

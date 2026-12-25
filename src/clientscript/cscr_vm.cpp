@@ -1,4 +1,5 @@
 #include "cscr_vm.h"
+#include <t5/t5_pluto.h>
 #include "cscr_codepos.h"   // nx-port: pointer-sized code positions
 #include "cscr_stringlist.h"
 #include "cscr_compiler.h"
@@ -1025,6 +1026,31 @@ void __cdecl Scr_NotifyNum_Internal(
     }
     gScrVarPub[inst].varUsagePos = varUsagePos;
     SL_CheckExists(inst, stringValue);
+}
+
+// A notify with arguments on any object (level, an entity), the arguments pushed with Scr_Add*: Plutonium's
+// dvar_changed, get_client_dvar_response and notifyOnPlayerCommand events (t5/t5_pluto_api.cpp).
+void T5_Scr_NotifyObject(scriptInstance_t inst, unsigned int id, unsigned int stringValue, unsigned int paramcount)
+{
+    const char *varUsagePos = gScrVarPub[inst].varUsagePos;
+    if (!varUsagePos)
+        gScrVarPub[inst].varUsagePos = "<script notify variable>";
+    Scr_ClearOutParams(inst);
+    VariableValue *startTop = &gScrVmPub[inst].top[-(int)paramcount];
+    const unsigned int rest = gScrVmPub[inst].inparamcount - paramcount;
+    if (id && gScrVarPub[inst].timeArrayId) {
+        const int type = startTop->type;
+        startTop->type = 8;
+        gScrVmPub[inst].inparamcount = 0;
+        VM_Notify(inst, id, stringValue, gScrVmPub[inst].top);
+        startTop->type = type;
+    }
+    while (gScrVmPub[inst].top != startTop) {
+        RemoveRefToValue(inst, gScrVmPub[inst].top->type, gScrVmPub[inst].top->u);
+        --gScrVmPub[inst].top;
+    }
+    gScrVmPub[inst].inparamcount = rest;
+    gScrVarPub[inst].varUsagePos = varUsagePos;
 }
 
 void __cdecl Scr_NotifyLevel(scriptInstance_t inst, unsigned int stringValue, unsigned int paramcount)
@@ -2105,6 +2131,27 @@ void __cdecl Scr_CancelWaittill(scriptInstance_t inst, unsigned int startLocalId
         RemoveObjectVariable(inst, gScrVarPub[inst].pauseArrayId, selfId);
 }
 
+// Plutonium's replaceBuiltinFunction / replaceBuiltinMethod. Called in place of a builtin, with the builtin's
+// arguments still on the stack as its out-params: runs the script function at pos with them (self is selfObj,
+// or level when 0) and leaves its return value as the builtin's.
+void T5_Scr_RunReplacement(scriptInstance_t inst, const char *pos, unsigned int selfObj)
+{
+    const unsigned int params = gScrVmPub[inst].outparamcount;
+    gScrVmPub[inst].outparamcount = 0;
+    gScrVmPub[inst].inparamcount += params;
+    ++gScrVarPub[inst].ext_threadcount;
+    const char *varUsagePos = gScrVarPub[inst].varUsagePos;
+    gScrVarPub[inst].varUsagePos = pos + 1;
+    const unsigned int obj = selfObj ? selfObj : gScrVarPub[inst].levelId;
+    AddRefToObject(inst, obj);
+    const unsigned int id = VM_Execute(inst, AllocThread(inst, obj), (char *)pos, params);
+    gScrVarPub[inst].varUsagePos = varUsagePos;
+    if (gScrVarDebugPub[inst])
+        ++gScrVarDebugPub[inst]->extRefCount[id];
+    Scr_FreeThread(id, inst);
+    // the function's return value is on top, one in-param: what a builtin leaves when it returns something
+}
+
 unsigned __int16 __cdecl Scr_ExecThread(scriptInstance_t inst, int handle, unsigned int paramcount)
 {
     unsigned int v3; // eax
@@ -3151,7 +3198,13 @@ void __cdecl Scr_ErrorInternal(scriptInstance_t inst)
     if (!gScrVarPub[inst].evaluate && !gScrCompilePub[inst].script_loading)
     {
 #ifdef KISAK_SP
-        if (gScrVarPub[inst].developer && gScrVmGlob[inst].loading)
+        // An error while the level loads ends the map only in developer mode
+        // (abort_on_error = developer). Script developer mode is also on whenever
+        // logfile is, and logfile is always on here, so without this check any
+        // script slip in a custom map (zombie_nuketown: an FX struct with no
+        // angles) dropped to the menu. Otherwise the error is logged and only
+        // its thread stops, as in the retail game.
+        if (gScrVarPub[inst].developer && gScrVmGlob[inst].loading && gScrVmPub[inst].abort_on_error)
             gScrVmPub[inst].terminal_error = true;
 #endif
         if (gScrVmPub[inst].function_count || gScrVmPub[inst].debugCode)
@@ -5716,7 +5769,10 @@ CallBuiltin:
             }
 #endif
             gScrVmPub[inst].top = localFs.top;
-            ((void (*)(void))gScrCompilePub[inst].func_table[builtinIndex])();
+            if (g_t5PlutoBuiltinReplaced && inst == SCRIPTINSTANCE_SERVER)   // replaceBuiltinFunction
+                T5_Pluto_CallBuiltin((const void *)gScrCompilePub[inst].func_table[builtinIndex]);
+            else
+                ((void (*)(void))gScrCompilePub[inst].func_table[builtinIndex])();
             goto post_builtin;
         case OP_CallBuiltinMethod0:
         case OP_CallBuiltinMethod1:
@@ -5871,7 +5927,10 @@ negWait:
             gFs[inst] = localFs;
             //LOWORD(v63) = entref.client;
             //((void(__cdecl *)(_DWORD, int))gScrCompilePub[inst].func_table[builtinIndex])(*(_DWORD *)&entref.entnum, entref.client);
-            ((void(*)(scr_entref_t))gScrCompilePub[inst].func_table[builtinIndex]) (entref);
+            if (g_t5PlutoBuiltinReplaced && inst == SCRIPTINSTANCE_SERVER)   // replaceBuiltinMethod
+                T5_Pluto_CallBuiltinMethod((const void *)gScrCompilePub[inst].func_table[builtinIndex], entref);
+            else
+                ((void(*)(scr_entref_t))gScrCompilePub[inst].func_table[builtinIndex]) (entref);
 post_builtin:
             localFs.top = gScrVmPub[inst].top;
             localFs.pos = gScrVmPub[inst].function_frame->fs.pos;
@@ -6130,6 +6189,8 @@ thread_call:
             ++gThreadCount[inst];
 
 function_call:
+            if (g_t5PlutoDetours && inst == SCRIPTINSTANCE_SERVER)   // replaceFunc
+                localFs.pos = T5_Pluto_Detour(localFs.pos);
             gScrVmPub[inst].function_frame->fs.localVarCount = localFs.localVarCount;
             localFs.localVarCount = 0;
             ++gScrVmPub[inst].function_count;

@@ -1716,6 +1716,14 @@ void    MissileImpact(gentity_s *ent, trace_t *trace, float *dir, float *endpos)
                 trace->partName,
                 0);
             impactDamageDealt = 1;
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+            // Dead Ops (retail MissileImpact 0x007E7EF0): a rocket-launcher-class projectile that hits a player or an AI
+            // deals its direct damage and stops - no explosion (retail SP eTypes 1 / 0x10 = the port's ET_PLAYER /
+            // ET_ACTOR)
+            if (zombietron->current.enabled && weapDef->weapClass == WEAPCLASS_ROCKETLAUNCHER
+                && (other->s.eType == ET_PLAYER || other->s.eType == ET_ACTOR))
+                return;
+#endif
         }
         if (weapDef->guidedMissileType == MISSILE_GUIDANCE_TVGUIDED)
             G_UnlinkPlayerToRocket(ent);

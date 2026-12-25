@@ -1,4 +1,5 @@
 #include <bgame/bg_unlock_policy.h>
+#include <t5/t5_pluto.h>
 #include "g_checkpoint_sp.h"
 #include "g_zmsaver_sp.h"
 #include <cgame/cg_spawn.h>
@@ -648,8 +649,10 @@ void __cdecl    GScr_LoadScripts(scriptInstance_t inst)
     // post-compile pass. Retail has it in the same relative position.
     GScr_LoadScriptsAndAnimsForEntities(inst);
 #endif
+    T5_Pluto_LoadScripts(inst);   // loose scripts/ (Plutonium layout)
     Scr_PostCompileScripts(inst);
     GScr_PostLoadScripts(inst);
+    T5_Pluto_ScriptsLoaded(inst);
 #ifdef KISAK_SP
     G_CacheCubaScriptFields_SP();
 #ifdef KISAK_NX
@@ -13831,6 +13834,12 @@ void GScr_OpenFile()
     {
         filename = Scr_GetString(0, SCRIPTINSTANCE_SERVER);
         mode = Scr_GetString(1u, SCRIPTINSTANCE_SERVER);
+        if ( strstr(filename, "..") )
+        {
+            Com_Printf(24, "OpenFile failed. Relative paths are not allowed!\n");
+            Scr_AddInt(-1, SCRIPTINSTANCE_SERVER);
+            return;
+        }
         for (filenum = 0; filenum < 1; ++filenum)
         {
             if (!level.openScriptIOFileHandles[filenum])
@@ -20318,6 +20327,9 @@ static void GScr_RecordDebug_SP()
 
 static void GScr_Checkpoint_issaverecentlyloaded_SP(){Scr_AddInt(G_CheckpointRecentlyLoaded_SP()?1:0,SCRIPTINSTANCE_SERVER);}
 SP_STUB_FUNCTION_INT(GScr_SPStubFn_numremoteclients, "numremoteclients", "0x00642850", 0)
+// custom-map builtins of later engines, called as plain functions (see the methods)
+SP_STUB_FUNCTION(GScr_CustomMapStubFn_setscale,               "setscale", "none (custom-map builtin)")
+SP_STUB_FUNCTION(GScr_CustomMapStubFn_forceviewmodelanimation, "forceviewmodelanimation", "none (custom-map builtin)")
     // RETURNS 0: EVIDENCE, not judgement: single-player has no remote clients. The corpus is
     //            written for exactly this -- maps/_utility.gsc:10433 wait_network_frame() is
     //            `if (NumRemoteClients()) { ...snapshot handshake... } else { wait(0.1); }`,
@@ -21141,7 +21153,7 @@ static void __cdecl GScr_SetMissionDvar_SP()
         }
         case DVAR_TYPE_STRING:
         {
-            char *value = Scr_GetString(1, SCRIPTINSTANCE_SERVER);
+            const char *value = Scr_GetString(1, SCRIPTINSTANCE_SERVER);
             if (!I_strcmp(dvarName, "mis_difficulty"))
             {
                 // One digit per level: the best difficulty it was beaten on.
@@ -21156,7 +21168,7 @@ static void __cdecl GScr_SetMissionDvar_SP()
                 Dvar_SetStringByName(dvarName, merged);
                 break;
             }
-            Dvar_SetStringByName(dvarName, value);
+            Dvar_SetStringByName(dvarName, (char *)value);
             break;
         }
         default:
@@ -21428,8 +21440,112 @@ static void __cdecl GScr_ResetAILimit_SP()
 }
 #endif // KISAK_SP
 
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+// Dead Ops Arcade: GetDvarVector(dvar) on the server (retail 0x007F0380; the client's is CScr_GetDvarVector)
+static void __cdecl GScr_GetDvarVector()
+{
+    const dvar_s *dvar = Scr_GetType(0, SCRIPTINSTANCE_SERVER) == 6
+                             ? Dvar_FindVar(Scr_GetInt(0, SCRIPTINSTANCE_SERVER))
+                             : Dvar_FindVar(Scr_GetString(0, SCRIPTINSTANCE_SERVER));
+    if (!dvar)
+    {
+        Scr_Error("Invalid Dvar passed into GetDvarVec", 0);
+        return;
+    }
+    if (dvar->type != DVAR_TYPE_FLOAT_3)
+        Scr_Error("dvar is not a vector in but GetDvarVec has been called on it", 0);
+    Scr_AddVector(const_cast<float *>(dvar->current.vector), SCRIPTINSTANCE_SERVER);
+}
+
+// Dead Ops Arcade: Fire(entity, attacker) (retail 0x00472990) - the entity fires the weapon SetWeapon gave it, from its
+// origin along its angles, as the attacker (the double-shot pickup's orb fires with the player)
+static void __cdecl GScr_Fire()
+{
+    gentity_s *ent = Scr_GetEntity(0);
+    gentity_s *attacker = Scr_GetEntity(1);
+    const unsigned int weapon = ent->s.weapon;
+    weaponParms wp;
+    Weapon_SetWeaponParamsWeapon(&wp, weapon);
+    AngleVectors(ent->r.currentAngles, wp.forward, nullptr, nullptr);
+    for (int axis = 0; axis != 3; ++axis)
+    {
+        wp.muzzleTrace[axis] = ent->r.currentOrigin[axis];
+        wp.right[axis] = wp.up[axis] = 0.0f;
+    }
+    float targetOffset[3] = { 0.0f, 0.0f, 0.0f };
+    if (wp.weapDef->weapType == WEAPTYPE_GRENADE || wp.weapDef->weapType == WEAPTYPE_MINE)
+        Scr_Error("Fire() does not work with grenade-type weapons.\n", 0);
+    const float spread = wp.weapDef->weapClass == WEAPCLASS_SPREAD ? wp.weapDef->fHipSpreadStandMin : 0.0f;
+    switch (wp.weapDef->weapType)
+    {
+    case WEAPTYPE_BULLET:
+        Bullet_Fire(attacker, spread, &wp, ent, level.time);
+        break;
+    case WEAPTYPE_GAS:
+        Weapon_Flamethrower_Fire(ent, &wp);
+        break;
+    case WEAPTYPE_PROJECTILE:
+        switch (wp.weapDef->weapClass)
+        {
+        case WEAPCLASS_GRENADE:
+            Weapon_GrenadeLauncher_Fire(attacker, weapon, 0, &wp);
+            break;
+        case WEAPCLASS_PISTOL:
+        case WEAPCLASS_ROCKETLAUNCHER:
+        case WEAPCLASS_TURRET:
+            Weapon_RocketLauncher_Fire(attacker, weapon, 0.0f, &wp, vec3_origin, nullptr, targetOffset);
+            break;
+        default:
+            Scr_Error("Fire(): Unhandled projectile weapClass.\n", 0);
+            break;
+        }
+        break;
+    default:
+        Scr_Error(va("Fire(): Unhandled weapType \"%s\".\n", BG_GetWeaponTypeName(wp.weapDef->weapType)), 0);
+        break;
+    }
+    G_AddEvent(ent, EV_FIRE_WEAPON, 0);
+}
+
+// Dead Ops Arcade loads maps/_createcam.gsc (a developer camera tool), which calls the engine's camera-curve system -
+// not in the port yet (retail getcurve 0x007F8030, buildcurve 0x007F80E0, startcurve 0x007F7F50, addnodetocurve
+// 0x007F8070, freecurve 0x007F8050, drawcurve 0x007F7F90, setcurvenotifyent 0x007F7EC0). Stubs until it is decompiled:
+// they let the scripts compile; getcurve gives curve 0
+static void __cdecl GScr_CurveStub() {}
+static void __cdecl GScr_GetCurveStub()
+{
+    Scr_AddInt(0, SCRIPTINSTANCE_SERVER);
+}
+
+// Dead Ops Arcade: SetWeapon(entity, weaponName) (retail 0x0052CD10) - the weapon a pickup model shows
+static void __cdecl GScr_SetWeapon()
+{
+    gentity_s *ent = Scr_GetEntity(0);
+    const char *weaponName = Scr_GetString(1, SCRIPTINSTANCE_SERVER);
+    const int weaponIndex = G_GetWeaponIndexForName(const_cast<char *>(weaponName));
+    if (!weaponIndex)
+    {
+        Scr_Error(SCRIPTINSTANCE_SERVER, va("SetWeapon called with unknown weapon name %s\n", weaponName), false);
+        return;
+    }
+    ent->s.weapon = (unsigned char)weaponIndex;
+}
+#endif
+
 BuiltinFunctionDef functions[] =
 {
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+  { "setweapon", GScr_SetWeapon, 0 },
+  { "getdvarvector", GScr_GetDvarVector, 0 },
+  { "fire", GScr_Fire, 0 },
+  { "getcurve", GScr_GetCurveStub, 0 },
+  { "buildcurve", GScr_CurveStub, 0 },
+  { "startcurve", GScr_CurveStub, 0 },
+  { "addnodetocurve", GScr_CurveStub, 0 },
+  { "freecurve", GScr_CurveStub, 0 },
+  { "drawcurve", GScr_CurveStub, 0 },
+  { "setcurvenotifyent", GScr_CurveStub, 0 },
+#endif
   { "createprintchannel", GScr_CreatePrintChannel, 1 },
   { "setprintchannel", GScr_printChannelSet, 1 },
   { "print", print_0, 1 },
@@ -21755,12 +21871,12 @@ BuiltinFunctionDef functions[] =
   { "setvotetime", GScr_SetVoteTime, 0 },
   { "setvoteyescount", GScr_SetVoteYesCount, 0 },
   { "setvotenocount", GScr_SetVoteNoCount, 0 },
-  { "openfile", GScr_OpenFile, 1 },
-  { "closefile", GScr_CloseFile, 1 },
-  { "fprintln", GScr_FPrintln, 1 },
-  { "fprintfields", GScr_FPrintFields, 1 },
-  { "freadln", GScr_FReadLn, 1 },
-  { "fgetarg", GScr_FGetArg, 1 },
+  { "openfile", GScr_OpenFile, 0 },
+  { "closefile", GScr_CloseFile, 0 },
+  { "fprintln", GScr_FPrintln, 0 },
+  { "fprintfields", GScr_FPrintFields, 0 },
+  { "freadln", GScr_FReadLn, 0 },
+  { "fgetarg", GScr_FGetArg, 0 },
   { "execdevgui", GScr_ExecDevgui, 1 },
   { "reportmtu", FUNCTION_NULLSUB, 0 },
   { "pcserverupdateplaylist", GScr_PCServerUpdatePlaylist, 0 },
@@ -21915,6 +22031,8 @@ BuiltinFunctionDef functions[] =
   { "isgodmode", GScr_IsGodMode_SP, 0 },
   { "issaverecentlyloaded", GScr_Checkpoint_issaverecentlyloaded_SP, 0 },
   { "numremoteclients", GScr_SPStubFn_numremoteclients, 0 },                        // TODO(SP-STUB) SP 0x00642850
+  { "setscale", GScr_CustomMapStubFn_setscale, 0 },                                        // custom maps
+  { "forceviewmodelanimation", GScr_CustomMapStubFn_forceviewmodelanimation, 0 },          // custom maps
   { "visionsetlaststand", GScr_VisionSetLastStand_SP, 0 },
   { "anglelerp", GScr_AngleLerp_SP, 0 },
   { "absangleclamp360", GScr_AbsAngleClamp360_SP, 0 },
@@ -22028,6 +22146,8 @@ void (__cdecl *__cdecl Scr_GetFunction(const char **pName, int *type))()
             return functions[i].actionFunc;
         }
     }
+    if (void (*pluto)() = T5_Pluto_GetFunction(*pName))   // getFunction, replaceFunc, ...
+        return pluto;
     return 0;
 }
 
@@ -23288,6 +23408,8 @@ void (__cdecl *__cdecl Scr_GetMethod(const char **pName, int *type))(scr_entref_
         return method;
 
     method = BuiltIn_GetMethod(pName, type);
+    if (!method)
+        method = T5_Pluto_ApiMethod(*pName);   // Plutonium's methods (getField, notifyOnPlayerCommand...)
 
     return method;
 }
@@ -24088,6 +24210,16 @@ void __cdecl GScr_AnimScripted_SP(scr_entref_t entref)
         || Scr_GetNumParam(SCRIPTINSTANCE_SERVER) < 4)
         Scr_Error(SCRIPTINSTANCE_SERVER,
             "Incorrect number of parameters for animscripted command", false);
+    GScr_StartScriptedAnim_SP(entref, true, false);
+}
+
+void __cdecl GScr_AnimRelative_SP(scr_entref_t entref)
+{
+    if (Scr_GetNumParam(SCRIPTINSTANCE_SERVER) > 8)
+        Scr_Error(SCRIPTINSTANCE_SERVER, "too many parameters", false);
+    if (Scr_GetNumParam(SCRIPTINSTANCE_SERVER) < 4)
+        Scr_Error(SCRIPTINSTANCE_SERVER,
+            "Incorrect number of parameters for animrelative command", false);
     GScr_StartScriptedAnim_SP(entref, true, false);
 }
 
@@ -25012,6 +25144,10 @@ static void GScr_SetDoubleVision_SP(scr_entref_t entref)
                             va("%c %i %f", '4', duration, (double)amount));
 }
 SP_STUB_METHOD(GScr_SPStubMeth_setshadowhint,         "setshadowhint", "0x007f4c40")
+// builtins of later engines that custom Zombies maps call (Battery: setscale,
+// 3D Cinema Survival: forceviewmodelanimation). Not in retail BO1; no-ops so the map loads.
+SP_STUB_METHOD(GScr_CustomMapStub_setscale,                   "setscale", "none (custom-map builtin)")
+SP_STUB_METHOD(GScr_CustomMapStub_forceviewmodelanimation,    "forceviewmodelanimation", "none (custom-map builtin)")
     // TODO(SP-STUB) 1 GSC ref(s), e.g. maps/_vehicle:4286 -- self.mgturret[ 0 ] setshadowhint( "never" );
 static void GScr_SetVehicleAttachments_SP(scr_entref_t entref)
 {
@@ -25664,6 +25800,7 @@ BuiltinMethodDef methods_3[] =
   { "playersetgroundreferenceent", GScr_SPMethod_playersetgroundreferenceent, 0 },  // IMPLEMENTED from SP methods_3 entry 23, handler 0x007f27c0
   { "itemweaponsetoptions", GScr_ItemWeaponSetOptions_SP, 0 },
   { "animscripted", GScr_AnimScripted_SP, 0 },                                      // IMPLEMENTED (script_model path) from SP 0x00808690
+  { "animrelative", GScr_AnimRelative_SP, 0 },                                      // SP entity/actor scripted animation relative to origin/angles
   { "animscriptedskiprestart", GScr_AnimScriptedSkipRestart_SP, 0 },
   { "stopanimscripted", GScr_StopAnimScripted_SP, 0 },                              // IMPLEMENTED from SP 0x004ce100
   { "playerlinktoabsolute", GScr_PlayerLinkToAbsolute_SP, 0 },                      // IMPLEMENTED from SP 0x007f2f80
@@ -25709,6 +25846,8 @@ BuiltinMethodDef methods_3[] =
   { "setdoublevision", GScr_SetDoubleVision_SP, 0 },
   { "toggleik", GScr_ToggleIK_SP, 0 },
   { "setshadowhint", GScr_SPStubMeth_setshadowhint, 0 },                            // TODO(SP-STUB) SP 0x007f4c40
+  { "setscale", GScr_CustomMapStub_setscale, 0 },                                          // custom maps
+  { "forceviewmodelanimation", GScr_CustomMapStub_forceviewmodelanimation, 0 },            // custom maps
   { "setvehicleattachments", GScr_SetVehicleAttachments_SP, 0 },
   { "transmittargetname", GScr_TransmitTargetName_SP, 0 },
   { "setthreatbiasgroup", GScr_SetThreatBiasGroup_SP, 0 },                // IMPLEMENTED from SP 0x008195A0

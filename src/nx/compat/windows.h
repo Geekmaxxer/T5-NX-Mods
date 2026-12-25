@@ -366,6 +366,7 @@ BOOL   GetExitCodeThread(HANDLE thread, LPDWORD exitCode);
 #define THREAD_PRIORITY_HIGHEST      2
 #define THREAD_PRIORITY_TIME_CRITICAL 15
 BOOL      SetThreadPriority(HANDLE thread, int priority);
+BOOL      NX_SetThreadHorizonPriority(HANDLE thread, unsigned int prio);
 int       GetThreadPriority(HANDLE thread);
 DWORD_PTR SetThreadAffinityMask(HANDLE thread, DWORD_PTR mask);
 DWORD     SetThreadIdealProcessor(HANDLE thread, DWORD processor);

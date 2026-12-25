@@ -65,7 +65,8 @@ constexpr unsigned MAX_PACKETLEN=1264;
 struct netadr_t {int type=NA_LOOPBACK;unsigned char ip[4]{};unsigned short port=0,pad=0;int addrHandleIndex=0;};
 struct msg_t {unsigned char *data;int maxsize,cursize=0;netsrc_t targetLocalNetID=NS_PACKET;};
 struct loopmsg_t {unsigned char data[1264];int datalen,port;};
-struct loopback_t {loopmsg_t msgs[16]{};volatile unsigned get=0,send=0;};
+constexpr unsigned LOOPBACK_PACKETS=128; // as in net_chan_mp.h
+struct loopback_t {loopmsg_t msgs[LOOPBACK_PACKETS]{};volatile unsigned get=0,send=0;};
 loopback_t loopbacks[NS_PACKET];
 unsigned _InterlockedExchangeAdd(volatile unsigned *p,unsigned n){const unsigned before=*p;*p=before+n;return before;}
 '''
@@ -192,10 +193,10 @@ static void queue_tests(){
     assert(!NET_GetLoopPacket_Real(NS_PACKET,&from,&msg));
     for(int i=0;i<MAX_LOCAL_CLIENTS;++i){
         to.port=i;
-        for(unsigned char n=0;n<20;++n) NET_SendLoopPacket(NS_SERVER,1,&n,to);
+        for(unsigned n8=0;n8<LOOPBACK_PACKETS+4;++n8){unsigned char n=n8; NET_SendLoopPacket(NS_SERVER,1,&n,to);}
     }
     for(int i=0;i<MAX_LOCAL_CLIENTS;++i){
-        for(int n=4;n<20;++n){
+        for(int n=4;n<int(LOOPBACK_PACKETS)+4;++n){
             assert(NET_GetLoopPacket_Real(static_cast<netsrc_t>(i),&from,&msg));assert(buffer[0]==n);
         }
         assert(!NET_GetLoopPacket_Real(static_cast<netsrc_t>(i),&from,&msg));

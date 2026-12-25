@@ -98,6 +98,10 @@ void __cdecl GatherIncidentEnergyInSpaceForLightFromDir(
 #endif
 }
 
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
+
 void __cdecl AddLightGridLightingForDir(float (*lightingForDir)[3], GfxDecodedLightGridColors *colors)
 {
 #ifdef __aarch64__

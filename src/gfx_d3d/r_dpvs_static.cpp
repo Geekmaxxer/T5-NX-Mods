@@ -32,37 +32,28 @@ char __cdecl TestOccluders(const float (*bounds)[3], int numOccluders, float (*p
     const float *bmax = bounds[1];
 
 #if defined(__aarch64__) && !defined(_MSC_VER)
-    const float32x4_t vminx = vdupq_n_f32(bmin[0]);
-    const float32x4_t vminy = vdupq_n_f32(bmin[1]);
-    const float32x4_t vminz = vdupq_n_f32(bmin[2]);
-    const float32x4_t vmaxx = vdupq_n_f32(bmax[0]);
-    const float32x4_t vmaxy = vdupq_n_f32(bmax[1]);
-    const float32x4_t vmaxz = vdupq_n_f32(bmax[2]);
+    const float32x4_t vmin = { bmin[0], bmin[1], bmin[2], 0.0f };
+    const float32x4_t vmax = { bmax[0], bmax[1], bmax[2], 0.0f };
     const float32x4_t vzero = vdupq_n_f32(0.0f);
-    for ( int i = 0; i < numOccluders; ++i, plane += 5 )
+    for ( int i = 0; i < numOccluders; ++i )
     {
-        // Evaluate planes 0..3 simultaneously via 4-plane SoA transpose (zero horizontal adds)
-        const float32x4_t p0 = vld1q_f32(plane[0]);
-        const float32x4_t p1 = vld1q_f32(plane[1]);
-        const float32x4_t p2 = vld1q_f32(plane[2]);
-        const float32x4_t p3 = vld1q_f32(plane[3]);
-        const float32x4_t t0 = vzip1q_f32(p0, p2);
-        const float32x4_t t1 = vzip2q_f32(p0, p2);
-        const float32x4_t t2 = vzip1q_f32(p1, p3);
-        const float32x4_t t3 = vzip2q_f32(p1, p3);
-        const float32x4_t nx = vzip1q_f32(t0, t2);
-        const float32x4_t ny = vzip2q_f32(t0, t2);
-        const float32x4_t nz = vzip1q_f32(t1, t3);
-        const float32x4_t nd = vzip2q_f32(t1, t3);
-        float32x4_t dist = vmaxq_f32(vmulq_f32(nx, vminx), vmulq_f32(nx, vmaxx));
-        dist = vaddq_f32(dist, vmaxq_f32(vmulq_f32(ny, vminy), vmulq_f32(ny, vmaxy)));
-        dist = vaddq_f32(dist, vmaxq_f32(vmulq_f32(nz, vminz), vmulq_f32(nz, vmaxz)));
-        dist = vsubq_f32(dist, nd);
-        if ( vminvq_u32(vcltq_f32(dist, vzero)) != 0 )
+        bool occluded = true;
+        for ( int pIdx = 0; pIdx < 5; ++pIdx )
         {
-            if ( R_DpvsEvalPlaneMax(plane[4], bmin, bmax) < 0.0f )
-                return 1;
+            const float32x4_t p = vld1q_f32(plane[pIdx]);
+            const uint32x4_t gt0 = vcgtq_f32(p, vzero);
+            const float32x4_t corner = vbslq_f32(gt0, vmax, vmin);
+            const float32x4_t prod = vmulq_f32(p, corner);
+            // lane 3 of corner is 0.0f, so vaddvq_f32(prod) == dot(p.xyz, corner.xyz)
+            if ( !(vaddvq_f32(prod) - vgetq_lane_f32(p, 3) < 0.0f) )
+            {
+                occluded = false;
+                break;
+            }
         }
+        plane += 5;
+        if ( occluded )
+            return 1;
     }
 #else
     for ( int i = 0; i < numOccluders; ++i )
@@ -248,9 +239,34 @@ int __cdecl R_AddCellStaticSurfacesInFrustum(DpvsStaticCellCmd *dpvsCell)
     else
     {
         occluderPlanes = planebuf;
-        if (dpvsGlob.numOccluders > 0)
-            memcpy(occluderPlanes, dpvsGlob.occluderPlanes, (size_t)dpvsGlob.numOccluders * 5 * sizeof(float[4]));
+        for (j = 0; j < 5 * dpvsGlob.numOccluders; ++j)
+        {
+            float *v3 = occluderPlanes[j];
+            float *v4 = dpvsGlob.occluderPlanes[j];
+            v3[0] = v4[0];
+            v3[1] = v4[1];
+            v3[2] = v4[2];
+            v3[3] = v4[3];
+        }
         v19 = R_AddAabbTreeSurfacesInFrustum_r(tree, &out, 1, dpvsGlob.numOccluders, occluderPlanes);
+    }
+    if ( sm_enable->current.enabled )
+    {
+        v16 = g_worldDpvs->staticSurfaceCount >> 5;
+        for (k = 0; k < v16; ++k)
+        {
+            bits = g_surfaceVisData[k];
+            if (bits)
+                R_CalcSurfaceNoDynamicShadow(bits, &g_worldDpvs->surfaces[32 * k], &g_worldDpvs->surfaceMaterials[32 * k]);
+        }
+        v14 = g_worldDpvs->staticSurfaceCount % 0x20;
+        if (v14)
+        {
+            v5 = g_worldDpvs->staticSurfaceCount >> 5;
+            v2 = g_surfaceVisData[v5] & (-1 << (32 - v14));
+            if (v2)
+                R_CalcSurfaceNoDynamicShadow(v2, &g_worldDpvs->surfaces[32 * v5], &g_worldDpvs->surfaceMaterials[32 * v5]);
+        }
     }
     return v19;
 }
@@ -437,49 +453,27 @@ int __cdecl R_AddAabbTreeSurfacesInFrustum_r(
     return finalTreeDepth;
 }
 
-// R_DpvsPlaneMinSignedDistToBox is now inline in r_dpvs_static.h
+double __cdecl R_DpvsPlaneMinSignedDistToBox(const DpvsPlane *plane, const float *minmax)
+{
+    return (float)((float)(*(const float *)((char *)minmax - plane->side[2] + 28) * plane->coeffs[2])
+                             + (float)((float)(*(const float *)((char *)minmax - plane->side[1] + 20) * plane->coeffs[1])
+                                             + (float)((float)(*(const float *)((char *)minmax - plane->side[0] + 12) * plane->coeffs[0])
+                                                             + plane->coeffs[3])));
+}
 
 int __cdecl R_CullBoxLeaf(const float *minmax, DpvsClipPlanes *planes)
 {
-    const unsigned int count = planes->count;
-    const DpvsPlane *p = planes->planes;
-    unsigned int planeIndex = 0;
-#if defined(__aarch64__) && !defined(_MSC_VER)
-    if ( count >= 4 )
+    DpvsClipPlanes *plane; // [esp+8h] [ebp-8h]
+    unsigned int planeIndex; // [esp+Ch] [ebp-4h]
+
+    planeIndex = 0;
+    plane = planes;
+    while ( planeIndex < planes->count )
     {
-        const float32x4_t vminx = vdupq_n_f32(minmax[0]);
-        const float32x4_t vminy = vdupq_n_f32(minmax[1]);
-        const float32x4_t vminz = vdupq_n_f32(minmax[2]);
-        const float32x4_t vmaxx = vdupq_n_f32(minmax[3]);
-        const float32x4_t vmaxy = vdupq_n_f32(minmax[4]);
-        const float32x4_t vmaxz = vdupq_n_f32(minmax[5]);
-        const float32x4_t vzero = vdupq_n_f32(0.0f);
-        for ( ; planeIndex + 4 <= count; planeIndex += 4, p += 4 )
-        {
-            const float32x4_t p0 = vld1q_f32(p[0].coeffs);
-            const float32x4_t p1 = vld1q_f32(p[1].coeffs);
-            const float32x4_t p2 = vld1q_f32(p[2].coeffs);
-            const float32x4_t p3 = vld1q_f32(p[3].coeffs);
-            const float32x4_t t0 = vzip1q_f32(p0, p2);
-            const float32x4_t t1 = vzip2q_f32(p0, p2);
-            const float32x4_t t2 = vzip1q_f32(p1, p3);
-            const float32x4_t t3 = vzip2q_f32(p1, p3);
-            const float32x4_t nx = vzip1q_f32(t0, t2);
-            const float32x4_t ny = vzip2q_f32(t0, t2);
-            const float32x4_t nz = vzip1q_f32(t1, t3);
-            const float32x4_t nd = vzip2q_f32(t1, t3);
-            float32x4_t dist = vaddq_f32(nd, vmaxq_f32(vmulq_f32(nx, vminx), vmulq_f32(nx, vmaxx)));
-            dist = vaddq_f32(dist, vmaxq_f32(vmulq_f32(ny, vminy), vmulq_f32(ny, vmaxy)));
-            dist = vaddq_f32(dist, vmaxq_f32(vmulq_f32(nz, vminz), vmulq_f32(nz, vmaxz)));
-            if ( vmaxvq_u32(vcleq_f32(dist, vzero)) != 0 )
-                return 1;
-        }
-    }
-#endif
-    for ( ; planeIndex < count; ++planeIndex, ++p )
-    {
-        if ( R_DpvsPlaneMaxSignedDistToBox(p, minmax) <= 0.0f )
+        if ( R_DpvsPlaneMaxSignedDistToBox(plane->planes, minmax) <= 0.0 )
             return 1;
+        ++planeIndex;
+        plane = (DpvsClipPlanes *)((char *)plane + 20);
     }
     return 0;
 }

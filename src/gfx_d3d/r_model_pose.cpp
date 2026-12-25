@@ -2,11 +2,6 @@
 #if defined(__aarch64__) && !defined(_MSC_VER)
 #include <arm_neon.h>
 #endif
-#ifdef KISAK_NX
-extern "C" {
-#include <switch/kernel/svc.h>
-}
-#endif
 #include <xanim/xmodel.h>
 #include <xanim/dobj_utils.h>
 #include "r_dvars.h"
@@ -66,38 +61,10 @@ DObjAnimMat * R_UpdateSceneEntBounds(
         *pLocalSceneEnt = 0;
         if (waitForCullState)
         {
-            unsigned int spins = 0;
             do
             {
-                state = __atomic_load_n(&sceneEnt->cull.state, __ATOMIC_ACQUIRE);
+                state = sceneEnt->cull.state;
                 iassert(state >= CULL_STATE_BOUNDED_PENDING);
-                if (state == CULL_STATE_BOUNDED_PENDING)
-                {
-#ifdef KISAK_NX
-                    if (spins < 16u)
-                    {
-                        ++spins;
-                        __asm__ __volatile__("yield" ::: "memory");
-                    }
-                    else if (spins < 32u)
-                    {
-                        ++spins;
-                        svcSleepThread(YieldType_WithCoreMigration);
-                    }
-                    else if (spins < 48u)
-                    {
-                        ++spins;
-                        svcSleepThread(YieldType_ToAnyThread);
-                    }
-                    else
-                    {
-                        svcSleepThread(50000ll);
-                    }
-#elif defined(__aarch64__)
-                    ++spins;
-                    __asm__ __volatile__("yield" ::: "memory");
-#endif
-                }
             } while (state == CULL_STATE_BOUNDED_PENDING);
 
             if (state == CULL_STATE_DONE)
@@ -190,10 +157,6 @@ DObjAnimMat * R_UpdateSceneEntBounds(
                 // New in this version: use g_worldMaxs/g_worldMins instead of hardcoded 131072
                 minWorld = g_worldMaxs;
                 maxWorld = g_worldMins;
-#if defined(__aarch64__) && !defined(_MSC_VER)
-                float32x4_t vMinWorld = vld1q_f32(minWorld.v);
-                float32x4_t vMaxWorld = vld1q_f32(maxWorld.v);
-#endif
 
                 DObjGetBoneInfo(obj, boneInfoArray);
                 boneCount = DObjNumBones(obj);
@@ -231,8 +194,8 @@ DObjAnimMat * R_UpdateSceneEntBounds(
                         const float32x4_t t2b = vmulq_n_f32(ax2, v47);
                         const float32x4_t bMin = vaddq_f32(vaddq_f32(vminq_f32(t0a, t0b), vminq_f32(t1a, t1b)), vaddq_f32(vminq_f32(t2a, t2b), org));
                         const float32x4_t bMax = vaddq_f32(vaddq_f32(vmaxq_f32(t0a, t0b), vmaxq_f32(t1a, t1b)), vaddq_f32(vmaxq_f32(t2a, t2b), org));
-                        vMinWorld = vminq_f32(vMinWorld, bMin);
-                        vMaxWorld = vmaxq_f32(vMaxWorld, bMax);
+                        vst1q_f32(minWorld.v, vminq_f32(vld1q_f32(minWorld.v), bMin));
+                        vst1q_f32(maxWorld.v, vmaxq_f32(vld1q_f32(maxWorld.v), bMax));
 #else
                         for (int k = 0; k < 3; ++k)
                         {
@@ -249,10 +212,6 @@ DObjAnimMat * R_UpdateSceneEntBounds(
                     ++boneIndex;
                     animPartBit = (animPartBit << 31) | (animPartBit >> 1);
                 }
-#if defined(__aarch64__) && !defined(_MSC_VER)
-                vst1q_f32(minWorld.v, vMinWorld);
-                vst1q_f32(maxWorld.v, vMaxWorld);
-#endif
 
                 mins = localSceneEnt->cull.mins;
                 mins[0] = minWorld.v[0];
@@ -276,7 +235,7 @@ DObjAnimMat * R_UpdateSceneEntBounds(
                 if ((radiusLo * radiusLo) > radiusSqActual || radiusSqActual > (radiusHi * radiusHi))
                     localSceneEnt->obj->radius = sqrtf(radiusSqActual);
 
-                __atomic_store_n(&localSceneEnt->cull.state, CULL_STATE_BOUNDED, __ATOMIC_RELEASE);
+                localSceneEnt->cull.state = CULL_STATE_BOUNDED;
                 return boneMatrix;
             }
             else
@@ -324,7 +283,7 @@ void __cdecl R_SetNoDraw(GfxSceneEntity *sceneEnt)
     {
         __debugbreak();
     }
-    __atomic_store_n(&sceneEnt->cull.state, 4, __ATOMIC_RELEASE);
+    sceneEnt->cull.state = 4;
 }
 
 void __cdecl R_UpdateGfxEntityBoundsCmd(GfxSceneEntity **data)

@@ -410,18 +410,14 @@ void __cdecl RB_EndSceneRendering(GfxCmdBufContext context, const GfxCmdBufInput
     PROF_SCOPED("RB_EndSceneRendering()");
 
     R_HW_InsertFence(&backEndData->endFence);
-    if ( !developer->current.integer )
-    {
-        if (&gfxCmdBufState != context.state)
-            memcpy(&gfxCmdBufState, context.state, sizeof(GfxCmdBufState));
-        return;
-    }
     R_InitCmdBufSourceState(context.source, input, 0);
     R_InitLocalCmdBufState(context.state);
     R_SetRenderTargetSize(&gfxCmdBufSourceState, viewInfo->sceneComposition.mainSceneMSAA);
     R_BeginView(&gfxCmdBufSourceState, &viewInfo->sceneDef, &viewInfo->cullViewInfo.viewParms);
     R_SetViewportStruct(&gfxCmdBufSourceState, &viewInfo->cullViewInfo.sceneViewport);
     R_SetRenderTarget(gfxCmdBufContext, viewInfo->sceneComposition.mainSceneMSAA);
+    if ( developer->current.integer )
+    {
     R_Set3D(&gfxCmdBufSourceState);
 #ifndef NDEBUG
     if ( gfxCmdBufSourceState.viewMode != VIEW_MODE_3D
@@ -438,6 +434,7 @@ void __cdecl RB_EndSceneRendering(GfxCmdBufContext context, const GfxCmdBufInput
 #endif
     RB_DrawDebug(&gfxCmdBufSourceState.viewParms);
     RB_ShowCollision(&gfxCmdBufSourceState.viewParms);
+    }
     if (&gfxCmdBufState != context.state)
         memcpy(&gfxCmdBufState, context.state, sizeof(GfxCmdBufState));
 }

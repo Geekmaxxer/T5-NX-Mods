@@ -94,6 +94,7 @@ bool G_CheckpointCaptureClient_SP(std::vector<std::uint8_t>& bytes,CheckpointCli
         saved->landChange = cg.landChange;
         saved->weapon=cl->cgameUserCmdWeapon;saved->offhand=cl->cgameUserCmdOffHandIndex;saved->camera=cg.cameraData;
         for(int i=0;i<3;++i){saved->viewangles[i]=cl->viewangles[i];saved->viewOrg[i]=cg.refdef.vieworg[i];saved->movieOrigin[i]=cg.movieCameraOrigin[i];saved->movieAngles[i]=cg.movieCameraAngles[i];saved->movieVelocity[i]=cg.movieCameraVelocity[i];}
+        CL_CheckViewAngles(saved->viewangles,nullptr,&level.clients[0].ps);
         for(int i=0;i<VISIONSETMODECOUNT;++i){saved->vision[0][i]=cg.visionSetFrom[i];saved->vision[1][i]=cg.visionSetTo[i];saved->vision[2][i]=cg.visionSetCurrent[i];saved->blend[i]=cg.visionSetLerpData[i];}
         const char* names[]={cg.visionNameNaked,cg.visionNameNight,cg.visionNameFlare,cg.visionNameInfrared,cg.visionNameTvguided,cg.visionNameExtraCam,cg.visionNameLastStand,cg.visionNameDeath,cg.visionNameLowHealth,cg.visionNameUnderwater};
         for(int i=0;i<10;++i)std::memcpy(saved->names[i],names[i],64);
@@ -216,8 +217,13 @@ bool G_CheckpointApplyClient_SP(const std::vector<std::uint8_t>& bytes,std::stri
         for(int i=0;i<VISIONSETMODECOUNT;++i){cg.visionSetFrom[i]=saved.vision[0][i];cg.visionSetTo[i]=saved.vision[1][i];cg.visionSetCurrent[i]=saved.vision[2][i];cg.visionSetLerpData[i]=saved.blend[i];}
         char* names[]={cg.visionNameNaked,cg.visionNameNight,cg.visionNameFlare,cg.visionNameInfrared,cg.visionNameTvguided,cg.visionNameExtraCam,cg.visionNameLastStand,cg.visionNameDeath,cg.visionNameLowHealth,cg.visionNameUnderwater};for(int i=0;i<10;++i)std::memcpy(names[i],saved.names[i],64);
         for(int i=0;i<3;++i){cl.viewangles[i]=saved.viewangles[i];cg.refdef.vieworg[i]=saved.viewOrg[i];cg.movieCameraOrigin[i]=saved.movieOrigin[i];cg.movieCameraAngles[i]=saved.movieAngles[i];cg.movieCameraVelocity[i]=saved.movieVelocity[i];}
+        CL_CheckViewAngles(cl.viewangles,nullptr,&level.clients[0].ps);
         cl.stance=saved.stance;cl.stancePosition=saved.stancePosition;cl.stanceTime=saved.stanceTime;cl.cgameUserCmdWeapon=saved.weapon;cl.cgameUserCmdOffHandIndex=saved.offhand;cl.savedUserCmdValid=false;
         cl.serverTime=cl.oldServerTime=cl.oldFrameServerTime=cl.oldSnapServerTime=static_cast<int>(level.time);cl.serverTimeDelta=cl.serverTime-cls.realtime;cl.snap.serverTime=static_cast<int>(level.time);cl.snap.ps=level.clients[0].ps;cl.snap.valid=true;cl.extrapolatedSnapshot=cl.newSnapshots=0;for(auto& snap:cl.snapshots)snap.valid=false;
+        // with every snapshot gone, a delta request against the last one made the server send deltas the
+        // client threw away ("Delta from invalid frame"): the view stayed black and vehicles (river's boats) were
+        // never put back in step. Ask for full snapshots until one arrives.
+        { extern int g_checkpointForceNoDelta; g_checkpointForceNoDelta = 1; }
         CG_GetLocalClientStaticGlobals(0)->processedSnapshotNum=cl.snap.messageNum;cg.latestSnapshotNum=cl.snap.messageNum;cg.latestSnapshotTime=level.time;cg.mapRestart=1;
         bgs=&cg.bgs;
         for(auto& row:stage->models){auto* cent=CG_GetEntity(0,row.slot);if(row.slot<1024){*cent=row.row.cent;cent->clientFlags&=~2u;}

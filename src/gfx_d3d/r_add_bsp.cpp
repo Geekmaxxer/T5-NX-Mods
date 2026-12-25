@@ -184,46 +184,18 @@ void __cdecl R_AddAllBspDrawSurfacesRangeCamera(
     unsigned int allVisibleLightTypesMask = 0;
     for ( int li = 0; li < visibleLightCount; ++li )
         allVisibleLightTypesMask |= (visibleLights[li].type == 3) ? 1u : 2u;
-    const bool calcNoDynShadow = sm_enable->current.enabled;
-    const float sunDir0 = dpvsGlob.sunShadow.viewDir[0];
-    const float sunDir1 = dpvsGlob.sunShadow.viewDir[1];
-    const float sunDir2 = dpvsGlob.sunShadow.viewDir[2];
-    const int sunIdx0 = sunDir0 < 0.0f;
-    const int sunIdx1 = sunDir1 < 0.0f;
-    const int sunIdx2 = sunDir2 < 0.0f;
-    const float sunCutoff = dpvsGlob.sunShadow.viewDirDist + dpvsGlob.sunShadow.sunShadowDrawDist;
-    const GfxSurface *worldSurfaces = rgp.world->dpvs.surfaces;
     const unsigned char *lodVals = &s_lodVals[rgp.world->surfaceCount * R_WorldLod_RenderView(localClientNum)];
     for ( sortedSurfIndex = beginSurface; sortedSurfIndex < endSurface; ++sortedSurfIndex )
     {
-        if ( !surfaceVisData[sortedSurfIndex] )
+        if ( surfaceVisData[sortedSurfIndex]
+            && (!debugFastSunShadow || (surfaceCastsSunShadow[sortedSurfIndex >> 5] & (1 << (sortedSurfIndex & 0x1F))) != 0) )
         {
-            while ( sortedSurfIndex + 8 <= endSurface && (((uintptr_t)&surfaceVisData[sortedSurfIndex]) & 7u) == 0 )
-            {
-                uint64_t visWord;
-                memcpy(&visWord, &surfaceVisData[sortedSurfIndex], sizeof(visWord));
-                if ( visWord != 0 )
-                    break;
-                sortedSurfIndex += 8;
-            }
-            if ( sortedSurfIndex >= endSurface || !surfaceVisData[sortedSurfIndex] )
-                continue;
-        }
-        if ( (!debugFastSunShadow || (surfaceCastsSunShadow[sortedSurfIndex >> 5] & (1 << (sortedSurfIndex & 0x1F))) != 0) )
-        {
-            surface = &worldSurfaces[sortedSurfIndex];
-            surfaceFlags = surface->flags;
+            surfaceFlags = GetSurfaceFlags(sortedSurfIndex);
             if ( (surfaceFlags & 8) == 0 )
             {
+                //packed_high = HIDWORD(surfaceMaterials[sortedSurfIndex].packed);
                 drawSurf.packed = surfaceMaterials[sortedSurfIndex].packed;
-                if ( calcNoDynShadow )
-                {
-                    const float dist = surface->bounds[sunIdx0][0] * sunDir0
-                                     + surface->bounds[sunIdx1][1] * sunDir1
-                                     + surface->bounds[sunIdx2][2] * sunDir2;
-                    HIDWORD(drawSurf.packed) = (HIDWORD(drawSurf.packed) & 0xFDFFFFFFu)
-                                             | ((unsigned int)(dist > sunCutoff) << 25);
-                }
+                //HIDWORD(drawSurf.packed) = packed_high;
                 if ( !hasSkyBoxModel || (surfaceFlags & 4) == 0 )
                 {
                     fade = 0;
@@ -239,12 +211,10 @@ void __cdecl R_AddAllBspDrawSurfacesRangeCamera(
                         visLightsMask = 0;
                         if ( allVisibleLightTypesMask )
                         {
+                            surface = &rgp.world->dpvs.surfaces[sortedSurfIndex];
                             for ( visLightIndex = 0; visLightIndex < visibleLightCount; ++visLightIndex )
                             {
                                 light = &visibleLights[visLightIndex];
-                                const unsigned int lightBit = (light->type == 3) ? 1u : 2u;
-                                if ( visLightsMask & lightBit )
-                                    continue;
                                 if ( light->radius * light->radius >= PointToBoxDistSq(
                                                                                                                 light->origin,
                                                                                                                 surface->bounds[0],
@@ -286,7 +256,6 @@ void __cdecl R_AddAllBspDrawSurfacesRangeCamera(
                             triSurfCount = 0;
                         }
                         triSurfList[triSurfCount] = sortedSurfIndex;
-#ifndef NDEBUG
                         if ( triSurfList[triSurfCount] != sortedSurfIndex
                             && !Assert_MyHandler(
                                         "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_add_bsp.cpp",
@@ -298,7 +267,6 @@ void __cdecl R_AddAllBspDrawSurfacesRangeCamera(
                         {
                             __debugbreak();
                         }
-#endif
                         if ( ++triSurfCount >= 0x80 )
                         {
                             R_AddBspDrawSurfs(drawSurf, (unsigned __int8 *)triSurfList, triSurfCount, &surfData);
@@ -383,21 +351,11 @@ void __cdecl R_AddAllBspDrawSurfacesCameraNonlit(
     triSurfCount = 0;
     for ( sortedSurfIndex = beginSurface; sortedSurfIndex < endSurface; ++sortedSurfIndex )
     {
-        if ( !surfaceVisData[sortedSurfIndex] )
+        if ( surfaceVisData[sortedSurfIndex] )
         {
-            while ( sortedSurfIndex + 8 <= endSurface && (((uintptr_t)&surfaceVisData[sortedSurfIndex]) & 7u) == 0 )
-            {
-                uint64_t visWord;
-                memcpy(&visWord, &surfaceVisData[sortedSurfIndex], sizeof(visWord));
-                if ( visWord != 0 )
-                    break;
-                sortedSurfIndex += 8;
-            }
-            if ( sortedSurfIndex >= endSurface || !surfaceVisData[sortedSurfIndex] )
-                continue;
-        }
-        {
+            packed_high = HIDWORD(surfaceMaterials[sortedSurfIndex].packed);
             drawSurf.packed = surfaceMaterials[sortedSurfIndex].packed;
+            HIDWORD(drawSurf.packed) = packed_high;
             if ( drawSurf.packed != prevDrawSurf.packed )
             {
                 if ( triSurfCount )
@@ -406,7 +364,6 @@ void __cdecl R_AddAllBspDrawSurfacesCameraNonlit(
                 triSurfCount = 0;
             }
             triSurfList[triSurfCount] = sortedSurfIndex;
-#ifndef NDEBUG
             if ( triSurfList[triSurfCount] != sortedSurfIndex
                 && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_add_bsp.cpp",
@@ -418,7 +375,6 @@ void __cdecl R_AddAllBspDrawSurfacesCameraNonlit(
             {
                 __debugbreak();
             }
-#endif
             if ( ++triSurfCount >= 0x80 )
             {
                 R_AddBspDrawSurfs(drawSurf, (unsigned __int8 *)triSurfList, triSurfCount, &surfData);
@@ -541,28 +497,18 @@ void __cdecl R_AddAllBspDrawSurfacesRangeSunShadow(
     surfaceCastsSunShadow = rgp.world->dpvs.surfaceCastsSunShadow;
     fastSunShadow = sm_fastSunShadow->current.color[0];
     hasApproxSunDirChanged = frontEndDataOut->hasApproxSunDirChanged;
-    const unsigned char *lodVals = &s_lodVals[rgp.world->surfaceCount * R_WorldLod_RenderView(localClientNum)];
     if ( !hasApproxSunDirChanged && fastSunShadow )
     {
         for ( sortedSurfIndex = beginSurface; sortedSurfIndex < endSurface; ++sortedSurfIndex )
         {
-            if ( !surfaceVisData[sortedSurfIndex] )
+            if ( surfaceVisData[sortedSurfIndex]
+                && (surfaceCastsSunShadow[sortedSurfIndex >> 5] & (1 << (sortedSurfIndex & 0x1F))) != 0
+                && R_WorldLod_GetLodVal(sortedSurfIndex, localClientNum) == 255 )
             {
-                while ( sortedSurfIndex + 8 <= endSurface && (((uintptr_t)&surfaceVisData[sortedSurfIndex]) & 7u) == 0 )
-                {
-                    uint64_t visWord;
-                    memcpy(&visWord, &surfaceVisData[sortedSurfIndex], sizeof(visWord));
-                    if ( visWord != 0 )
-                        break;
-                    sortedSurfIndex += 8;
-                }
-                if ( sortedSurfIndex >= endSurface || !surfaceVisData[sortedSurfIndex] )
-                    continue;
-            }
-            if ( (surfaceCastsSunShadow[sortedSurfIndex >> 5] & (1 << (sortedSurfIndex & 0x1F))) != 0
-                && lodVals[sortedSurfIndex] == 255 )
-            {
+                //packed_high = HIDWORD(surfaceMaterials[sortedSurfIndex].packed);
+                //*(unsigned int *)&drawSurf.fields = surfaceMaterials[sortedSurfIndex].fields;
                 drawSurf.packed = surfaceMaterials[sortedSurfIndex].packed;
+                //HIDWORD(drawSurf.packed) = packed_high;
                 if ( drawSurf.packed != prevDrawSurf.packed )
                 {
                     if ( triSurfCount )
@@ -571,7 +517,6 @@ void __cdecl R_AddAllBspDrawSurfacesRangeSunShadow(
                     triSurfCount = 0;
                 }
                 triSurfList[triSurfCount] = sortedSurfIndex;
-#ifndef NDEBUG
                 if ( triSurfList[triSurfCount] != sortedSurfIndex
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_add_bsp.cpp",
@@ -583,7 +528,6 @@ void __cdecl R_AddAllBspDrawSurfacesRangeSunShadow(
                 {
                     __debugbreak();
                 }
-#endif
                 if ( ++triSurfCount >= 0x80 )
                 {
                     R_AddBspDrawSurfs(drawSurf, (unsigned char *)triSurfList, triSurfCount, &surfData);
@@ -596,27 +540,16 @@ void __cdecl R_AddAllBspDrawSurfacesRangeSunShadow(
     {
         for ( sortedSurfIndex = beginSurface; sortedSurfIndex < endSurface; ++sortedSurfIndex )
         {
-            if ( !surfaceVisData[sortedSurfIndex] )
+            if ( surfaceVisData[sortedSurfIndex] && R_WorldLod_GetLodVal(sortedSurfIndex, localClientNum) == 255 )
             {
-                while ( sortedSurfIndex + 8 <= endSurface && (((uintptr_t)&surfaceVisData[sortedSurfIndex]) & 7u) == 0 )
-                {
-                    uint64_t visWord;
-                    memcpy(&visWord, &surfaceVisData[sortedSurfIndex], sizeof(visWord));
-                    if ( visWord != 0 )
-                        break;
-                    sortedSurfIndex += 8;
-                }
-                if ( sortedSurfIndex >= endSurface || !surfaceVisData[sortedSurfIndex] )
-                    continue;
-            }
-            if ( lodVals[sortedSurfIndex] == 255 )
-            {
+                //v5 = HIDWORD(surfaceMaterials[sortedSurfIndex].packed);
+                //*(unsigned int *)&drawSurf.fields = surfaceMaterials[sortedSurfIndex].fields;
                 drawSurf.packed = surfaceMaterials[sortedSurfIndex].packed;
+                //HIDWORD(drawSurf.packed) = v5;
                 if ( drawSurf.packed != prevDrawSurf.packed )
                 {
                     if ( triSurfCount )
                     {
-#ifndef NDEBUG
                         if ( skipMaterial
                             && !Assert_MyHandler(
                                         "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_add_bsp.cpp",
@@ -627,7 +560,6 @@ void __cdecl R_AddAllBspDrawSurfacesRangeSunShadow(
                         {
                             __debugbreak();
                         }
-#endif
                         R_AddBspDrawSurfs(prevDrawSurf, (unsigned char *)triSurfList, triSurfCount, &surfData);
                     }
                     prevDrawSurf.fields = drawSurf.fields;
@@ -637,7 +569,6 @@ void __cdecl R_AddAllBspDrawSurfacesRangeSunShadow(
                 if ( !skipMaterial )
                 {
                     triSurfList[triSurfCount] = sortedSurfIndex;
-#ifndef NDEBUG
                     if ( triSurfList[triSurfCount] != sortedSurfIndex
                         && !Assert_MyHandler(
                                     "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_add_bsp.cpp",
@@ -649,7 +580,6 @@ void __cdecl R_AddAllBspDrawSurfacesRangeSunShadow(
                     {
                         __debugbreak();
                     }
-#endif
                     if ( ++triSurfCount >= 0x80 )
                     {
                         R_AddBspDrawSurfs(drawSurf, (unsigned char *)triSurfList, triSurfCount, &surfData);

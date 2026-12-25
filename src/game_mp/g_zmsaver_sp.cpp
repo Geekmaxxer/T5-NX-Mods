@@ -5,6 +5,8 @@
 #include "g_main_mp.h"
 #include "checkpoint_identity.h"
 #include "zmsaver_capture.h"
+#include <nx/nx_mod_interop.h>
+#include <t5/t5_pluto.h>
 #include <universal/com_math_anglevectors.h>
 #include <gfx_d3d/r_fog.h>
 #include <gfx_d3d/r_gfx.h>
@@ -3006,7 +3008,8 @@ const char *ScriptString(unsigned object, unsigned field)
 
 bool SoloMatch()
 {
-    if (!zombiemode || !zombiemode->current.enabled || zombietron->current.enabled
+    if (!NX_ModInterop_IsZMSaverAllowed() || T5_Pluto_HasActiveScripts()
+        || !zombiemode || !zombiemode->current.enabled || zombietron->current.enabled
         || G_ZombiesIntermission_SP() || level.initializing
         || !zmsaver::IsMapSupported(Dvar_GetString("mapname"))
         || Dvar_GetBool("onlinegame") || Dvar_GetBool("systemlink"))
@@ -32568,7 +32571,8 @@ void TryRestore(int round, bool beforeFirstWave)
 bool QueueRestoreSlot(std::string_view mapView, unsigned slot, RestoreMode mode,
     std::optional<zmsaver::SlotRevision> expected, bool previous = false)
 {
-    if (!zmsaver::IsMapSupported(mapView) || restoringWorld.load() || !enabled || !enabled->current.enabled
+    if (!NX_ModInterop_IsZMSaverAllowed()
+        || !zmsaver::IsMapSupported(mapView) || restoringWorld.load() || !enabled || !enabled->current.enabled
         || Dvar_GetBool("onlinegame") || Dvar_GetBool("systemlink")
         || (com_sv_running && com_sv_running->current.enabled && !Com_IsMenuLevel(nullptr) && !SoloMatch()))
     {
@@ -32644,7 +32648,8 @@ void CancelRestore()
 
 bool QueueSave(SaveRequest request)
 {
-    if (G_ZMSaverSaveBlocked_SP() || restoringWorld.load() || !enabled || !enabled->current.enabled || !com_sv_running || !com_sv_running->current.enabled
+    if (!NX_ModInterop_IsZMSaverAllowed() || T5_Pluto_HasActiveScripts()
+        || G_ZMSaverSaveBlocked_SP() || restoringWorld.load() || !enabled || !enabled->current.enabled || !com_sv_running || !com_sv_running->current.enabled
         || Dvar_GetBool("onlinegame") || Dvar_GetBool("systemlink") || !zmsaver::IsMapSupported(Dvar_GetString("mapname")))
         return false;
     std::lock_guard lock(saveMutex);
@@ -32781,7 +32786,8 @@ bool AcceptanceNameValid(std::string_view name)
 
 bool CanStartAcceptance(std::string_view map, std::string_view name)
 {
-    return AcceptanceNameValid(name) && zmsaver::IsMapSupported(map) && !acceptanceRoot.load()
+    return NX_ModInterop_IsZMSaverAllowed()
+        && AcceptanceNameValid(name) && zmsaver::IsMapSupported(map) && !acceptanceRoot.load()
         && enabled->current.enabled && !Dvar_GetBool("onlinegame") && !Dvar_GetBool("systemlink")
         && (!com_sv_running || !com_sv_running->current.enabled || Com_IsMenuLevel(nullptr));
 }
@@ -33527,6 +33533,10 @@ bool G_ZMSaverQueueUiSave_SP(unsigned slot, std::optional<zmsaver::SlotRevision>
 
 const char *G_ZMSaverSaveBlocked_SP()
 {
+    if (!NX_ModInterop_IsZMSaverAllowed())
+        return "ZMSaver is disabled while a mod is loaded.";
+    if (T5_Pluto_HasActiveScripts())
+        return "ZMSaver is disabled while custom GSC scripts are active.";
     if (restoringWorld.load() || equipmentRestoring.load() || postRestoreFreezeActive.load() || restoreBlackScreenActive.load())
         return "Wait for the current restore to finish.";
     return saveBlockReason.load();
@@ -33540,6 +33550,11 @@ bool G_ZMSaverQueueUiRestore_SP(std::string_view map, unsigned slot, zmsaver::Re
 
 bool G_ZMSaverDeleteSlot_SP(std::string_view map, unsigned slot, std::string &error)
 {
+    if (!NX_ModInterop_IsZMSaverAllowed())
+    {
+        error = "ZMSaver is disabled while a mod is loaded.";
+        return false;
+    }
     {
         std::lock_guard lock(saveMutex);
         if (saving || pendingSave.has_value())
@@ -37130,6 +37145,8 @@ void G_ZMSaverObserveScriptWait_SP(unsigned thread, unsigned leaf, const char *r
 
 void G_ZMSaverNotifyRoundStart_SP()
 {
+    if (!NX_ModInterop_IsZMSaverAllowed() || T5_Pluto_HasActiveScripts())
+        return;
     waveActive = true;
     const int round = ScriptInteger(gScrVarPub[script].levelId, roundField).value_or(0);
     if (round <= lastStartedRound)

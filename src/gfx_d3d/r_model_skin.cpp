@@ -10,7 +10,7 @@
 #endif
 
 #if defined(__aarch64__) && !defined(_MSC_VER)
-static inline float32x4_t R_TransformSkelMatVec(const float * __restrict__ in1, const DObjSkelMat * __restrict__ mat)
+static inline float32x4_t R_TransformSkelMatVec(const float * __restrict in1, const DObjSkelMat * __restrict mat)
 {
     const float32x4_t r0 = vld1q_f32(mat->axis[0]);
     const float32x4_t r1 = vld1q_f32(mat->axis[1]);
@@ -19,22 +19,15 @@ static inline float32x4_t R_TransformSkelMatVec(const float * __restrict__ in1, 
     return vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(r3, r0, in1[0]), r1, in1[1]), r2, in1[2]);
 }
 
-static inline unsigned int R_PackUnitVecNeon(float32x4_t rot, float32x4_t v127, float32x4_t v127_5)
-{
-    const int32x4_t i32 = vsetq_lane_s32(63, vcvtq_s32_f32(vfmaq_f32(v127_5, rot, v127)), 3);
-    const int16x4_t i16 = vqmovn_s32(i32);
-    const uint8x8_t u8 = vqmovun_s16(vcombine_s16(i16, i16));
-    return vget_lane_u32(vreinterpret_u32_u8(u8), 0);
-}
-
-static inline void MatrixTransformBasisWithRows(
+static inline void MatrixTransformBasisOnlyInline(
                 PackedUnitVec normal,
                 PackedUnitVec tangent,
-                float32x4_t r0,
-                float32x4_t r1,
-                float32x4_t r2,
-                GfxPackedVertex * __restrict__ vert)
+                const DObjSkelMat * __restrict mat,
+                GfxPackedVertex * __restrict vert)
 {
+    const float32x4_t r0 = vld1q_f32(mat->axis[0]);
+    const float32x4_t r1 = vld1q_f32(mat->axis[1]);
+    const float32x4_t r2 = vld1q_f32(mat->axis[2]);
     const float32x4_t v127 = vdupq_n_f32(127.0f);
     const float32x4_t v127_5 = vdupq_n_f32(127.5f);
     constexpr float invScale = 1.0f / 32385.0f;
@@ -44,27 +37,30 @@ static inline void MatrixTransformBasisWithRows(
     const float ny = ((float)normal.array[1] - 127.0f) * nScale;
     const float nz = ((float)normal.array[2] - 127.0f) * nScale;
     const float32x4_t nRot = vfmaq_n_f32(vfmaq_n_f32(vmulq_n_f32(r0, nx), r1, ny), r2, nz);
-    vert->normal.packed = R_PackUnitVecNeon(nRot, v127, v127_5);
+    const int32x4_t nInt = vcvtq_s32_f32(vfmaq_f32(v127_5, nRot, v127));
+    PackedUnitVec packedN;
+    packedN.array[0] = (unsigned __int8)vgetq_lane_s32(nInt, 0);
+    packedN.array[1] = (unsigned __int8)vgetq_lane_s32(nInt, 1);
+    packedN.array[2] = (unsigned __int8)vgetq_lane_s32(nInt, 2);
+    packedN.array[3] = 63;
+    vert->normal = packedN;
 
     const float tScale = ((float)tangent.array[3] + 192.0f) * invScale;
     const float tx = ((float)tangent.array[0] - 127.0f) * tScale;
     const float ty = ((float)tangent.array[1] - 127.0f) * tScale;
     const float tz = ((float)tangent.array[2] - 127.0f) * tScale;
     const float32x4_t tRot = vfmaq_n_f32(vfmaq_n_f32(vmulq_n_f32(r0, tx), r1, ty), r2, tz);
-    vert->tangent.packed = R_PackUnitVecNeon(tRot, v127, v127_5);
-}
-
-static inline void MatrixTransformBasisOnlyInline(
-                PackedUnitVec normal,
-                PackedUnitVec tangent,
-                const DObjSkelMat * __restrict__ mat,
-                GfxPackedVertex * __restrict__ vert)
-{
-    MatrixTransformBasisWithRows(normal, tangent, vld1q_f32(mat->axis[0]), vld1q_f32(mat->axis[1]), vld1q_f32(mat->axis[2]), vert);
+    const int32x4_t tInt = vcvtq_s32_f32(vfmaq_f32(v127_5, tRot, v127));
+    PackedUnitVec packedT;
+    packedT.array[0] = (unsigned __int8)vgetq_lane_s32(tInt, 0);
+    packedT.array[1] = (unsigned __int8)vgetq_lane_s32(tInt, 1);
+    packedT.array[2] = (unsigned __int8)vgetq_lane_s32(tInt, 2);
+    packedT.array[3] = 63;
+    vert->tangent = packedT;
 }
 #endif
 
-static inline void R_TransformSkelMatFast(const float * __restrict__ in1, const DObjSkelMat * __restrict__ mat, float * __restrict__ out)
+static inline void R_TransformSkelMatFast(const float * __restrict in1, const DObjSkelMat * __restrict mat, float * __restrict out)
 {
 #if defined(__aarch64__) && !defined(_MSC_VER)
     const float32x4_t r0 = vld1q_f32(mat->axis[0]);
@@ -101,7 +97,36 @@ static inline void MatrixTransformVertexAndBasisInline(
         vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(r3, r0, offset[0]), r1, offset[1]), r2, offset[2]),
         3);
     vst1q_f32(vert->xyz, pos);
-    MatrixTransformBasisWithRows(normal, tangent, r0, r1, r2, vert);
+
+    const float32x4_t v127 = vdupq_n_f32(127.0f);
+    const float32x4_t v127_5 = vdupq_n_f32(127.5f);
+    const float invScale = 1.0f / 32385.0f;
+
+    const float nScale = ((float)normal.array[3] + 192.0f) * invScale;
+    const float nx = ((float)normal.array[0] - 127.0f) * nScale;
+    const float ny = ((float)normal.array[1] - 127.0f) * nScale;
+    const float nz = ((float)normal.array[2] - 127.0f) * nScale;
+    const float32x4_t nRot = vfmaq_n_f32(vfmaq_n_f32(vmulq_n_f32(r0, nx), r1, ny), r2, nz);
+    const int32x4_t nInt = vcvtq_s32_f32(vfmaq_f32(v127_5, nRot, v127));
+    PackedUnitVec packedN;
+    packedN.array[0] = (unsigned __int8)vgetq_lane_s32(nInt, 0);
+    packedN.array[1] = (unsigned __int8)vgetq_lane_s32(nInt, 1);
+    packedN.array[2] = (unsigned __int8)vgetq_lane_s32(nInt, 2);
+    packedN.array[3] = 63;
+    vert->normal = packedN;
+
+    const float tScale = ((float)tangent.array[3] + 192.0f) * invScale;
+    const float tx = ((float)tangent.array[0] - 127.0f) * tScale;
+    const float ty = ((float)tangent.array[1] - 127.0f) * tScale;
+    const float tz = ((float)tangent.array[2] - 127.0f) * tScale;
+    const float32x4_t tRot = vfmaq_n_f32(vfmaq_n_f32(vmulq_n_f32(r0, tx), r1, ty), r2, tz);
+    const int32x4_t tInt = vcvtq_s32_f32(vfmaq_f32(v127_5, tRot, v127));
+    PackedUnitVec packedT;
+    packedT.array[0] = (unsigned __int8)vgetq_lane_s32(tInt, 0);
+    packedT.array[1] = (unsigned __int8)vgetq_lane_s32(tInt, 1);
+    packedT.array[2] = (unsigned __int8)vgetq_lane_s32(tInt, 2);
+    packedT.array[3] = 63;
+    vert->tangent = packedT;
 #else
     vert->xyz[0] = offset[0] * mat->axis[0][0] + offset[1] * mat->axis[1][0] + offset[2] * mat->axis[2][0] + mat->origin[0];
     vert->xyz[1] = offset[0] * mat->axis[0][1] + offset[1] * mat->axis[1][1] + offset[2] * mat->axis[2][1] + mat->origin[1];
@@ -206,55 +231,20 @@ void __cdecl R_SkinXSurfaceWeight(
     }
 }
 
-#ifndef KISAK_RESTRICT
-#if defined(_MSC_VER)
-#define KISAK_RESTRICT __restrict
-#else
-#define KISAK_RESTRICT __restrict__
-#endif
-#endif
-
 void __cdecl R_SkinXSurfaceWeight0(
-                const GfxPackedVertex * KISAK_RESTRICT vertsIn,
-                const unsigned __int16 * KISAK_RESTRICT vertexBlend,
+                const GfxPackedVertex *vertsIn,
+                const unsigned __int16 *vertexBlend,
                 int vertCount,
-                const DObjSkelMat * KISAK_RESTRICT boneMatrix,
-                GfxPackedVertex * KISAK_RESTRICT vertsOut)
+                const DObjSkelMat *boneMatrix,
+                GfxPackedVertex *vertsOut)
 {
-    int vertIndex;
+    int vertIndex; // [esp+1Ch] [ebp-4h]
 
-#ifndef NDEBUG
     if ( !vertsOut
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_model_skin.cpp", 1067, 0, "%s", "vertsOut") )
     {
         __debugbreak();
     }
-#endif
-#if defined(__aarch64__) && !defined(_MSC_VER)
-    unsigned int lastOffset = ~0u;
-    float32x4_t r0 = vdupq_n_f32(0.0f), r1 = r0, r2 = r0, r3 = r0;
-    for ( vertIndex = 0; vertIndex < vertCount; ++vertIndex, ++vertsIn, ++vertexBlend, ++vertsOut )
-    {
-        const unsigned int off = *vertexBlend;
-        if ( off != lastOffset )
-        {
-            lastOffset = off;
-            const DObjSkelMat *mat = (const DObjSkelMat *)((const char *)boneMatrix + off);
-            r0 = vld1q_f32(mat->axis[0]);
-            r1 = vld1q_f32(mat->axis[1]);
-            r2 = vld1q_f32(mat->axis[2]);
-            r3 = vld1q_f32(mat->origin);
-        }
-        const float32x4_t pos = vsetq_lane_f32(
-            vertsIn->binormalSign,
-            vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(r3, r0, vertsIn->xyz[0]), r1, vertsIn->xyz[1]), r2, vertsIn->xyz[2]),
-            3);
-        vst1q_f32(vertsOut->xyz, pos);
-        MatrixTransformBasisWithRows(vertsIn->normal, vertsIn->tangent, r0, r1, r2, vertsOut);
-        vertsOut->color.packed = vertsIn->color.packed;
-        vertsOut->texCoord.packed = vertsIn->texCoord.packed;
-    }
-#else
     vertIndex = 0;
     while ( vertIndex < vertCount )
     {
@@ -272,7 +262,6 @@ void __cdecl R_SkinXSurfaceWeight0(
         ++vertexBlend;
         ++vertsOut;
     }
-#endif
 }
 
 void __cdecl MatrixTransformVertexAndBasis(
@@ -287,11 +276,11 @@ void __cdecl MatrixTransformVertexAndBasis(
 }
 
 void __cdecl R_SkinXSurfaceWeight1(
-                const GfxPackedVertex * __restrict__ vertsIn,
-                const unsigned __int16 * __restrict__ vertexBlend,
+                const GfxPackedVertex * __restrict vertsIn,
+                const unsigned __int16 * __restrict vertexBlend,
                 int vertCount,
-                const DObjSkelMat * __restrict__ boneMatrix,
-                GfxPackedVertex * __restrict__ vertsOut)
+                const DObjSkelMat * __restrict boneMatrix,
+                GfxPackedVertex * __restrict vertsOut)
 {
     int vertIndex;
 
@@ -333,11 +322,11 @@ void __cdecl R_SkinXSurfaceWeight1(
 }
 
 void __cdecl R_SkinXSurfaceWeight2(
-                const GfxPackedVertex * __restrict__ vertsIn,
-                const unsigned __int16 * __restrict__ vertexBlend,
+                const GfxPackedVertex * __restrict vertsIn,
+                const unsigned __int16 * __restrict vertexBlend,
                 int vertCount,
-                const DObjSkelMat * __restrict__ boneMatrix,
-                GfxPackedVertex * __restrict__ vertsOut)
+                const DObjSkelMat * __restrict boneMatrix,
+                GfxPackedVertex * __restrict vertsOut)
 {
     int vertIndex;
 
@@ -385,11 +374,11 @@ void __cdecl R_SkinXSurfaceWeight2(
 }
 
 void __cdecl R_SkinXSurfaceWeight3(
-                const GfxPackedVertex * __restrict__ vertsIn,
-                const unsigned __int16 * __restrict__ vertexBlend,
+                const GfxPackedVertex * __restrict vertsIn,
+                const unsigned __int16 * __restrict vertexBlend,
                 int vertCount,
-                const DObjSkelMat * __restrict__ boneMatrix,
-                GfxPackedVertex * __restrict__ vertsOut)
+                const DObjSkelMat * __restrict boneMatrix,
+                GfxPackedVertex * __restrict vertsOut)
 {
     int vertIndex;
 
@@ -486,24 +475,7 @@ void __cdecl R_SkinXSurfaceRigid(
     {
         vertList = &surf->vertList[i];
         vertCount = vertList->vertCount;
-        bone = (const DObjSkelMat *)((const char *)boneMatrix + vertList->boneOffset);
-#if defined(__aarch64__) && !defined(_MSC_VER)
-        const float32x4_t r0 = vld1q_f32(bone->axis[0]);
-        const float32x4_t r1 = vld1q_f32(bone->axis[1]);
-        const float32x4_t r2 = vld1q_f32(bone->axis[2]);
-        const float32x4_t r3 = vld1q_f32(bone->origin);
-        for ( vertIndex = 0; vertIndex < vertCount; ++vertIndex, ++v, ++vertex )
-        {
-            const float32x4_t pos = vsetq_lane_f32(
-                v->binormalSign,
-                vfmaq_n_f32(vfmaq_n_f32(vfmaq_n_f32(r3, r0, v->xyz[0]), r1, v->xyz[1]), r2, v->xyz[2]),
-                3);
-            vst1q_f32(vertex->xyz, pos);
-            MatrixTransformBasisWithRows(v->normal, v->tangent, r0, r1, r2, vertex);
-            vertex->color.packed = v->color.packed;
-            vertex->texCoord.packed = v->texCoord.packed;
-        }
-#else
+        bone = (const DObjSkelMat *)((char *)boneMatrix + vertList->boneOffset);
         for ( vertIndex = 0; vertIndex < vertCount; ++vertIndex )
         {
             MatrixTransformVertexAndBasisInline(v->xyz, v->binormalSign, v->normal, v->tangent, bone, vertex);
@@ -512,7 +484,6 @@ void __cdecl R_SkinXSurfaceRigid(
             ++v;
             ++vertex;
         }
-#endif
     }
     if ( vertex - vertices != totalVertCount
         && !Assert_MyHandler(
@@ -1358,29 +1329,8 @@ void R_SkinXModelCmd(SkinXModelCmd *data)
     //    _m_empty();
 }
 
-void __cdecl R_MultiplySkelMat(const DObjSkelMat * KISAK_RESTRICT mat0, const DObjSkelMat * KISAK_RESTRICT mat1, DObjSkelMat * KISAK_RESTRICT out)
+void __cdecl R_MultiplySkelMat(const DObjSkelMat *mat0, const DObjSkelMat *mat1, DObjSkelMat *out)
 {
-#if defined(__aarch64__) && !defined(_MSC_VER)
-    const float32x4_t b0 = vld1q_f32(mat1->axis[0]);
-    const float32x4_t b1 = vld1q_f32(mat1->axis[1]);
-    const float32x4_t b2 = vld1q_f32(mat1->axis[2]);
-    const float32x4_t b3 = vld1q_f32(mat1->origin);
-    for ( int r = 0; r < 3; ++r )
-    {
-        const float32x4_t a = vld1q_f32(mat0->axis[r]);
-        float32x4_t res = vmulq_laneq_f32(b0, a, 0);
-        res = vfmaq_laneq_f32(res, b1, a, 1);
-        res = vfmaq_laneq_f32(res, b2, a, 2);
-        vst1q_f32(out->axis[r], res);
-    }
-    {
-        const float32x4_t a = vld1q_f32(mat0->origin);
-        float32x4_t res = vfmaq_laneq_f32(b3, b0, a, 0);
-        res = vfmaq_laneq_f32(res, b1, a, 1);
-        res = vfmaq_laneq_f32(res, b2, a, 2);
-        vst1q_f32(out->origin, res);
-    }
-#else
     out->axis[0][0] = (float)((float)(mat0->axis[0][0] * mat1->axis[0][0]) + (float)(mat0->axis[0][1] * mat1->axis[1][0]))
                                     + (float)(mat0->axis[0][2] * mat1->axis[2][0]);
     out->axis[0][1] = (float)((float)(mat0->axis[0][0] * mat1->axis[0][1]) + (float)(mat0->axis[0][1] * mat1->axis[1][1]))
@@ -1411,7 +1361,6 @@ void __cdecl R_MultiplySkelMat(const DObjSkelMat * KISAK_RESTRICT mat0, const DO
                                                                  + (float)(mat0->origin[1] * mat1->axis[1][2]))
                                                  + (float)(mat0->origin[2] * mat1->axis[2][2]))
                                  + mat1->origin[2];
-#endif
 }
 
 #ifdef KISAK_SSE_SKINNING

@@ -631,9 +631,9 @@ void __cdecl FX_ImpactMark_Generate_AddEntityBrush(
         markMaxs[1] = origin[1] + radius;
         markMaxs[2] = origin[2] + radius;
         ent = CG_GetEntity(localClientNum, entityIndex);
-        if (((ent->clientFlags >> 1) & 1) != 0 && ent->nextState.solid == 0xFFFFFF)
+        if (((ent->clientFlags >> 1) & 1) != 0 && ent->nextState.solid == 0xFFFFFF
+            && (brushModel = R_GetBrushModelIfValid(ent->nextState.index.brushmodel)) != nullptr)
         {
-            brushModel = R_GetBrushModel(ent->nextState.index.brushmodel);
             AnglesToAxis(ent->pose.angles, entAxis);
             *(_QWORD *)modelBounds[0].v = *(_QWORD *)&brushModel->bounds[0][0];
             modelBounds[0].u[2] = LODWORD(brushModel->bounds[0][2]);

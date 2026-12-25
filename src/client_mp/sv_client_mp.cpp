@@ -1,6 +1,7 @@
 #include <server_mp/sv_offline_stats.h>
 #include <clientscript/cscr_vm.h>
 #include "sv_client_mp.h"
+#include <t5/t5_pluto.h>
 #ifdef KISAK_SP
 #include <deque>
 #endif
@@ -2910,6 +2911,7 @@ void __cdecl SV_ClientThink(client_t *cl, usercmd_s *cmd)
         return;
     }
     memcpy(&cl->lastUsercmd, cmd, sizeof(cl->lastUsercmd));
+    T5_Pluto_PlayerCmd((int)(cl - svs.clients), cmd);   // notifyOnPlayerCommand
     if ( cl->header.state == CS_ACTIVE )
     {
         G_SetLastServerTime(cl - svs.clients, cmd->serverTime);

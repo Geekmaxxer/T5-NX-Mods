@@ -1,163 +1,9 @@
 #include "huffman.h"
 #include <universal/com_shared.h>
-#include <cstdint>
 #include <cstdlib>
 #include <universal/q_shared.h>
 
 thread_local int bloc;
-
-namespace
-{
-struct HuffDecEntry
-{
-    uint16_t symbol;
-    uint8_t bits;
-    uint8_t valid;
-    const nodetype *nextNode;
-};
-
-struct HuffEncEntry
-{
-    uint32_t code; // bit 0 is first emitted bit (root -> leaf)
-    uint8_t bits;  // 0 if depth > 32 (falls back to iterative walk)
-};
-
-struct HuffFastTable
-{
-    const huff_t *huff;
-    const nodetype *root;
-    HuffDecEntry decLut[256];
-    HuffEncEntry encLut[256];
-};
-
-static constexpr int kMaxHuffTables = 4;
-static HuffFastTable s_huffTables[kMaxHuffTables];
-static int s_huffTableCount = 0;
-
-static void Huff_BuildFastTable(HuffFastTable &tbl, const huff_t *huff)
-{
-    const nodetype *root = huff->tree;
-
-    for (unsigned int p = 0; p < 256u; ++p)
-    {
-        const nodetype *cur = root;
-        uint8_t bitsUsed = 0;
-        while (cur && cur->symbol == 257 && bitsUsed < 8)
-        {
-            cur = ((p >> bitsUsed) & 1u) ? cur->right : cur->left;
-            ++bitsUsed;
-        }
-        if (!cur)
-        {
-            tbl.decLut[p] = { 0u, bitsUsed, 0u, nullptr };
-        }
-        else if (cur->symbol != 257)
-        {
-            tbl.decLut[p] = { static_cast<uint16_t>(cur->symbol), bitsUsed, 1u, nullptr };
-        }
-        else
-        {
-            tbl.decLut[p] = { 257u, 8u, 1u, cur };
-        }
-    }
-
-    for (int ch = 0; ch < 256; ++ch)
-    {
-        const nodetype *node = huff->loc[ch];
-        uint8_t revBits[64];
-        int len = 0;
-        while (node && node->parent && len < 64)
-        {
-            const nodetype *parent = node->parent;
-            revBits[len++] = (parent->right == node) ? 1u : 0u;
-            node = parent;
-        }
-        if (len > 0 && len <= 32 && (!node || !node->parent))
-        {
-            uint32_t code = 0;
-            for (int i = 0; i < len; ++i)
-                code |= static_cast<uint32_t>(revBits[len - 1 - i]) << i;
-            tbl.encLut[ch] = { code, static_cast<uint8_t>(len) };
-        }
-        else
-        {
-            tbl.encLut[ch] = { 0u, 0u };
-        }
-    }
-
-    tbl.huff = huff;
-#if defined(__GNUC__) || defined(__clang__)
-    __atomic_store_n(&tbl.root, root, __ATOMIC_RELEASE);
-#else
-    tbl.root = root;
-#endif
-}
-
-static void Huff_RegisterFastTable(const huff_t *huff)
-{
-#if defined(__GNUC__) || defined(__clang__)
-    const int curCount = __atomic_load_n(&s_huffTableCount, __ATOMIC_ACQUIRE);
-#else
-    const int curCount = s_huffTableCount;
-#endif
-    for (int i = 0; i < curCount; ++i)
-    {
-        if (s_huffTables[i].huff == huff)
-        {
-            Huff_BuildFastTable(s_huffTables[i], huff);
-            return;
-        }
-    }
-    const int slot = curCount < kMaxHuffTables ? curCount : (kMaxHuffTables - 1);
-    Huff_BuildFastTable(s_huffTables[slot], huff);
-    if (curCount < kMaxHuffTables)
-    {
-#if defined(__GNUC__) || defined(__clang__)
-        __atomic_store_n(&s_huffTableCount, curCount + 1, __ATOMIC_RELEASE);
-#else
-        s_huffTableCount = curCount + 1;
-#endif
-    }
-}
-
-static inline const HuffFastTable *Huff_FindTableByRoot(const nodetype *root)
-{
-#if defined(__GNUC__) || defined(__clang__)
-    const int count = __atomic_load_n(&s_huffTableCount, __ATOMIC_ACQUIRE);
-#else
-    const int count = s_huffTableCount;
-#endif
-    for (int i = 0; i < count; ++i)
-    {
-#if defined(__GNUC__) || defined(__clang__)
-        if (__atomic_load_n(&s_huffTables[i].root, __ATOMIC_ACQUIRE) == root)
-#else
-        if (s_huffTables[i].root == root)
-#endif
-            return &s_huffTables[i];
-    }
-    return nullptr;
-}
-
-static inline const HuffFastTable *Huff_FindTableByHuff(const huff_t *huff)
-{
-#if defined(__GNUC__) || defined(__clang__)
-    const int count = __atomic_load_n(&s_huffTableCount, __ATOMIC_ACQUIRE);
-#else
-    const int count = s_huffTableCount;
-#endif
-    for (int i = 0; i < count; ++i)
-    {
-#if defined(__GNUC__) || defined(__clang__)
-        if (__atomic_load_n(&s_huffTables[i].root, __ATOMIC_ACQUIRE) == huff->tree && s_huffTables[i].huff == huff)
-#else
-        if (s_huffTables[i].root == huff->tree && s_huffTables[i].huff == huff)
-#endif
-            return &s_huffTables[i];
-    }
-    return nullptr;
-}
-} // namespace
 
 int __cdecl get_bit(const unsigned __int8 *fin)
 {
@@ -170,82 +16,18 @@ int __cdecl get_bit(const unsigned __int8 *fin)
 
 void __cdecl Huff_offsetReceive(nodetype *node, int *ch, const unsigned __int8 *fin, int *offset)
 {
-    int bitPos = *offset;
-    const HuffFastTable *tbl = Huff_FindTableByRoot(node);
-    const nodetype *cur = node;
-
-    if (tbl)
+    bloc = *offset;
+    while (node && node->symbol == 257)
     {
-        const int byteIdx = bitPos >> 3;
-        const int bitOff = bitPos & 7;
-        const uint8_t low = static_cast<uint8_t>(fin[byteIdx] >> bitOff);
-        if (bitOff == 0)
-        {
-            const HuffDecEntry &e = tbl->decLut[low];
-            if (!e.nextNode)
-            {
-                if (e.valid)
-                {
-                    *ch = e.symbol;
-                    *offset = bitPos + e.bits;
-                }
-                else
-                {
-                    *ch = 0;
-                }
-                return;
-            }
-            bitPos += 8;
-            cur = e.nextNode;
-        }
+        if (get_bit(fin))
+            node = node->right;
         else
-        {
-            const int avail = 8 - bitOff;
-            const HuffDecEntry &eLow = tbl->decLut[low];
-            if (!eLow.nextNode && eLow.bits <= avail)
-            {
-                if (eLow.valid)
-                {
-                    *ch = eLow.symbol;
-                    *offset = bitPos + eLow.bits;
-                }
-                else
-                {
-                    *ch = 0;
-                }
-                return;
-            }
-            // Prefix did not terminate within fin[byteIdx], so the bitstream necessarily extends into fin[byteIdx + 1].
-            const uint8_t peek = static_cast<uint8_t>(low | (fin[byteIdx + 1] << avail));
-            const HuffDecEntry &e = tbl->decLut[peek];
-            if (!e.nextNode)
-            {
-                if (e.valid)
-                {
-                    *ch = e.symbol;
-                    *offset = bitPos + e.bits;
-                }
-                else
-                {
-                    *ch = 0;
-                }
-                return;
-            }
-            bitPos += 8;
-            cur = e.nextNode;
-        }
+            node = node->left;
     }
-
-    while (cur && cur->symbol == 257)
+    if (node)
     {
-        const int b = (fin[bitPos >> 3] >> (bitPos & 7)) & 1;
-        ++bitPos;
-        cur = b ? cur->right : cur->left;
-    }
-    if (cur)
-    {
-        *ch = cur->symbol;
-        *offset = bitPos;
+        *ch = node->symbol;
+        *offset = bloc;
     }
     else
     {
@@ -274,57 +56,91 @@ void __cdecl add_bit(char bit, unsigned __int8 *fout)
     bloc = bloc + 1;
 }
 
+// The bits huffman_send writes, without its thread-local bit position (read
+// once per bit, a large share of the server thread's snapshot time): the
+// symbol's path is read from its leaf up to the root, then written root first.
 void __cdecl Huff_offsetTransmit(huff_t *huff, int ch, unsigned __int8 *fout, int *offset)
 {
-    int bitPos = *offset;
-    const HuffFastTable *tbl = Huff_FindTableByHuff(huff);
-    if (tbl && static_cast<unsigned int>(ch) < 256u)
+    unsigned char path[768];
+    int n = 0;
+    for (const nodetype *child = huff->loc[ch], *node = child ? child->parent : nullptr; node && n < 768;
+         child = node, node = node->parent)
+        path[n++] = node->right == child ? 1 : 0;
+    int b = *offset;
+    while (n > 0)
     {
-        const HuffEncEntry &e = tbl->encLut[ch];
-        if (e.bits)
+        const int bit = path[--n];
+        if ((b & 7) == 0)
+            fout[b >> 3] = 0;
+        fout[b >> 3] |= (unsigned __int8)(bit << (b & 7));
+        ++b;
+    }
+    *offset = b;
+}
+
+// Tables for a tree that no longer changes (the message tree, built once).
+// Each byte's code as Huff_offsetTransmit writes it, first bit lowest. False
+// when a code is empty or longer than 32 bits: then the tree is walked.
+bool Huff_BuildCodeTable(huff_t *huff, unsigned int *codes, unsigned char *lengths)
+{
+    for (int ch = 0; ch < 256; ++ch)
+    {
+        unsigned __int8 scratch[96] = {};
+        int bits = 0;
+        Huff_offsetTransmit(huff, ch, scratch, &bits);
+        if (bits <= 0 || bits > 32)
+            return false;
+        unsigned int code = 0;
+        for (int b = 0; b < bits; ++b)
+            code |= (unsigned int)((scratch[b >> 3] >> (b & 7)) & 1) << b;
+        codes[ch] = code;
+        lengths[ch] = (unsigned char)bits;
+    }
+    return true;
+}
+
+// The same bytes as Huff_offsetTransmit for each of count bytes from bit 0:
+// every byte touched zeroed first, the codes packed low bit first. Returns the
+// bits written.
+int Huff_WriteWithTable(const unsigned int *codes, const unsigned char *lengths, const unsigned __int8 *from,
+                        int count, unsigned __int8 *to)
+{
+    unsigned long long acc = 0;
+    int have = 0, pos = 0, bits = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        const unsigned int ch = from[i];
+        acc |= (unsigned long long)codes[ch] << have;
+        have += lengths[ch];
+        bits += lengths[ch];
+        while (have >= 8)
         {
-            uint32_t code = e.code;
-            int rem = e.bits;
-            while (rem > 0)
-            {
-                const int byteIdx = bitPos >> 3;
-                const int bitOff = bitPos & 7;
-                if (bitOff == 0)
-                    fout[byteIdx] = 0;
-                const int avail = 8 - bitOff;
-                const int take = rem < avail ? rem : avail;
-                const uint32_t mask = (1u << take) - 1u;
-                fout[byteIdx] |= static_cast<unsigned __int8>((code & mask) << bitOff);
-                code >>= take;
-                bitPos += take;
-                rem -= take;
-            }
-            *offset = bitPos;
-            return;
+            to[pos++] = (unsigned __int8)acc;
+            acc >>= 8;
+            have -= 8;
         }
     }
+    if (have > 0)
+        to[pos] = (unsigned __int8)acc;
+    return bits;
+}
 
-    // Iterative fallback (no recursion, no TLS bloc traffic).
-    uint8_t revBits[256];
-    int len = 0;
-    const nodetype *cur = huff->loc[ch];
-    while (cur && cur->parent && len < 256)
+// The decoder's lookup: the next HUFF_DECODE_BITS bits (first bit lowest) give
+// symbol | length << 9 when the symbol's code fits in them, 0 when the tree
+// has to be walked (Huff_offsetReceive).
+void Huff_BuildDecodeTable(const nodetype *tree, unsigned short *table)
+{
+    for (unsigned int w = 0; w < (1u << HUFF_DECODE_BITS); ++w)
     {
-        const nodetype *parent = cur->parent;
-        revBits[len++] = (parent->right == cur) ? 1u : 0u;
-        cur = parent;
+        const nodetype *node = tree;
+        int len = 0;
+        while (node && node->symbol == 257 && len < HUFF_DECODE_BITS)
+        {
+            node = ((w >> len) & 1) ? node->right : node->left;
+            ++len;
+        }
+        table[w] = node && node->symbol < 256 ? (unsigned short)(node->symbol | len << 9) : 0;
     }
-    for (int i = len - 1; i >= 0; --i)
-    {
-        const int byteIdx = bitPos >> 3;
-        const int bitOff = bitPos & 7;
-        if (bitOff == 0)
-            fout[byteIdx] = 0;
-        if (revBits[i])
-            fout[byteIdx] |= static_cast<unsigned __int8>(1u << bitOff);
-        ++bitPos;
-    }
-    *offset = bitPos;
 }
 
 void __cdecl Huff_Init(huffman_t *huff)
@@ -490,6 +306,5 @@ void __cdecl Huff_BuildFromData(huff_t *huff, const int *msg_hData)
         --numNodes;
     }
     huff->tree = heap[heapHead];
-    Huff_RegisterFastTable(huff);
 }
 

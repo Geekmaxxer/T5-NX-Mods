@@ -1,6 +1,8 @@
 #include "cm_world.h"
 #include "com_profilemapload.h"
 #include <cstring>
+#include <cmath>
+#include <vector>
 #include "cm_load.h"
 #include <server_mp/sv_main_mp.h>
 #include <xanim/xmodel_utils.h>
@@ -8,6 +10,44 @@
 #include <server/sv_game.h>
 
 cm_world_t cm_world;
+
+const dvar_t *cm_staticModelArrays;
+const dvar_t *cm_staticModelClip;
+
+// cm_staticModelArrays: the static model traces walk a sector's models and
+// read each one's contents through its XModel and its bounds from the far end
+// of its cStaticModel_s, for most of them only to skip it. Static models never
+// move and their contents are their XModel's, so both are copied into compact
+// arrays when the map links its static models: the same values in the same
+// order, the same results.
+static std::vector<int> s_staticModelContents;
+static std::vector<float> s_staticModelBounds; // absmin, absmax: 6 floats a model
+static const cStaticModel_s *s_staticModelArraysList;
+static unsigned int s_staticModelArraysCount;
+
+static void CM_BuildStaticModelArrays()
+{
+    s_staticModelArraysList = nullptr;
+    s_staticModelArraysCount = 0;
+    s_staticModelContents.resize(cm.numStaticModels);
+    s_staticModelBounds.resize(6 * (size_t)cm.numStaticModels);
+    for ( unsigned int i = 0; i < cm.numStaticModels; ++i )
+    {
+        const cStaticModel_s *model = &cm.staticModelList[i];
+        s_staticModelContents[i] = model->xmodel ? XModelGetContents(model->xmodel) : 0;
+        memcpy(&s_staticModelBounds[6 * i], model->absmin, sizeof(float) * 3);
+        memcpy(&s_staticModelBounds[6 * i + 3], model->absmax, sizeof(float) * 3);
+    }
+    s_staticModelArraysList = cm.staticModelList;
+    s_staticModelArraysCount = cm.numStaticModels;
+}
+
+// The arrays, when they are this map's and in use.
+static inline bool CM_UseStaticModelArrays()
+{
+    return cm_staticModelArrays && cm_staticModelArrays->current.enabled && s_staticModelArraysCount
+        && s_staticModelArraysList == cm.staticModelList && s_staticModelArraysCount == cm.numStaticModels;
+}
 
 void __cdecl CM_LinkWorld()
 {
@@ -500,6 +540,7 @@ unsigned int CM_LinkAllStaticModels()
     cStaticModel_s *staticModel; // [esp+0h] [ebp-8h]
     unsigned int i; // [esp+4h] [ebp-4h]
 
+    CM_BuildStaticModelArrays();
     i = 0;
     for ( staticModel = cm.staticModelList; ; ++staticModel )
     {
@@ -662,6 +703,27 @@ void __cdecl CM_PointTraceStaticModels(trace_t *results, const float *start, con
     end_[0] = *(_QWORD *)tw.extents.end.vec.v;
     LODWORD(end_[1]) = tw.extents.end.vec.u[2];
     HIDWORD(end_[1]) = LODWORD(results->fraction);
+    // cm_staticModelClip: the walk below runs over the whole segment, and
+    // tests the models of every sector it passes, far beyond the current hit
+    // too: its w coordinate runs from 0 to the starting fraction, so its own
+    // "p1[3] >= trace->fraction" stop only ends it after a static model hit.
+    // A model is linked below a sector only when its box lies strictly on one
+    // side of the split (CM_LinkStaticModel), so the ray can meet a model in a
+    // far child that it enters more than a unit beyond the current hit only
+    // beyond that hit, where its box test or its trace finds nothing nearer.
+    // That child is skipped: the same tests in the same order up to there.
+    tw.clipScale = 0.0f;
+    tw.clipMargin = 0.0f;
+    if ( cm_staticModelClip && cm_staticModelClip->current.enabled )
+    {
+        const float dx = end[0] - start[0], dy = end[1] - start[1], dz = end[2] - start[2];
+        const float len = sqrtf(dx * dx + dy * dy + dz * dz);
+        if ( len > 1.0f && results->fraction > 0.0f )
+        {
+            tw.clipScale = results->fraction;
+            tw.clipMargin = 1.0f / len;
+        }
+    }
     CM_PointTraceStaticModels_r(&tw, 1u, (const float *)start_, (const float *)end_, results);
 }
 
@@ -687,6 +749,7 @@ void __cdecl CM_PointTraceStaticModels_r(
     p1[1] = p1_[1];
     p1[2] = p1_[2];
     p1[3] = p1_[3];
+    const bool arrays = CM_UseStaticModelArrays();
     while ( 1 )
     {
         node = &cm_world.sectors[nodeIndex];
@@ -695,6 +758,14 @@ void __cdecl CM_PointTraceStaticModels_r(
         for ( modelnum = node->contents.staticModels; modelnum; modelnum = check->writable.nextModelInWorldSector )
         {
             check = &cm.staticModelList[modelnum - 1];
+            if ( arrays )
+            {
+                const float *bounds = &s_staticModelBounds[6 * (modelnum - 1)];
+                if ( (tw->contents & s_staticModelContents[modelnum - 1]) != 0
+                    && intersect_extents_aabb(&tw->extents, bounds, bounds + 3, trace->fraction) )
+                    CM_TraceStaticModel(check, trace, tw->extents.start.vec.v, tw->extents.end.vec.v, tw->contents);
+                continue;
+            }
             if ( (tw->contents & XModelGetContents(check->xmodel)) != 0 )
             {
                 if ( intersect_extents_aabb(&tw->extents, check->absmin, check->absmax, trace->fraction) )
@@ -729,6 +800,10 @@ void __cdecl CM_PointTraceStaticModels_r(
             mid[3] = (float)((float)(p2[3] - p1[3]) * frac) + p1[3];
             side = t2 >= 0.0;
             CM_PointTraceStaticModels_r(tw, node->tree.child[side], p1, mid, trace);
+            // cm_staticModelClip (CM_PointTraceStaticModels): the far child
+            // starts more than a unit beyond the current hit
+            if ( tw->clipScale > 0.0f && mid[3] > (trace->fraction + tw->clipMargin) * tw->clipScale )
+                return;
             nodeIndex = node->tree.child[1 - side];
             p1[0] = mid[0];
             p1[1] = mid[1];
@@ -779,6 +854,7 @@ int __cdecl CM_PointTraceStaticModelsComplete_r(
 
     p1[0] = *p1_;
     p1[1] = p1_[1];
+    const bool arrays = CM_UseStaticModelArrays();
     for ( p1[2] = p1_[2]; ; p1[2] = mid[2] )
     {
         while ( 1 )
@@ -789,6 +865,15 @@ int __cdecl CM_PointTraceStaticModelsComplete_r(
             for ( modelnum = node->contents.staticModels; modelnum; modelnum = check->writable.nextModelInWorldSector )
             {
                 check = &cm.staticModelList[modelnum - 1];
+                if ( arrays )
+                {
+                    const float *bounds = &s_staticModelBounds[6 * (modelnum - 1)];
+                    if ( (clip->contents & s_staticModelContents[modelnum - 1]) != 0
+                        && intersect_extents_aabb(&clip->extents, bounds, bounds + 3, 1.0)
+                        && !CM_TraceStaticModelComplete(check, clip->extents.start.vec.v, clip->extents.end.vec.v, clip->contents) )
+                        return 0;
+                    continue;
+                }
                 if ( (clip->contents & XModelGetContents(check->xmodel)) != 0
                     && intersect_extents_aabb(&clip->extents, check->absmin, check->absmax, 1.0)
                     && !CM_TraceStaticModelComplete(check, clip->extents.start.vec.v, clip->extents.end.vec.v, clip->contents) )

@@ -1027,8 +1027,49 @@ static void PlayerCmd_sprintButtonPressed_SP(scr_entref_t entref)
 }
 #endif
 
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+// ---------------------------------------------------------------------------------------------------------------
+// Dead Ops Arcade's player methods (retail SP, M:\claudeprojects\DEADOPSARCADE src/scr_deadops_builtins.cpp)
+// ---------------------------------------------------------------------------------------------------------------
+// GetScoreMultiplier / SetScoreMultiplier (retail 0x007D9BC0 / 0x007D9BE0): the packed multiplier (low 4 bits
+// multiplier - 1, the rest the bar in 1/512 steps) in the client state's score field after headshots - here
+// score.scoreboardColumns[3]. (Its net field stays 10 bits for crossplay: the HUD reads the full value from the local
+// server - cg_newDraw_mp.cpp)
+void __cdecl PlayerCmd_GetScoreMultiplier(scr_entref_t entref)
+{
+    Scr_AddInt(G_GetClientState(entref.entnum)->score.scoreboardColumns[3], SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl PlayerCmd_SetScoreMultiplier(scr_entref_t entref)
+{
+    G_GetClientState(entref.entnum)->score.scoreboardColumns[3] = Scr_GetInt(0, SCRIPTINSTANCE_SERVER);
+}
+
+// ClearDamageIndicator (retail 0x007D9A90): the damage that drives the directional damage indicator
+void __cdecl PlayerCmd_ClearDamageIndicator(scr_entref_t entref)
+{
+    if (entref.classnum)
+    {
+        Scr_ObjectError("not an entity", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    gentity_s *ent = &g_entities[entref.entnum];
+    if (!ent->client)
+    {
+        Scr_ObjectError(va("entity %i is not a player", entref.entnum), SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    ent->client->damage_blood = 0;
+}
+#endif
+
 const BuiltinMethodDef methods[] =
 {
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+  { "getscoremultiplier", &PlayerCmd_GetScoreMultiplier, 0 },
+  { "setscoremultiplier", &PlayerCmd_SetScoreMultiplier, 0 },
+  { "cleardamageindicator", &PlayerCmd_ClearDamageIndicator, 0 },
+#endif
   { "giveweapon", &PlayerCmd_giveWeapon, 0 },
   { "setblockweaponpickup", &PlayerCmd_setBlockWeaponPickup, 0 },
 #ifdef KISAK_SP
@@ -8860,7 +8901,7 @@ void __cdecl BG_SetPerk(unsigned int *perks, unsigned int perkIndex)
         __debugbreak();
     }
 #ifdef KISAK_SP
-    *perks |= BG_GetSPPerkMask(perkIndex);
+    BG_SetSPPerk(perks, perkIndex);
 #else
     if ( perkIndex >= 0x34
         && !Assert_MyHandler(
@@ -9041,7 +9082,7 @@ void __cdecl BG_UnsetPerk(unsigned int *perks, unsigned int perkIndex)
         __debugbreak();
     }
 #ifdef KISAK_SP
-    *perks &= ~BG_GetSPPerkMask(perkIndex);
+    BG_UnsetSPPerk(perks, perkIndex);
 #else
     if ( perkIndex >= 0x34
         && !Assert_MyHandler(

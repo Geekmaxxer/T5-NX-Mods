@@ -165,6 +165,56 @@ target_compile_options(${BIN_NAME} PRIVATE
     ${NX_COMMON_FLAGS}
 )
 
+# Hot CPU/SIMD engine translation units benefit measurably from -O3 vectorization on Cortex-A57.
+set(NX_HOT_O3_SOURCES
+    "${SRC_DIR}/gfx_d3d/r_model_skin.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dobj_skin.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs_static.cpp"
+    "${SRC_DIR}/gfx_d3d/r_dpvs.cpp"
+    "${SRC_DIR}/gfx_d3d/r_model_pose.cpp"
+    "${SRC_DIR}/gfx_d3d/r_water.cpp"
+    "${SRC_DIR}/gfx_d3d/r_shade.cpp"
+    "${SRC_DIR}/gfx_d3d/r_state.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_staticmodel.cpp"
+    "${SRC_DIR}/gfx_d3d/r_draw_bsp.cpp"
+    "${SRC_DIR}/gfx_d3d/r_add_bsp.cpp"
+    "${SRC_DIR}/gfx_d3d/r_drawsurf.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_tess.cpp"
+    "${SRC_DIR}/gfx_d3d/rb_light.cpp"
+    "${SRC_DIR}/gfx_d3d/r_pointlights.cpp"
+    "${SRC_DIR}/gfx_d3d/r_model_lighting.cpp"
+    "${SRC_DIR}/xanim/xanim_calc.cpp"
+    "${SRC_DIR}/xanim/dobj_skel.cpp"
+    "${SRC_DIR}/EffectsCore/fx_sprite.cpp"
+    "${SRC_DIR}/EffectsCore/fx_draw.cpp"
+    "${SRC_DIR}/EffectsCore/fx_update.cpp"
+    "${SRC_DIR}/EffectsCore/fx_update_util.cpp"
+    "${SRC_DIR}/EffectsCore/fx_marks.cpp"
+    "${SRC_DIR}/EffectsCore/fx_postlight.cpp"
+    "${SRC_DIR}/EffectsCore/fx_sort.cpp"
+    "${SRC_DIR}/EffectsCore/fx_system.cpp"
+    "${SRC_DIR}/EffectsCore/fx_beam.cpp"
+    "${SRC_DIR}/EffectsCore/fx_archive.cpp"
+    "${SRC_DIR}/EffectsCore/fx_random.cpp"
+    "${SRC_DIR}/EffectsCore/fx_shared_guest.cpp"
+    "${SRC_DIR}/EffectsCore/fx_unique_handle.cpp"
+    "${SRC_DIR}/universal/com_math.cpp"
+    "${SRC_DIR}/gfx_d3d/r_meshdata.cpp"
+    "${SRC_DIR}/gfx_d3d/r_sprite.cpp"
+    "${SRC_DIR}/glass/glass_renderer.cpp"
+    "${SRC_DIR}/glass/glass_shard.cpp"
+    "${SRC_DIR}/cgame_mp/cg_actors_mp.cpp"
+    "${SRC_DIR}/game/actor_physics.cpp"
+    "${SRC_DIR}/qcommon/cm_trace.cpp"
+    "${NX_DIR}/nx_snd.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tl/jobqueue/jobqueue_all.cpp"
+)
+foreach(_nx_hot_src IN LISTS NX_HOT_O3_SOURCES)
+    if(EXISTS "${_nx_hot_src}")
+        set_property(SOURCE "${_nx_hot_src}" APPEND PROPERTY COMPILE_OPTIONS "-O3")
+    endif()
+endforeach()
+
 # ----- Warning policy: sanitised sources build with warnings on -----
 #
 # The decompiled tree casts pointers through 32-bit ints in thousands of places.
@@ -545,7 +595,7 @@ file(MAKE_DIRECTORY "${OPENBLOPS_NX_OUTPUT_DIR}")
 # were ignored here before), so the title goes in through an explicit NACP.
 # The version is also the updater's (src/nx/nx_update.cpp): a GitHub release
 # whose tag differs from it is offered at start.
-set(NX_APP_VERSION "1.1.1")
+set(NX_APP_VERSION "1.2.0")
 set_property(SOURCE "${NX_DIR}/nx_update.cpp" APPEND PROPERTY
     COMPILE_DEFINITIONS "NX_APP_VERSION=\"${NX_APP_VERSION}\"")
 if(NX_SP)
@@ -554,11 +604,11 @@ if(NX_SP)
     else()
         set(NX_NACP_NAME "OpenBlops-NX: ZMSaver")
     endif()
-    set(NX_NACP_AUTHOR "HDErick, NaGa, TheGabr0, Geekmaxxer")
-    set(NX_NACP_VERSION "1.0.0")
+    set(NX_NACP_AUTHOR "HDErick, NaGa, TheGabr0, Joolace, Geekmaxxer")
+    set(NX_NACP_VERSION "1.1.0")
 else()
     set(NX_NACP_NAME "${NX_NRO_NAME}")
-    set(NX_NACP_AUTHOR "HDErick, NaGa, TheGabr0")
+    set(NX_NACP_AUTHOR "HDErick, NaGa, Bap, Joolace")
     set(NX_NACP_VERSION "${NX_APP_VERSION}")
 endif()
 nx_generate_nacp("${NX_NRO_NAME}.nacp"

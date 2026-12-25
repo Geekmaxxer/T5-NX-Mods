@@ -2062,16 +2062,8 @@ LABEL_9:
                 {
                     do
                     {
-                        if ( notifyInfo->time < info->state.oldTime
-                            && !Assert_MyHandler(
-                                        "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim.cpp",
-                                        1717,
-                                        0,
-                                        "%s",
-                                        "state->oldTime <= notifyInfo->time") )
-                        {
-                            __debugbreak();
-                        }
+                        // Custom animations can list notetracks out of time order (zombie_kow);
+                        // such a notify still fires, as in the retail game, which had no assert here.
                         if ( info->notifyName )
                         {
                             v19 = info->notifyName;
@@ -2093,16 +2085,8 @@ LABEL_9:
             {
                 do
                 {
-                    if ( notifyInfo->time < info->state.oldTime
-                        && !Assert_MyHandler(
-                                    "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim.cpp",
-                                    1737,
-                                    0,
-                                    "%s",
-                                    "state->oldTime <= notifyInfo->time") )
-                    {
-                        __debugbreak();
-                    }
+                    // Custom animations can list notetracks out of time order (zombie_kow);
+                    // such a notify still fires, as in the retail game, which had no assert here.
                     if ( info->notifyName )
                     {
                         v20 = info->notifyName;
@@ -2126,16 +2110,8 @@ LABEL_9:
             {
                 do
                 {
-                    if ( notifyInfo->time < info->state.oldTime
-                        && !Assert_MyHandler(
-                                    "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim.cpp",
-                                    1680,
-                                    0,
-                                    "%s",
-                                    "state->oldTime <= notifyInfo->time") )
-                    {
-                        __debugbreak();
-                    }
+                    // Custom animations can list notetracks out of time order (zombie_kow);
+                    // such a notify still fires, as in the retail game, which had no assert here.
                     if ( info->notifyName )
                     {
                         v17 = info->notifyName;
@@ -2270,17 +2246,9 @@ signed int __cdecl XAnimGetNextNotifyIndex(const XAnimParts *parts, float time)
     {
         __debugbreak();
     }
-    if ( bestNotifyInfo != parts->notify
-        && bestNotifyInfo->time <= bestNotifyInfo[-1].time
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim.cpp",
-                    1466,
-                    0,
-                    "%s",
-                    "bestNotifyInfo == parts->notify || bestNotifyInfo->time > (bestNotifyInfo - 1)->time") )
-    {
-        __debugbreak();
-    }
+    // The asserting build also required strictly increasing notetrack times.
+    // Custom animations can have two notetracks at one time (zombie_kow); the
+    // first of them is returned, as the retail game did.
     return bestNotifyInfo - parts->notify;
 }
 

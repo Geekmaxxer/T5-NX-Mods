@@ -18,6 +18,7 @@
 #include <game_mp/g_main_mp.h>
 #include <glass/glass_server.h>
 #include <DynEntity/DynEntity_server.h>
+#include <server_mp/sv_init_mp.h>
 
 unsigned int __cdecl SV_ClipHandleForEntity(const gentity_s *ent)
 {
@@ -145,7 +146,6 @@ void    SV_LinkEntity(gentity_s *gEnt)
     }
     currentAngles = gEnt->r.currentAngles;
     currentOrigin = gEnt->r.currentOrigin;
-#ifndef NDEBUG
     angles = (float *)LODWORD(gEnt->r.currentAngles[0]);
     if (((unsigned int)angles & 0x7F800000) == 0x7F800000
         || (v55 = *((_DWORD *)currentAngles + 1), (v55 & 0x7F800000) == 0x7F800000)
@@ -172,7 +172,6 @@ void    SV_LinkEntity(gentity_s *gEnt)
             "!IS_NAN((origin)[0]) && !IS_NAN((origin)[1]) && !IS_NAN((origin)[2])"))
             __debugbreak();
     }
-#endif
     SnapAngles(currentAngles);
     if (gEnt->r.bmodel)
     {
@@ -245,9 +244,16 @@ void    SV_LinkEntity(gentity_s *gEnt)
     gEnt->r.absmax[2] = gEnt->r.absmax[2] + 1.0;
     ent->numClusters = 0;
     ent->lastCluster = 0;
+    // sv_linkLeafStop: only the first 128 leaves are kept, and the last leaf
+    // is read only when 16 clusters came first, so the walk stops with the
+    // list full and the last leaf is found only when it is read.
+    const bool leafStop = sv_linkLeafStop && sv_linkLeafStop->current.enabled;
     if ((gEnt->r.svFlags & 0x19) == 0)
     {
-        num_leafs = CM_BoxLeafnums(gEnt->r.absmin, gEnt->r.absmax, leafs, 128, &lastLeaf);
+        if (leafStop)
+            num_leafs = CM_BoxLeafnumsFirst(gEnt->r.absmin, gEnt->r.absmax, leafs, 128);
+        else
+            num_leafs = CM_BoxLeafnums(gEnt->r.absmin, gEnt->r.absmax, leafs, 128, &lastLeaf);
         if (!num_leafs)
         {
         LABEL_42:
@@ -266,6 +272,8 @@ void    SV_LinkEntity(gentity_s *gEnt)
         }
         if (*(_DWORD *)&cluster[2] != num_leafs)
         {
+            if (leafStop)
+                lastLeaf = CM_BoxLastLeaf(gEnt->r.absmin, gEnt->r.absmax);
             v2 = CM_LeafCluster(lastLeaf);
             ent->lastCluster = v2;
         }

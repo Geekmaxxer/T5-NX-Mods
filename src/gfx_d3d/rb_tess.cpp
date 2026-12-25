@@ -267,7 +267,7 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
                 }
                 else
                 {
-                    args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)runStartPtr, args.triCount);
+                    args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)runStartPtr, args.triCount);
                 }
                 R_DrawIndexedPrimitive(&context.state->prim, &args);
             }
@@ -288,7 +288,7 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
                     if (packedTris && packedTris + tris > maxChunkTris)
                     {
                         args.triCount = packedTris;
-                        args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)s_compactCodeIndices, packedTris);
+                        args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)s_compactCodeIndices, packedTris);
                         R_DrawIndexedPrimitive(&context.state->prim, &args);
                         packedTris = 0;
                     }
@@ -305,7 +305,7 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
                         }
                         else
                         {
-                            args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)srcIdx, tris);
+                            args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)srcIdx, tris);
                         }
                         R_DrawIndexedPrimitive(&context.state->prim, &args);
                     }
@@ -318,7 +318,7 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
                 if (packedTris)
                 {
                     args.triCount = packedTris;
-                    args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)s_compactCodeIndices, packedTris);
+                    args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)s_compactCodeIndices, packedTris);
                     R_DrawIndexedPrimitive(&context.state->prim, &args);
                 }
             }
@@ -1350,30 +1350,13 @@ void __cdecl R_DrawXModelSkinnedUncached(GfxCmdBufContext context, XSurface *xsu
     args.triCount = XSurfaceGetNumTris(xsurf);
     args.vertexCount = XSurfaceGetNumVerts(xsurf);
     context.state->prim.frameStats.geoIndexCount += 3 * args.triCount;
-    if ( xsurf->indexBuffer )
-    {
-        if ( context.state->prim.indexBuffer != xsurf->indexBuffer )
-            R_ChangeIndices(&context.state->prim, xsurf->indexBuffer);
-        args.baseIndex = 0;
-    }
-    else
-    {
-        args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)xsurf->triIndices, args.triCount);
-    }
+    args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)xsurf->triIndices, args.triCount);
     R_CheckVertexDataOverflow(32 * args.vertexCount);
     vertexOffset = R_SetVertexData(context.state, skinnedVert, args.vertexCount, 32);
     vb = gfxBuf.dynamicVertexBuffer->buffer;
     iassert(vb);
-    if ( (vertexOffset & 31u) == 0 )
-    {
-        R_SetStreamSource(&context.state->prim, vb, 0, 0x20u);
-        R_DrawIndexedPrimitiveBaseVertex(&context.state->prim, &args, (int)(vertexOffset >> 5));
-    }
-    else
-    {
-        R_SetStreamSource(&context.state->prim, vb, vertexOffset, 0x20u);
-        R_DrawIndexedPrimitive(&context.state->prim, &args);
-    }
+    R_SetStreamSource(&context.state->prim, vb, vertexOffset, 0x20u);
+    R_DrawIndexedPrimitive(&context.state->prim, &args);
 
     iassert(context.state->prim.primStats);
 
@@ -1535,24 +1518,12 @@ unsigned int __cdecl R_TessXModelSkinnedDrawSurfList(
                 R_TextureOverride(data, context, modelSurf->info.dobjModelIndex, currTextureOverride);
             drawSurfMask.packed = -234946560;
             drawSurfKey = drawSurf.packed & 0xFFFFFFFFF1FF0000uLL;
-            unsigned int lastLightingHandle = ~0u;
-            unsigned int lastProbe = ~0u;
             do
             {
                 if (prepassContext.state)
                     R_DrawXModelSkinnedModelSurf(prepassContext, modelSurf);
-                const unsigned int lightingHandle = modelSurf->info.lightingHandle;
-                const unsigned int probe = (unsigned int)((drawSurf.packed >> 25) & 7u);
-                if (lightingHandle != lastLightingHandle)
-                {
-                    lastLightingHandle = lightingHandle;
-                    R_SetModelLightingCoordsForSource(lightingHandle, commonSource);
-                }
-                if (probe != lastProbe)
-                {
-                    lastProbe = probe;
-                    R_SetReflectionProbe(context, probe);
-                }
+                R_SetModelLightingCoordsForSource(modelSurf->info.lightingHandle, commonSource);
+                R_SetReflectionProbe(context, (drawSurf.packed >> 25) & 7);
                 R_SetupPassPerPrimArgs(context);
                 R_DrawXModelSkinnedModelSurf(context, modelSurf);
                 if (++drawSurfIndex == drawSurfCount)
@@ -2695,22 +2666,14 @@ unsigned int __cdecl R_TessBModel(const GfxDrawSurfListArgs *listArgs, GfxCmdBuf
                     r_burnedDestructibleColor->current.value,
                     fade,
                     0.0);
-                constantSet = bmodelSurf->shaderConstSet ? bmodelSurf->shaderConstSet : nullptr;
-                if (constantSet || savedConstantSet.used)
-                {
-                    if (savedConstantSet.used)
-                        RB_ApplyShaderConstantSet(commonSource, &savedConstantSet);
-                    if (constantSet)
-                    {
-                        RB_SaveCurrentShaderConstantSetValues(&savedConstantSet, commonSource, constantSet);
-                        v3 = RB_ApplyShaderConstantSet(commonSource, constantSet);
-                        updatedConstant |= v3;
-                    }
-                    else
-                    {
-                        savedConstantSet.used = 0;
-                    }
-                }
+                if (bmodelSurf->shaderConstSet)
+                    constantSet = bmodelSurf->shaderConstSet;
+                else
+                    constantSet = 0;
+                RB_ApplyShaderConstantSet(commonSource, &savedConstantSet);
+                RB_SaveCurrentShaderConstantSetValues(&savedConstantSet, commonSource, constantSet);
+                v3 = RB_ApplyShaderConstantSet(commonSource, constantSet);
+                updatedConstant |= v3;
                 R_SetupPassCriticalPixelShaderArgs(context);
                 if (updatedConstant)
                     R_SetupPassVertexShaderArgs(context);
@@ -2761,8 +2724,7 @@ unsigned int __cdecl R_TessBModel(const GfxDrawSurfListArgs *listArgs, GfxCmdBuf
         if (args.triCount > 0)
             R_DrawBModelPrim(&prepassContext, &context, &args);
     } while (drawSurfIndex != drawSurfCount && (drawSurfMask.packed & drawSurf.packed) == drawSurfKey);
-    if (savedConstantSet.used)
-        RB_ApplyShaderConstantSet(commonSource, &savedConstantSet);
+    RB_ApplyShaderConstantSet(commonSource, &savedConstantSet);
     context.state->prim.primStats = 0;
     return drawSurfIndex;
 }

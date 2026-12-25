@@ -192,12 +192,16 @@ void tlAtomicMutex::Unlock()
 {
   if ( this->LockCount-- == 1 )
   {
-      __atomic_store_n(&ThreadId, 0ull, __ATOMIC_RELEASE);
+      volatile int barrier = 0;
+      InterlockedExchange((volatile long *)&barrier, 0);
+
+      ThreadId = 0;
   }
 }
 
 bool __thiscall tlAtomicMutex::TryLock()
 {
+    volatile unsigned int Target; // [esp+1Ch] [ebp-10h] BYREF
     tlAtomicMutex *ThisPtr2; // [esp+20h] [ebp-Ch]
     unsigned __int64 CurThread; // [esp+24h] [ebp-8h]
 
@@ -216,6 +220,8 @@ bool __thiscall tlAtomicMutex::TryLock()
         }
         else
         {
+            Target = 0;
+            InterlockedExchange(&Target, 0);
             this->LockCount = 1;
             return 1;
         }
@@ -226,9 +232,13 @@ bool __thiscall tlAtomicMutex::TryLock()
 void tlSharedAtomicMutex::Unlock()
 {
     tlSharedAtomicMutex *m = ThisPtr;
-    if ( --m->LockCount == 0 )
+    const uint32_t tid = GetCurrentThreadId();
+
+    int newCount = InterlockedDecrement((volatile long *)&m->LockCount);
+
+    if (newCount == 0)
     {
-        __atomic_store_n(&m->ThreadId, 0ull, __ATOMIC_RELEASE);
+        InterlockedExchange64((volatile long long *)&m->ThreadId, 0);
     }
 }
 
@@ -294,6 +304,10 @@ void tlSharedAtomicMutex::Lock()
         jqCpuYield(spin);
     }
 
+    // weird compiler artifact from original code
+    volatile int target = 0;
+    InterlockedExchange((volatile long *)&target, 0);
+
     m->LockCount = 1;
 #endif
 }
@@ -303,6 +317,8 @@ bool jqAtomicHeap::GetAvailableBlock(jqAtomicHeap::LevelInfo *FitLevel, int *Fit
   int NCells; // edx
   int v4; // eax
   signed __int64 v5; // rdi
+  unsigned int v7; // ebx
+  unsigned int v8; // edx
   int v9; // [esp+18h] [ebp-4h]
 
   NCells = FitLevel->NCells;
@@ -319,9 +335,11 @@ bool jqAtomicHeap::GetAvailableBlock(jqAtomicHeap::LevelInfo *FitLevel, int *Fit
   }
 #if defined(__GNUC__) || defined(__clang__)
   v9 = __builtin_clzll((unsigned long long)v5);
+  (void)v7;
+  (void)v8;
 #else
-  unsigned int v7 = 0x80000000;
-  unsigned int v8 = 0;
+  v7 = 0x80000000;
+  v8 = 0;
   v9 = 0;
   if ( v5 >= 0 )
   {
@@ -335,9 +353,10 @@ bool jqAtomicHeap::GetAvailableBlock(jqAtomicHeap::LevelInfo *FitLevel, int *Fit
   }
 #endif
   *FitSlot = 63 - v9 + (v4 << 6);
-  // Caller holds jqAtomicHeap::Mutex, so plain bitwise update is race-free.
-  FitLevel->CellAvailable[v4] = v5 & ~(1LL << ((63 - v9) & 0x3F));
-  return 1;
+  return _InterlockedCompareExchange64(
+           (volatile signed __int64 *)&FitLevel->CellAvailable[v4],
+           v5 & ~(1LL << ((63 - v9) & 0x3F)),
+           v5) == v5;
 }
 
 char jqAtomicHeap::AllocBlock(jqAtomicHeap::LevelInfo **FitLevel, int *FitSlot)
@@ -359,12 +378,12 @@ int jqAtomicHeap::SplitBlock(
 {
   jqAtomicHeap::LevelInfo *i; // edi
 
-  for ( i = Level; i > LevelTo; i->CellAvailable[(Slot + 1) >> 6] |= (1ULL << ((Slot + 1) & 0x3F)) )
+  for ( i = Level; i > LevelTo; tlAtomicOr(&i->CellAvailable[(Slot + 1) / 64], 1LL << ((Slot + 1) & 0x3F)) )
   {
     Slot *= 2;
     --i;
   }
-  i->CellAllocated[Slot >> 6] |= (1ULL << (Slot & 0x3F));
+  tlAtomicOr(&i->CellAllocated[Slot / 64], 1LL << (Slot & 0x3F));
   return Slot;
 }
 
@@ -380,8 +399,8 @@ unsigned __int8 *jqAtomicHeap::AllocLevel(int LevelIdx)
   if ( !jqAtomicHeap::AllocBlock(&FitLevel, &LevelIdx) )
         return 0;
   v5 = jqAtomicHeap::SplitBlock(FitLevel, LevelIdx, v3);
-  this->ThisPtr->TotalBlocks += 1u;
-  this->ThisPtr->TotalUsed += v3->BlockSize;
+  tlAtomicAdd(&this->ThisPtr->TotalBlocks, 1u);
+  tlAtomicAdd(&this->ThisPtr->TotalUsed, v3->BlockSize);
   return &this->HeapBase[v5 * v3->BlockSize];
 }
 
@@ -529,14 +548,29 @@ LABEL_3:
         volatile uint64_t *cell =
             &level->CellAvailable[cellIndex];
 
-        // Caller holds jqAtomicHeap::Mutex; plain buddy check/clear is race-free.
-        uint64_t oldValue = *cell;
-        if ((oldValue & mask) == 0)
-            return;
+        while (true)
+        {
+            uint64_t oldValue = *cell;
 
-        *cell = oldValue & ~mask;
-        ++(*FitLevel);   // move to parent level
-        *FitSlot >>= 1;  // parent slot
+            if ((oldValue & mask) == 0)
+                return;
+
+            uint64_t newValue = oldValue & ~mask;
+
+            // cmpxchg8b equivalent
+            if (_InterlockedCompareExchange64(
+                (volatile LONG64 *)cell,
+                newValue,
+                oldValue) == (LONG64)oldValue)
+            {
+                // Successful merge
+
+                ++(*FitLevel);   // move to parent level
+                *FitSlot >>= 1;  // parent slot
+                break;           // continue outer loop
+            }
+
+        }
     }
 #endif
 }
@@ -603,11 +637,11 @@ void jqAtomicHeap::Free(jqAtomicHeap::LevelInfo *Ptr)
 
     unsigned long long bitMask = 1ULL << bitIndex;
 
-    level->CellAllocated[cellIndex] &= ~bitMask;
+    tlAtomicAnd(&level->CellAllocated[cellIndex], ~bitMask);
 
-    // Update heap stats (caller holds jqAtomicHeap::Mutex)
-    this->TotalBlocks -= 1u;
-    this->TotalUsed -= level->BlockSize;
+    // Update heap stats
+    tlAtomicAdd((volatile unsigned int *)&this->TotalBlocks, -1);
+    tlAtomicAdd((volatile unsigned int *)&this->TotalUsed, -(int)level->BlockSize);
 
     // Try to merge upward (buddy merge)
     this->MergeBlocks(&level, &slot);
@@ -617,7 +651,6 @@ void jqAtomicHeap::Free(jqAtomicHeap::LevelInfo *Ptr)
     bitIndex = slot & 63;
     bitMask = 1ULL << bitIndex;
 
-#ifndef NDEBUG
     // Validate: block must not already be marked available
     if (level->CellAvailable[cellIndex] & bitMask)
     {
@@ -628,10 +661,9 @@ void jqAtomicHeap::Free(jqAtomicHeap::LevelInfo *Ptr)
             "jqAtomicHeap error detected, invalid tree state."
         );
     }
-#endif
 
     // Mark block available
-    level->CellAvailable[cellIndex] |= bitMask;
+    tlAtomicOr(&level->CellAvailable[cellIndex], bitMask);
 
     //tlAtomicMutex::Unlock(&this->Mutex);
     this->Mutex.Unlock();
@@ -873,11 +905,7 @@ bool __cdecl jqPoll(jqBatchGroup *GroupID)
     {
         __debugbreak();
     }
-#if defined(__GNUC__) || defined(__clang__)
-    return __atomic_load_n(&p_group->BatchCount, __ATOMIC_ACQUIRE) != 0;
-#else
     return p_group->BatchCount != 0;
-#endif
 }
 
 bool __cdecl jqAreJobsQueued(jqBatchGroup *GroupID)
@@ -939,6 +967,8 @@ char __cdecl jqCanBatchExecute()
 
 bool __cdecl jqWorkerSleep()
 {
+  volatile unsigned int Target; // [esp+0h] [ebp-4h] BYREF
+
   while ( !jqPool.group.QueuedBatchCount )
   {
     if ( jqStopSignal )
@@ -950,6 +980,9 @@ bool __cdecl jqWorkerSleep()
       WaitForSingleObject(jqNewJobAdded, 20u);
     _InterlockedExchangeAdd(&jqSleepingWorkersCount, 0xFFFFFFFF);
   }
+  SwitchToThread();
+  Target = 0;
+  InterlockedExchange(&Target, 0);
   return !jqStopSignal;
 }
 
@@ -1141,7 +1174,12 @@ void jqLockBatchPoolInternal()
 
 void __cdecl jqUnlockBatchPoolInternal()
 {
-  __atomic_store_n(&jqPoolLock, 0u, __ATOMIC_RELEASE);
+  volatile unsigned int Target; // [esp+0h] [ebp-4h] BYREF
+
+  Target = 0;
+  InterlockedExchange(&Target, 0);
+  while ( _InterlockedCompareExchange(&jqPoolLock, 0, 1) != 1 )
+    ;
 }
 
 void __cdecl jqKeepWorkersAwake()
@@ -1544,16 +1582,16 @@ void __cdecl jqWorkerLoop(jqWorker *Worker, jqBatchGroup *GroupID, bool BreakWhe
             {
                 jqCurBatch = &CurBatch;
                 ret = 1;
-                if (!CurBatch.ConditionalAddress)
-                    goto LABEL_9;
+                tick64 = tlPcGetTick().QuadPart;
 
                 if (CachedConditionalAddress == CurBatch.ConditionalAddress
                     && CachedConditionalValue == CurBatch.ConditionalValue)
                 {
                     break;
                 }
+                if (!CurBatch.ConditionalAddress)
+                    goto LABEL_9;
 
-                tick64 = tlPcGetTick().QuadPart;
                 if (tick64 - lastConditionalCheckTime > 50000)
                 {
                     if (*(_DWORD *)CurBatch.ConditionalAddress >= CurBatch.ConditionalValue)
@@ -1672,7 +1710,13 @@ void __cdecl jqWorkerLoop(jqWorker *Worker, jqBatchGroup *GroupID, bool BreakWhe
             }
             else
             {
+                //v9 = *(_QWORD *)&tlPcGetTick() - __PAIR64__(HighPart, LowPart);
+                totalTime = tlPcGetTick().QuadPart - tick64;
+                Worker->WorkTime += totalTime;
+                //v10 = __CFADD__((_DWORD)v9, v4->WorkTime);
+                //LODWORD(v4->WorkTime) += v9;
                 doHighPriority = 1;
+                //HIDWORD(v4->WorkTime) += HIDWORD(v9) + v10;
             }
             goto LABEL_21;
         }
@@ -1719,18 +1763,11 @@ void __cdecl jqTempWorkerLoop(jqWorker *Worker, jqBatchGroup *GroupID, bool (__c
   doHighPriority = 1;
   memset(&CurBatch, 0, 28);
 
-  int waitSpin = 0;
   for ( ; !callback(context); doHighPriority = 1 )
   {
-    if ( GroupID && __atomic_load_n(&GroupID->QueuedBatchCount, __ATOMIC_ACQUIRE) == 0 )
-    {
-      jqWaitYield(waitSpin);
-      continue;
-    }
     numJobs = jqGetQueuedBatchCount(0);
     if ( jqPopNextBatch(v4, &doHighPriority, GroupID, &CurBatch) )
     {
-      waitSpin = 0;
       do
       {
         Module = CurBatch.Module;
@@ -1843,10 +1880,6 @@ LABEL_15:
       }
       while ( jqPopNextBatch(Worker, &doHighPriority, GroupID, &CurBatch) );
     }
-    else
-    {
-      jqWaitYield(waitSpin);
-    }
   }
 LABEL_24:
   jqCurWorker = 0;
@@ -1936,12 +1969,13 @@ void __cdecl jqFlush(jqBatchGroup *GroupID, unsigned __int64 batchCount)
     while (1)
     {
         // Retail SP jqFlush @ 0x008F3350: read queued before executing, with
-        // a SEQ_CST Dekker barrier between them. Reading executing first can
+        // an interlocked barrier between them. Reading executing first can
         // observe two zeroes while a worker moves the last queued job to execution.
-        const unsigned int queuedBatchCount = __atomic_load_n(&p_group->QueuedBatchCount, __ATOMIC_RELAXED);
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        if (queuedBatchCount + __atomic_load_n(&p_group->ExecutingBatchCount, __ATOMIC_ACQUIRE) == 0
-            && __atomic_load_n(&p_group->BatchCount, __ATOMIC_ACQUIRE) <= batchCount)
+        const unsigned int queuedBatchCount = p_group->QueuedBatchCount;
+        LONG barrier = 0;
+        InterlockedExchange(&barrier, 0);
+        if (queuedBatchCount + p_group->ExecutingBatchCount == 0
+            && p_group->BatchCount <= batchCount)
             break;
 
         if (queuedBatchCount != 0)

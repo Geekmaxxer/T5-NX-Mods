@@ -319,32 +319,14 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
         allVisibleLightTypesMask |= (visibleLights[i].type == 3) ? 1u : 2u;
     const bool debugLightLines = r_debugShowPrimaryLightLines && r_debugShowPrimaryLightLines->current.integer == 1;
     const bool showLodInfo = r_showLodInfo && r_showLodInfo->current.integer != 0;
-    const bool showCullSModels = r_showCullSModels->current.enabled;
-    const bool showSModelNames = r_showSModelNames->current.enabled;
-    const bool showCounts = r_showTriCounts->current.enabled || r_showVertCounts->current.enabled || r_showSurfCounts->current.enabled;
-    const bool dumpLodInfo = r_staticModelDumpLodInfo->current.enabled;
-    const float sunDir0 = p_sunShadow->viewDir[0];
-    const float sunDir1 = p_sunShadow->viewDir[1];
-    const float sunDir2 = p_sunShadow->viewDir[2];
-    const float sunCutoff = p_sunShadow->viewDirDist + p_sunShadow->sunShadowDrawDist;
-    for ( smodelIndex = 0; smodelIndex < (int)smodelCount; ++smodelIndex )
+    for ( smodelIndex = 0; smodelIndex < smodelCount; ++smodelIndex )
     {
-        if ( !visData[smodelIndex] )
-        {
-            while ( smodelIndex + 8 <= (int)smodelCount && (((uintptr_t)&visData[smodelIndex]) & 7u) == 0 )
-            {
-                uint64_t visWord;
-                memcpy(&visWord, &visData[smodelIndex], sizeof(visWord));
-                if ( visWord != 0 )
-                    break;
-                smodelIndex += 8;
-            }
-            if ( smodelIndex >= (int)smodelCount || !visData[smodelIndex] )
-                continue;
-        }
+        if ( visData[smodelIndex] )
         {
             inst = &smodelDrawInsts[smodelIndex];
             mins = smodelInsts[smodelIndex].mins;
+            //_mm_prefetch((const char *)&inst[1], 1);
+            //_mm_prefetch((const char *)mins + 40, 1);
             v24 = 0;
             v35 = Vec3Distance(inst->placement.origin, origin);
             v64 = v35;
@@ -362,9 +344,6 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
                 for ( i = 0; i < visibleLightCount; ++i )
                 {
                     v21 = &visibleLights[i];
-                    const unsigned int lightBit = (v21->type == 3) ? 1u : 2u;
-                    if ( v28 & lightBit )
-                        continue;
                     v5 = PointToBoxDistSq(v21->origin, mins, mins + 3);
                     if ( v21->radius * v21->radius >= v5 )
                     {
@@ -386,7 +365,9 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
             v18 = v17[v51][0];
             v19 = v17[v52][1];
             v20 = v17[v56][2];
-            v65 = (v18 * sunDir0 + v19 * sunDir1 + v20 * sunDir2) > sunCutoff;
+            v65 = (float)((float)((float)((float)(v18 * p_sunShadow->viewDir[0]) + (float)(v19 * p_sunShadow->viewDir[1]))
+                                                    + (float)(v20 * p_sunShadow->viewDir[2]))
+                                    - p_sunShadow->viewDirDist) > p_sunShadow->sunShadowDrawDist;
             v26 = 0;
             if ( model_ != model
                 || reflectionProbeIndex != currentProbeIndex
@@ -418,9 +399,15 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
                 visLightsMask = v28;
                 noDynamicShadow = v65;
             }
-            const float invScale = (inst->placement.scale > 1.0f) ? (1.0f / inst->placement.scale) : 1.0f;
-            val = invScale * v64;
-            adjustedDist = invScale * v35;
+            if ( inst->placement.scale >= 1.0 )
+                v15 = inst->placement.scale;
+            else
+                v15 = 1.0f;
+            v23 = v15;
+            v6 = I_fres(v15);
+            val = v6 * v64;
+            v7 = I_fres(v23);
+            adjustedDist = v7 * v35;
             lod = XModelGetLodForDist(model_, adjustedDist, val, noLodCullOut);
             if ( lod < 0 || v26 )
             {
@@ -428,9 +415,8 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
             }
             else
             {
-                if ( smodelIndex < (int)v27 )
+                if ( smodelIndex < v27 )
                     scene.dynSModelVisBitsCamera[(unsigned int)smodelIndex >> 5] |= 1 << (smodelIndex & 0x1F);
-#ifndef NDEBUG
                 if ( lod < 0
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_add_staticmodel.cpp",
@@ -441,8 +427,7 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
                 {
                     __debugbreak();
                 }
-#endif
-                if ( showCullSModels )
+                if ( r_showCullSModels->current.enabled )
                 {
                     R_AddDebugBox(
                         &frontEndDataOut->debugGlobals,
@@ -462,7 +447,7 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
                         colorDkRed,
                         0);
                 }
-                if ( showSModelNames )
+                if ( r_showSModelNames->current.enabled )
                 {
                     Name = (char *)XModelGetName(model_);
                     R_AddDebugString(&frontEndDataOut->debugGlobals, inst->placement.origin, colorWhite, 0.30000001, Name);
@@ -471,11 +456,12 @@ void __cdecl R_AddAllStaticModelSurfacesCamera(
                 {
                     dist = (model_->flags & 0x80000) != 0;
                     vala = model_->lodInfo[lod].dist;
-                    ShodLodInfo(inst->placement.origin, lod, model_->numLods, adjustedDist, vala, dist);
+                    v9 = I_fres(v23);
+                    adjustedDista = v9 * v35;
+                    ShodLodInfo(inst->placement.origin, lod, model_->numLods, adjustedDista, vala, dist);
                 }
-                if ( showCounts )
-                    R_ShowCountsStaticModel(smodelIndex, lod);
-                if ( dumpLodInfo )
+                R_ShowCountsStaticModel(smodelIndex, lod);
+                if ( r_staticModelDumpLodInfo->current.enabled )
                     R_DumpStaticModelLodInfo(inst, v35);
                 if ( R_AllocStaticModelLighting(inst, smodelIndex) )
                 {

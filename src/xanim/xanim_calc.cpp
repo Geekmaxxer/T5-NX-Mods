@@ -125,6 +125,13 @@ void    DObjCalcAnim(DObj *obj, int *partBits)
 LABEL_22:
     if ( !v22 )
     {
+        mat = obj->skel.mat;
+        for ( n = 0; n < obj->numBones; ++n )
+        {
+            //if ( bitarray<160>::testBit((bitarray<160> *)p_skel, n) )
+            if (p_skel->partBits.anim.testBit(n))
+                DObjCalcAnim_RepairBone(obj, n, &mat[n]);
+        }
         for ( ii = 0; ii < 5; ++ii )
             p_skel->partBits.anim[ii] |= partBits[ii];
         for ( jj = 0; jj < 5; ++jj )
@@ -135,7 +142,7 @@ LABEL_22:
             //bitarray<160>::setBit(&v29.ignorePartBits, 159);
             v29.ignorePartBits.setBit(159);
             AnimInfo = GetAnimInfo(localTree->children);
-            XAnimCalc(obj, AnimInfo, 1.0f, 1, 0, &v29, 0, obj->skel.mat);
+            XAnimCalc(obj, AnimInfo, 1.0, 1, 0, &v29, 0, obj->skel.mat);
         }
         if ( v29.bLeftHandGripIKActive )
             obj->flags |= 0x10u;
@@ -149,11 +156,12 @@ LABEL_22:
             v12 = localModels[kk];
             for ( mm = v12->numRootBones; mm; --mm )
             {
+                //if ( bitarray<160>::testBit(&v29.animPartBits, v15) )
                 if ( v29.animPartBits.testBit(v15) )
                 {
+                    //if ( bitarray<160>::testBit((bitarray<160> *)p_skel, v15) )
                     if ( p_skel->partBits.anim.testBit(v15) )
                     {
-#ifndef NDEBUG
                         if ( v15 >= obj->numBones )
                         {
                             v4 = va("model %d: '%s'", kk, localModels[kk]->name);
@@ -166,7 +174,6 @@ LABEL_22:
                                             v4) )
                                 __debugbreak();
                         }
-#endif
                         DObjCalcAnim_RepairBone(obj, v15, v21);
                     }
                 }
@@ -243,7 +250,6 @@ void __cdecl XAnimCalc(
     float firstWeight; // [esp+3Ch] [ebp-4h]
 
     tree = obj->localTree;
-#ifndef NDEBUG
     if ( !obj->localTree
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp", 1853, 0, "%s", "tree") )
     {
@@ -254,7 +260,6 @@ void __cdecl XAnimCalc(
     {
         __debugbreak();
     }
-#endif
     if ( info->animToModel )
     {
         if ( bClear )
@@ -393,30 +398,18 @@ void __cdecl XAnimCalc(
 
 bool __cdecl IsInfoAdditive(const XAnimInfo *info)
 {
-#ifndef NDEBUG
     if ( !info && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp", 196, 0, "%s", "info") )
         __debugbreak();
-#endif
     return !info->animToModel && (info->animParent.flags & 0x10) != 0;
 }
 
 void __cdecl XAnimClearRotTransArray(const DObj *obj, DObjAnimMat *rotTransArray, XAnimCalcAnimInfo *info)
 {
-    const int numBones = obj->numBones;
-#if defined(__aarch64__) && !defined(_MSC_VER)
-    const float32x4_t vZero = vdupq_n_f32(0.0f);
-    for ( int modelPartIndex = 0; modelPartIndex < numBones; ++modelPartIndex )
+    signed int modelPartIndex; // [esp+4h] [ebp-4h]
+
+    for ( modelPartIndex = 0; modelPartIndex < obj->numBones; ++modelPartIndex )
     {
-        if ( !info->ignorePartBits.testBit(modelPartIndex) )
-        {
-            vst1q_f32(rotTransArray->quat, vZero);
-            vst1q_f32(rotTransArray->trans, vZero);
-        }
-        ++rotTransArray;
-    }
-#else
-    for ( int modelPartIndex = 0; modelPartIndex < numBones; ++modelPartIndex )
-    {
+        //if ( !bitarray<160>::testBit(&info->ignorePartBits, modelPartIndex) )
         if ( !info->ignorePartBits.testBit(modelPartIndex) )
         {
             rotTransArray->quat[0] = 0.0f;
@@ -430,7 +423,6 @@ void __cdecl XAnimClearRotTransArray(const DObj *obj, DObjAnimMat *rotTransArray
         }
         ++rotTransArray;
     }
-#endif
 }
 
 void __cdecl XAnimCalcLeaf(XAnimInfo *info, float weightScale, DObjAnimMat *rotTransArray, XAnimCalcAnimInfo *animInfo)
@@ -440,10 +432,8 @@ void __cdecl XAnimCalcLeaf(XAnimInfo *info, float weightScale, DObjAnimMat *rotT
 
     parts = info->parts;
     animToModel = info->animToModel;
-#ifndef NDEBUG
     if ( !parts && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp", 1567, 0, "%s", "parts") )
         __debugbreak();
-#endif
     if ( parts->bLeftHandGripIK )
         animInfo->bLeftHandGripIKActive = 1;
     XAnimCalcLeafInternal(
@@ -456,21 +446,21 @@ void __cdecl XAnimCalcLeaf(XAnimInfo *info, float weightScale, DObjAnimMat *rotT
         &animInfo->ignorePartBits);
 }
 
-static inline void __cdecl XAnim_GetTimeIndex_unsigned_short_(
+void __cdecl XAnim_GetTimeIndex_unsigned_short_(
         const XAnimTime *animTime,
         const unsigned __int16 *indices,
         int tableSize,
         int *keyFrameIndex,
         float *keyFrameLerpFrac)
 {
-  unsigned int low;
-  unsigned int lowa;
-  unsigned int frameIndex;
-  int index;
-  int high;
-  int higha;
+  unsigned int low; // [esp+18h] [ebp-10h]
+  unsigned int lowa; // [esp+18h] [ebp-10h]
+  unsigned int frameIndex; // [esp+1Ch] [ebp-Ch]
+  int index; // [esp+20h] [ebp-8h]
+  int high; // [esp+24h] [ebp-4h]
+  int higha; // [esp+24h] [ebp-4h]
 
-  index = (int)((float)tableSize * animTime->time);
+  index = (int)(float)((float)tableSize * animTime->time);
   frameIndex = animTime->frameIndex;
   if ( frameIndex >= indices[index] )
   {
@@ -498,7 +488,7 @@ static inline void __cdecl XAnim_GetTimeIndex_unsigned_short_(
   else
   {
     low = 0;
-    high = index;
+    high = (int)(float)((float)tableSize * animTime->time);
     while ( frameIndex < indices[--high] )
     {
       index = (high + low) >> 1;
@@ -516,7 +506,6 @@ static inline void __cdecl XAnim_GetTimeIndex_unsigned_short_(
     index = high;
   }
 LABEL_16:
-#ifndef NDEBUG
   if ( frameIndex < indices[index]
     && !Assert_MyHandler(
           "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -537,12 +526,10 @@ LABEL_16:
   {
     __debugbreak();
   }
-#endif
-  *keyFrameLerpFrac = (animTime->frameFrac - (float)indices[index])
+  *keyFrameLerpFrac = (float)(animTime->frameFrac - (float)indices[index])
                     / (float)(indices[index + 1] - indices[index]);
   *keyFrameIndex = index;
-#ifndef NDEBUG
-  if ( (*keyFrameLerpFrac < 0.0f || *keyFrameLerpFrac > 1.0f)
+  if ( (*keyFrameLerpFrac < 0.0 || *keyFrameLerpFrac > 1.0)
     && !Assert_MyHandler(
           "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
           176,
@@ -554,71 +541,6 @@ LABEL_16:
   {
     __debugbreak();
   }
-#endif
-}
-
-static inline void XAnimAccumLerpedQuat4(const __int16 *src8, float frac, float weightScale, float *dstQuat)
-{
-#if defined(__aarch64__) && !defined(_MSC_VER)
-    const float32x4_t vNorm = vdupq_n_f32(0.000030518509f);
-    const float32x4_t vFrom = vmulq_f32(vcvtq_f32_s32(vmovl_s16(vld1_s16(src8))), vNorm);
-    const float32x4_t vTo   = vmulq_f32(vcvtq_f32_s32(vmovl_s16(vld1_s16(src8 + 4))), vNorm);
-    const float32x4_t vDir  = vfmaq_n_f32(vFrom, vsubq_f32(vTo, vFrom), frac);
-    const float32x4_t vDst  = vld1q_f32(dstQuat);
-    const float dot = vaddvq_f32(vmulq_f32(vDir, vDst));
-    const float scale = dot < 0.0f ? -weightScale : weightScale;
-    vst1q_f32(dstQuat, vfmaq_n_f32(vDst, vDir, scale));
-#else
-    const float k = 0.000030518509f;
-    float d0 = (src8[0] + (src8[4] - src8[0]) * frac) * k;
-    float d1 = (src8[1] + (src8[5] - src8[1]) * frac) * k;
-    float d2 = (src8[2] + (src8[6] - src8[2]) * frac) * k;
-    float d3 = (src8[3] + (src8[7] - src8[3]) * frac) * k;
-    float scale = (d0 * dstQuat[0] + d1 * dstQuat[1] + d2 * dstQuat[2] + d3 * dstQuat[3] < 0.0f) ? -weightScale : weightScale;
-    dstQuat[0] += scale * d0;
-    dstQuat[1] += scale * d1;
-    dstQuat[2] += scale * d2;
-    dstQuat[3] += scale * d3;
-#endif
-}
-
-static inline void XAnimAccumConstQuat4(const __int16 *src4, float weightScale, float *dstQuat)
-{
-#if defined(__aarch64__) && !defined(_MSC_VER)
-    const float32x4_t vDir = vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vld1_s16(src4))), 0.000030518509f);
-    const float32x4_t vDst = vld1q_f32(dstQuat);
-    const float dot = vaddvq_f32(vmulq_f32(vDir, vDst));
-    const float scale = dot < 0.0f ? -weightScale : weightScale;
-    vst1q_f32(dstQuat, vfmaq_n_f32(vDst, vDir, scale));
-#else
-    const float k = 0.000030518509f;
-    float d0 = src4[0] * k, d1 = src4[1] * k, d2 = src4[2] * k, d3 = src4[3] * k;
-    float scale = (d0 * dstQuat[0] + d1 * dstQuat[1] + d2 * dstQuat[2] + d3 * dstQuat[3] < 0.0f) ? -weightScale : weightScale;
-    dstQuat[0] += scale * d0;
-    dstQuat[1] += scale * d1;
-    dstQuat[2] += scale * d2;
-    dstQuat[3] += scale * d3;
-#endif
-}
-
-static inline void XAnimAccumLerpedQuat2(const __int16 *src4, float frac, float weightScale, float *dstQuat)
-{
-    const float k = 0.000030518509f;
-    const float d2 = ((float)src4[0] + ((float)src4[2] - (float)src4[0]) * frac) * k;
-    const float d3 = ((float)src4[1] + ((float)src4[3] - (float)src4[1]) * frac) * k;
-    const float scale = (d2 * dstQuat[2] + d3 * dstQuat[3] < 0.0f) ? -weightScale : weightScale;
-    dstQuat[2] += scale * d2;
-    dstQuat[3] += scale * d3;
-}
-
-static inline void XAnimAccumConstQuat2(const __int16 *src2, float weightScale, float *dstQuat)
-{
-    const float k = 0.000030518509f;
-    const float d2 = (float)src2[0] * k;
-    const float d3 = (float)src2[1] * k;
-    const float scale = (d2 * dstQuat[2] + d3 * dstQuat[3] < 0.0f) ? -weightScale : weightScale;
-    dstQuat[2] += scale * d2;
-    dstQuat[3] += scale * d3;
 }
 
 void __cdecl XAnimCalcParts_unsigned_short_(
@@ -759,7 +681,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -771,7 +692,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         {
             __debugbreak();
         }
-#endif
         //if (!ignorePartBits->testBit(modelPartIndex))
         if (!ignorePartBits->testBit(modelPartIndex))
             rotTransArray[modelPartIndex].quat[3] = rotTransArray[modelPartIndex].quat[3] + weightScale;
@@ -795,7 +715,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -807,7 +726,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         if ((int)tableSize >= 64)
         {
@@ -850,7 +768,22 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     LABEL_54:
         if (v45)
         {
-            XAnimAccumLerpedQuat2(&randomDataShort[2 * keyFrameIndex], keyFrameLerpFrac, weightScale, rotTransArray[modelPartIndex].quat);
+            frame = &randomDataShort[2 * keyFrameIndex];
+            fromVec.v[0] = 0.0f;
+            fromVec.v[1] = 0.0f;
+            fromVec.v[2] = (float)*frame * 0.000030518509f;
+            fromVec.v[3] = (float)frame[1] * 0.000030518509f;
+            toVec.v[0] = 0.0f;
+            toVec.v[1] = 0.0f;
+            toVec.v[2] = (float)frame[2] * 0.000030518509f;
+            toVec.v[3] = (float)frame[3] * 0.000030518509f;
+            v41 = keyFrameLerpFrac;
+            scale = weightScale;
+            start = rotTransArray[modelPartIndex].quat;
+            Vec4Lerp(fromVec.v, toVec.v, keyFrameLerpFrac, result);
+            if ((float)((float)((float)((float)(result[0] * *start) + (float)(result[1] * start[1])) + (float)(result[2] * start[2])) + (float)(result[3] * start[3])) < 0.0)
+                scale = -scale;
+            Vec4Mad(start, scale, result, start);
         }
         ++animPartIndex;
         randomDataShort += 2 * tableSize + 2;
@@ -859,7 +792,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -871,7 +803,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         if ((int)tableSize >= 64)
         {
@@ -912,7 +843,23 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     LABEL_75:
         if (v35)
         {
-            XAnimAccumLerpedQuat4(&randomDataShort[4 * v66], frac, weightScale, rotTransArray[modelPartIndex].quat);
+            v67 = &randomDataShort[4 * v66];
+            from[0] = (float)*v67 * 0.000030518509f;
+            from[1] = (float)v67[1] * 0.000030518509f;
+            from[2] = (float)v67[2] * 0.000030518509f;
+            from[3] = (float)v67[3] * 0.000030518509f;
+            to[0] = (float)v67[4] * 0.000030518509f;
+            to[1] = (float)v67[5] * 0.000030518509f;
+            to[2] = (float)v67[6] * 0.000030518509f;
+            to[3] = (float)v67[7] * 0.000030518509f;
+            v31 = frac;
+            v32 = weightScale;
+            quat = rotTransArray[modelPartIndex].quat;
+            Vec4Lerp(from, to, frac, dir);
+            if ((float)((float)((float)((float)(dir[0] * *quat) + (float)(dir[1] * quat[1])) + (float)(dir[2] * quat[2]))
+                + (float)(dir[3] * quat[3])) < 0.0)
+                v32 = -v32;
+            Vec4Mad(quat, v32, dir, quat);
         }
         ++animPartIndex;
         randomDataShort += 4 * tableSize + 4;
@@ -921,7 +868,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -933,10 +879,20 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         {
             __debugbreak();
         }
-#endif
         if (!ignorePartBits->testBit(modelPartIndex))
         {
-            XAnimAccumConstQuat2(dataShort, weightScale, rotTransArray[modelPartIndex].quat);
+            frameVec.u[0] = 0.0f;
+            frameVec.u[1] = 0.0f;
+            frameVec.v[2] = (float)*dataShort * 0.000030518509f;
+            frameVec.v[3] = (float)dataShort[1] * 0.000030518509f;
+            v29 = &rotTransArray[modelPartIndex];
+            v30 = weightScale;
+            if ((float)((float)((float)((float)(0.0 * v29->quat[0]) + (float)(0.0 * v29->quat[1])) + (float)(frameVec.v[2] * v29->quat[2])) + (float)(frameVec.v[3] * v29->quat[3])) < 0.0)
+                v30 = -v30;
+            v29->quat[0] = (float)(v30 * frameVec.v[0]) + v29->quat[0];
+            v29->quat[1] = (float)(v30 * frameVec.v[1]) + v29->quat[1];
+            v29->quat[2] = (float)(v30 * frameVec.v[2]) + v29->quat[2];
+            v29->quat[3] = (float)(v30 * frameVec.v[3]) + v29->quat[3];
         }
         ++animPartIndex;
         dataShort += 2;
@@ -945,7 +901,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -957,10 +912,20 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         {
             __debugbreak();
         }
-#endif
         if (!ignorePartBits->testBit(modelPartIndex))
         {
-            XAnimAccumConstQuat4(dataShort, weightScale, rotTransArray[modelPartIndex].quat);
+            v61 = (float)*dataShort * 0.000030518509f;
+            v62 = (float)dataShort[1] * 0.000030518509f;
+            v63 = (float)dataShort[2] * 0.000030518509f;
+            v64 = (float)dataShort[3] * 0.000030518509f;
+            v27 = &rotTransArray[modelPartIndex];
+            v28 = weightScale;
+            if ((float)((float)((float)((float)(v61 * v27->quat[0]) + (float)(v62 * v27->quat[1])) + (float)(v63 * v27->quat[2])) + (float)(v64 * v27->quat[3])) < 0.0)
+                v28 = -v28;
+            v27->quat[0] = (float)(v28 * v61) + v27->quat[0];
+            v27->quat[1] = (float)(v28 * v62) + v27->quat[1];
+            v27->quat[2] = (float)(v28 * v63) + v27->quat[2];
+            v27->quat[3] = (float)(v28 * v64) + v27->quat[3];
         }
         ++animPartIndex;
         dataShort += 4;
@@ -970,7 +935,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte++];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -982,7 +946,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         if ((int)tableSize >= 64)
         {
@@ -1043,7 +1006,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte++];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1055,7 +1017,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         if ((int)tableSize >= 64)
         {
@@ -1114,7 +1075,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1126,7 +1086,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         {
             __debugbreak();
         }
-#endif
         if (!ignorePartBits->testBit(modelPartIndex))
             XAnimWeightedAccumTrans(weightScale, (float *)dataInt, &rotTransArray[modelPartIndex]);
         ++animPartIndex;
@@ -1137,7 +1096,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte];
-#ifndef NDEBUG
         if (modelPartIndex >= 160
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1148,7 +1106,6 @@ void __cdecl XAnimCalcParts_unsigned_short_(
         {
             __debugbreak();
         }
-#endif
         if (!ignorePartBits->testBit(modelPartIndex))
             rotTransArray[modelPartIndex].transWeight = rotTransArray[modelPartIndex].transWeight + weightScale;
         ++animPartIndex;
@@ -1156,21 +1113,21 @@ void __cdecl XAnimCalcParts_unsigned_short_(
     }
 }
 
-static inline void __cdecl XAnim_GetTimeIndex_unsigned_char_(
+void __cdecl XAnim_GetTimeIndex_unsigned_char_(
     const XAnimTime *animTime,
     const unsigned __int8 *indices,
     int tableSize,
     int *keyFrameIndex,
     float *keyFrameLerpFrac)
 {
-    unsigned int low;
-    unsigned int lowa;
-    unsigned int frameIndex;
-    int index;
-    int high;
-    int higha;
+    unsigned int low; // [esp+18h] [ebp-10h]
+    unsigned int lowa; // [esp+18h] [ebp-10h]
+    unsigned int frameIndex; // [esp+1Ch] [ebp-Ch]
+    int index; // [esp+20h] [ebp-8h]
+    int high; // [esp+24h] [ebp-4h]
+    int higha; // [esp+24h] [ebp-4h]
 
-    index = (int)((float)tableSize * animTime->time);
+    index = (int)(float)((float)tableSize * animTime->time);
     frameIndex = animTime->frameIndex;
     if (frameIndex >= indices[index])
     {
@@ -1198,7 +1155,7 @@ static inline void __cdecl XAnim_GetTimeIndex_unsigned_char_(
     else
     {
         low = 0;
-        high = index;
+        high = (int)(float)((float)tableSize * animTime->time);
         while (frameIndex < indices[--high])
         {
             index = (high + low) >> 1;
@@ -1216,7 +1173,6 @@ static inline void __cdecl XAnim_GetTimeIndex_unsigned_char_(
         index = high;
     }
 LABEL_16:
-#ifndef NDEBUG
     if (frameIndex < indices[index]
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1237,12 +1193,10 @@ LABEL_16:
     {
         __debugbreak();
     }
-#endif
-    *keyFrameLerpFrac = (animTime->frameFrac - (float)indices[index])
+    *keyFrameLerpFrac = (float)(animTime->frameFrac - (float)indices[index])
         / (float)(indices[index + 1] - indices[index]);
     *keyFrameIndex = index;
-#ifndef NDEBUG
-    if ((*keyFrameLerpFrac < 0.0f || *keyFrameLerpFrac > 1.0f)
+    if ((*keyFrameLerpFrac < 0.0 || *keyFrameLerpFrac > 1.0)
         && !Assert_MyHandler(
             "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
             176,
@@ -1254,7 +1208,6 @@ LABEL_16:
     {
         __debugbreak();
     }
-#endif
 }
 
 void __cdecl XAnimCalcParts_unsigned_char_(
@@ -1374,7 +1327,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1386,7 +1338,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         {
             __debugbreak();
         }
-#endif
         if (!ignorePartBits->testBit(modelPartIndex))
             rotTransArray[modelPartIndex].quat[3] = rotTransArray[modelPartIndex].quat[3] + weightScale;
         ++animPartIndex;
@@ -1409,7 +1360,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1421,7 +1371,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         v28 = dataByte;
         dataByte += tableSize + 1;
@@ -1436,7 +1385,24 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         }
         if (v27)
         {
-            XAnimAccumLerpedQuat2(&randomDataShort[2 * keyFrameIndex], keyFrameLerpFrac, weightScale, rotTransArray[modelPartIndex].quat);
+            frame = &randomDataShort[2 * keyFrameIndex];
+            fromVec.v[0] = 0.0f;
+            fromVec.v[1] = 0.0f;
+            fromVec.v[2] = (float)*frame * 0.000030518509f;
+            fromVec.v[3] = (float)frame[1] * 0.000030518509f;
+            toVec.v[0] = 0.0f;
+            toVec.v[1] = 0.0f;
+            toVec.v[2] = (float)frame[2] * 0.000030518509f;
+            toVec.v[3] = (float)frame[3] * 0.000030518509f;
+            v23 = keyFrameLerpFrac;
+            scale = weightScale;
+            start = rotTransArray[modelPartIndex].quat;
+            Vec4Lerp(fromVec.v, toVec.v, keyFrameLerpFrac, result);
+            if ((float)((float)((float)((float)(result[0] * *start) + (float)(result[1] * start[1]))
+                + (float)(result[2] * start[2]))
+                + (float)(result[3] * start[3])) < 0.0)
+                scale = -scale;
+            Vec4Mad(start, scale, result, start);
         }
         ++animPartIndex;
         randomDataShort += 2 * tableSize + 2;
@@ -1445,7 +1411,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1457,7 +1422,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         v22 = dataByte;
         dataByte += tableSize + 1;
@@ -1472,7 +1436,21 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         }
         if (v21)
         {
-            XAnimAccumLerpedQuat4(&randomDataShort[4 * v44], frac, weightScale, rotTransArray[modelPartIndex].quat);
+            v45 = &randomDataShort[4 * v44];
+            from[0] = (float)*v45 * 0.000030518509f;
+            from[1] = (float)v45[1] * 0.000030518509f;
+            from[2] = (float)v45[2] * 0.000030518509f;
+            from[3] = (float)v45[3] * 0.000030518509f;
+            to[0] = (float)v45[4] * 0.000030518509f;
+            to[1] = (float)v45[5] * 0.000030518509f;
+            to[2] = (float)v45[6] * 0.000030518509f;
+            to[3] = (float)v45[7] * 0.000030518509f;
+            v18 = weightScale;
+            v19 = &rotTransArray[modelPartIndex];
+            Vec4Lerp(from, to, frac, dir);
+            if ((float)((float)((float)((float)(dir[0] * v19->quat[0]) + (float)(dir[1] * v19->quat[1])) + (float)(dir[2] * v19->quat[2])) + (float)(dir[3] * v19->quat[3])) < 0.0)
+                v18 = -weightScale;
+            Vec4Mad(v19->quat, v18, dir, v19->quat);
         }
         ++animPartIndex;
         randomDataShort += 4 * tableSize + 4;
@@ -1481,7 +1459,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1493,10 +1470,20 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         {
             __debugbreak();
         }
-#endif
         if (!ignorePartBits->testBit(modelPartIndex))
         {
-            XAnimAccumConstQuat2(dataShort, weightScale, rotTransArray[modelPartIndex].quat);
+            frameVec.u[0] = 0.0f;
+            frameVec.u[1] = 0.0f;
+            frameVec.v[2] = (float)*dataShort * 0.000030518509f;
+            frameVec.v[3] = (float)dataShort[1] * 0.000030518509f;
+            v16 = &rotTransArray[modelPartIndex];
+            v17 = weightScale;
+            if ((float)((float)((float)((float)(0.0 * v16->quat[0]) + (float)(0.0 * v16->quat[1])) + (float)(frameVec.v[2] * v16->quat[2])) + (float)(frameVec.v[3] * v16->quat[3])) < 0.0)
+                v17 = -weightScale;
+            v16->quat[0] = (float)(v17 * frameVec.v[0]) + v16->quat[0];
+            v16->quat[1] = (float)(v17 * frameVec.v[1]) + v16->quat[1];
+            v16->quat[2] = (float)(v17 * frameVec.v[2]) + v16->quat[2];
+            v16->quat[3] = (float)(v17 * frameVec.v[3]) + v16->quat[3];
         }
         ++animPartIndex;
         dataShort += 2;
@@ -1505,7 +1492,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1517,10 +1503,20 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         {
             __debugbreak();
         }
-#endif
         if (!ignorePartBits->testBit(modelPartIndex))
         {
-            XAnimAccumConstQuat4(dataShort, weightScale, rotTransArray[modelPartIndex].quat);
+            v39 = (float)*dataShort * 0.000030518509f;
+            v40 = (float)dataShort[1] * 0.000030518509f;
+            v41 = (float)dataShort[2] * 0.000030518509f;
+            v42 = (float)dataShort[3] * 0.000030518509f;
+            v14 = &rotTransArray[modelPartIndex];
+            v15 = weightScale;
+            if ((float)((float)((float)((float)(v39 * v14->quat[0]) + (float)(v40 * v14->quat[1])) + (float)(v41 * v14->quat[2])) + (float)(v42 * v14->quat[3])) < 0.0)
+                v15 = -weightScale;
+            v14->quat[0] = (float)(v15 * v39) + v14->quat[0];
+            v14->quat[1] = (float)(v15 * v40) + v14->quat[1];
+            v14->quat[2] = (float)(v15 * v41) + v14->quat[2];
+            v14->quat[3] = (float)(v15 * v42) + v14->quat[3];
         }
         ++animPartIndex;
         dataShort += 4;
@@ -1530,7 +1526,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte++];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1542,7 +1537,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         v13 = dataByte;
         dataByte += tableSize + 1;
@@ -1576,7 +1570,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte++];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1588,7 +1581,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         v11 = dataByte;
         dataByte += tableSize + 1;
@@ -1622,7 +1614,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte];
-#ifndef NDEBUG
         if ((unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1634,7 +1625,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         {
             __debugbreak();
         }
-#endif
         if (!ignorePartBits->testBit(modelPartIndex))
             XAnimWeightedAccumTrans(weightScale, (float *)dataInt, &rotTransArray[modelPartIndex]);
         ++animPartIndex;
@@ -1645,7 +1635,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte];
-#ifndef NDEBUG
         if (modelPartIndex >= 160
             && !Assert_MyHandler(
                 "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1656,7 +1645,6 @@ void __cdecl XAnimCalcParts_unsigned_char_(
         {
             __debugbreak();
         }
-#endif
         if (!ignorePartBits->testBit(modelPartIndex))
             rotTransArray[modelPartIndex].transWeight = rotTransArray[modelPartIndex].transWeight + weightScale;
         ++animPartIndex;
@@ -1802,7 +1790,6 @@ void __cdecl XAnimCalcNonLoopEnd(
     while ( animPartIndex < size )
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ( (unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1814,7 +1801,6 @@ void __cdecl XAnimCalcNonLoopEnd(
         {
             __debugbreak();
         }
-#endif
         if ( !ignorePartBits->testBit(modelPartIndex) )
         {
             totalRotTrans = &rotTransArray[modelPartIndex];
@@ -1826,7 +1812,6 @@ void __cdecl XAnimCalcNonLoopEnd(
     while ( animPartIndex < size )
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ( (unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1838,7 +1823,6 @@ void __cdecl XAnimCalcNonLoopEnd(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         if ( useSmallIndices )
         {
@@ -1874,7 +1858,6 @@ void __cdecl XAnimCalcNonLoopEnd(
     while ( animPartIndex < size )
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ( (unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1886,7 +1869,6 @@ void __cdecl XAnimCalcNonLoopEnd(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         if ( useSmallIndices )
         {
@@ -1922,7 +1904,6 @@ void __cdecl XAnimCalcNonLoopEnd(
     while ( animPartIndex < size )
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ( (unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1934,7 +1915,6 @@ void __cdecl XAnimCalcNonLoopEnd(
         {
             __debugbreak();
         }
-#endif
         if ( !ignorePartBits->testBit(modelPartIndex) )
         {
             dir_2[0] = 0.0f;
@@ -1942,8 +1922,10 @@ void __cdecl XAnimCalcNonLoopEnd(
             dir_2[2] = (float)*dataShort * 0.000030518509f; // v29
             dir_2[3] = (float)dataShort[1] * 0.000030518509f; // v30
             v12 = weightScale;
-            if ( (dir_2[2] * rotTransArray[modelPartIndex].quat[2]
-                + dir_2[3] * rotTransArray[modelPartIndex].quat[3]) < 0.0f )
+            if ( (float)((float)((float)((float)(0.0 * rotTransArray[modelPartIndex].quat[0])
+                                                                 + (float)(0.0 * rotTransArray[modelPartIndex].quat[1]))
+                                                 + (float)(dir[2] * rotTransArray[modelPartIndex].quat[2]))
+                                 + (float)(dir[3] * rotTransArray[modelPartIndex].quat[3])) < 0.0 )
                 v12 = -weightScale;
             Vec4Mad(rotTransArray[modelPartIndex].quat, v12, dir_2, rotTransArray[modelPartIndex].quat);
         }
@@ -1954,7 +1936,6 @@ void __cdecl XAnimCalcNonLoopEnd(
     while ( animPartIndex < size )
     {
         modelPartIndex = animToModel[animPartIndex];
-#ifndef NDEBUG
         if ( (unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -1966,7 +1947,6 @@ void __cdecl XAnimCalcNonLoopEnd(
         {
             __debugbreak();
         }
-#endif
         if ( !ignorePartBits->testBit(modelPartIndex) )
         {
             dir4[0] = (float)*dataShort * 0.000030518509f;
@@ -1989,7 +1969,6 @@ void __cdecl XAnimCalcNonLoopEnd(
     while ( animPartIndex < size )
     {
         modelPartIndex = animToModel[*dataByte++];
-#ifndef NDEBUG
         if ( (unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -2001,7 +1980,6 @@ void __cdecl XAnimCalcNonLoopEnd(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         if ( useSmallIndices )
         {
@@ -2048,7 +2026,6 @@ void __cdecl XAnimCalcNonLoopEnd(
     while ( animPartIndex < size )
     {
         modelPartIndex = animToModel[*dataByte++];
-#ifndef NDEBUG
         if ( (unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -2060,7 +2037,6 @@ void __cdecl XAnimCalcNonLoopEnd(
         {
             __debugbreak();
         }
-#endif
         tableSize = (unsigned __int16)*dataShort++;
         if ( useSmallIndices )
         {
@@ -2105,7 +2081,6 @@ void __cdecl XAnimCalcNonLoopEnd(
     while ( animPartIndex < size )
     {
         modelPartIndex = animToModel[*dataByte];
-#ifndef NDEBUG
         if ( (unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -2117,7 +2092,6 @@ void __cdecl XAnimCalcNonLoopEnd(
         {
             __debugbreak();
         }
-#endif
         if ( !ignorePartBits->testBit(modelPartIndex) )
         {
             totalRotTrans = &rotTransArray[modelPartIndex];
@@ -2139,7 +2113,6 @@ void __cdecl XAnimCalcNonLoopEnd(
     while ( animPartIndex < size )
     {
         modelPartIndex = animToModel[*dataByte];
-#ifndef NDEBUG
         if ( (unsigned int)modelPartIndex >= 0xA0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\xanim\\xanim_calc.cpp",
@@ -2151,7 +2124,6 @@ void __cdecl XAnimCalcNonLoopEnd(
         {
             __debugbreak();
         }
-#endif
         if ( !ignorePartBits->testBit(modelPartIndex) )
         {
             totalRotTrans = &rotTransArray[modelPartIndex];
@@ -2192,22 +2164,21 @@ DObjAnimMat *__cdecl XAnimGetCalcBuffer(XAnimCalcAnimInfo *info, const DObj *obj
 
 void __cdecl XAnimScaleRotTransArray(int numBones, const XAnimCalcAnimInfo *info, DObjAnimMat *rotTransArray)
 {
-    for ( signed int i = 0; i < numBones; ++i )
+    float r; // [esp+8h] [ebp-8h]
+    signed int i; // [esp+Ch] [ebp-4h]
+
+    for ( i = 0; i < numBones; ++i )
     {
-        if ( !info->ignorePartBits.testBit(i) && rotTransArray->transWeight != 0.0f )
+        if ( !info->ignorePartBits.testBit(i) && rotTransArray->transWeight != 0.0 )
         {
-            const float r = 1.0f / rotTransArray->transWeight;
-#if defined(__aarch64__) && !defined(_MSC_VER)
-            vst1q_f32(rotTransArray->quat, vmulq_n_f32(vld1q_f32(rotTransArray->quat), r));
-#else
-            rotTransArray->quat[0] *= r;
-            rotTransArray->quat[1] *= r;
-            rotTransArray->quat[2] *= r;
-            rotTransArray->quat[3] *= r;
-#endif
-            rotTransArray->trans[0] *= r;
-            rotTransArray->trans[1] *= r;
-            rotTransArray->trans[2] *= r;
+            r = 1.0 / rotTransArray->transWeight;
+            rotTransArray->quat[0] = r * rotTransArray->quat[0];
+            rotTransArray->quat[1] = r * rotTransArray->quat[1];
+            rotTransArray->quat[2] = r * rotTransArray->quat[2];
+            rotTransArray->quat[3] = r * rotTransArray->quat[3];
+            rotTransArray->trans[0] = r * rotTransArray->trans[0];
+            rotTransArray->trans[1] = r * rotTransArray->trans[1];
+            rotTransArray->trans[2] = r * rotTransArray->trans[2];
         }
         ++rotTransArray;
     }
@@ -2219,35 +2190,30 @@ void __cdecl XAnimNormalizeRotScaleTransArray(
                 float weightScale,
                 DObjAnimMat *rotTransArray)
 {
-    for ( signed int i = 0; i < numBones; ++i )
+    float v4; // [esp+8h] [ebp-28h]
+    float v5; // [esp+10h] [ebp-20h]
+    float r; // [esp+28h] [ebp-8h]
+    signed int i; // [esp+2Ch] [ebp-4h]
+
+    for ( i = 0; i < numBones; ++i )
     {
         if ( !info->ignorePartBits.testBit(i) )
         {
-#if defined(__aarch64__) && !defined(_MSC_VER)
-            const float32x4_t q = vld1q_f32(rotTransArray->quat);
-            const float r = vaddvq_f32(vmulq_f32(q, q));
-            if ( r != 0.0f )
+            r = Vec4LengthSq(rotTransArray->quat);
+            if ( r != 0.0 )
             {
-                const float v5 = I_rsqrt(r) * weightScale;
-                vst1q_f32(rotTransArray->quat, vmulq_n_f32(q, v5));
+                v5 = I_rsqrt(r) * weightScale;
+                rotTransArray->quat[0] = v5 * rotTransArray->quat[0];
+                rotTransArray->quat[1] = v5 * rotTransArray->quat[1];
+                rotTransArray->quat[2] = v5 * rotTransArray->quat[2];
+                rotTransArray->quat[3] = v5 * rotTransArray->quat[3];
             }
-#else
-            const float r = Vec4LengthSq(rotTransArray->quat);
-            if ( r != 0.0f )
+            if ( rotTransArray->transWeight != 0.0 )
             {
-                const float v5 = I_rsqrt(r) * weightScale;
-                rotTransArray->quat[0] *= v5;
-                rotTransArray->quat[1] *= v5;
-                rotTransArray->quat[2] *= v5;
-                rotTransArray->quat[3] *= v5;
-            }
-#endif
-            if ( rotTransArray->transWeight != 0.0f )
-            {
-                const float v4 = weightScale / rotTransArray->transWeight;
-                rotTransArray->trans[0] *= v4;
-                rotTransArray->trans[1] *= v4;
-                rotTransArray->trans[2] *= v4;
+                v4 = weightScale / rotTransArray->transWeight;
+                rotTransArray->trans[0] = v4 * rotTransArray->trans[0];
+                rotTransArray->trans[1] = v4 * rotTransArray->trans[1];
+                rotTransArray->trans[2] = v4 * rotTransArray->trans[2];
                 rotTransArray->transWeight = weightScale;
             }
         }
@@ -2262,42 +2228,52 @@ void __cdecl XAnimMadRotTransArray(
                 const DObjAnimMat *rotTrans,
                 DObjAnimMat *totalRotTrans)
 {
-    for ( signed int i = 0; i < numBones; ++i )
+    float v5; // [esp+Ch] [ebp-3Ch]
+    float v6; // [esp+14h] [ebp-34h]
+    float r; // [esp+2Ch] [ebp-1Ch]
+    signed int i; // [esp+30h] [ebp-18h]
+    float addQuat; // [esp+38h] [ebp-10h]
+    float addQuat_4; // [esp+3Ch] [ebp-Ch]
+    float addQuat_8; // [esp+40h] [ebp-8h]
+    float addQuat_12; // [esp+44h] [ebp-4h]
+
+    for ( i = 0; i < numBones; ++i )
     {
         if ( !info->ignorePartBits.testBit(i) )
         {
-#if defined(__aarch64__) && !defined(_MSC_VER)
-            const float32x4_t qSrc = vld1q_f32(rotTrans->quat);
-            const float r = vaddvq_f32(vmulq_f32(qSrc, qSrc));
-            if ( r != 0.0f )
+            if ( (float)((float)((float)((float)(totalRotTrans->quat[0] * rotTrans->quat[0])
+                                                                 + (float)(totalRotTrans->quat[1] * rotTrans->quat[1]))
+                                                 + (float)(totalRotTrans->quat[2] * rotTrans->quat[2]))
+                                 + (float)(totalRotTrans->quat[3] * rotTrans->quat[3])) >= 0.0 )
             {
-                const float32x4_t qDst = vld1q_f32(totalRotTrans->quat);
-                const float dot = vaddvq_f32(vmulq_f32(qDst, qSrc));
-                const float s = I_rsqrt(r) * (dot >= 0.0f ? weightScale : -weightScale);
-                vst1q_f32(totalRotTrans->quat, vfmaq_n_f32(qDst, qSrc, s));
+                addQuat = rotTrans->quat[0];
+                addQuat_4 = rotTrans->quat[1];
+                addQuat_8 = rotTrans->quat[2];
+                addQuat_12 = rotTrans->quat[3];
             }
-#else
-            const float r = Vec4LengthSq(rotTrans->quat);
-            if ( r != 0.0f )
+            else
             {
-                const float dot = totalRotTrans->quat[0] * rotTrans->quat[0]
-                                + totalRotTrans->quat[1] * rotTrans->quat[1]
-                                + totalRotTrans->quat[2] * rotTrans->quat[2]
-                                + totalRotTrans->quat[3] * rotTrans->quat[3];
-                const float s = I_rsqrt(r) * (dot >= 0.0f ? weightScale : -weightScale);
-                totalRotTrans->quat[0] += s * rotTrans->quat[0];
-                totalRotTrans->quat[1] += s * rotTrans->quat[1];
-                totalRotTrans->quat[2] += s * rotTrans->quat[2];
-                totalRotTrans->quat[3] += s * rotTrans->quat[3];
+                addQuat = -rotTrans->quat[0];
+                addQuat_4 = -rotTrans->quat[1];
+                addQuat_8 = -rotTrans->quat[2];
+                addQuat_12 = -rotTrans->quat[3];
             }
-#endif
-            if ( rotTrans->transWeight != 0.0f )
+            r = Vec4LengthSq(rotTrans->quat);
+            if ( r != 0.0 )
             {
-                const float v5 = weightScale / rotTrans->transWeight;
-                totalRotTrans->trans[0] += v5 * rotTrans->trans[0];
-                totalRotTrans->trans[1] += v5 * rotTrans->trans[1];
-                totalRotTrans->trans[2] += v5 * rotTrans->trans[2];
-                totalRotTrans->transWeight += weightScale;
+                v6 = I_rsqrt(r) * weightScale;
+                totalRotTrans->quat[0] = (float)(v6 * addQuat) + totalRotTrans->quat[0];
+                totalRotTrans->quat[1] = (float)(v6 * addQuat_4) + totalRotTrans->quat[1];
+                totalRotTrans->quat[2] = (float)(v6 * addQuat_8) + totalRotTrans->quat[2];
+                totalRotTrans->quat[3] = (float)(v6 * addQuat_12) + totalRotTrans->quat[3];
+            }
+            if ( rotTrans->transWeight != 0.0 )
+            {
+                v5 = weightScale / rotTrans->transWeight;
+                totalRotTrans->trans[0] = (float)(v5 * rotTrans->trans[0]) + totalRotTrans->trans[0];
+                totalRotTrans->trans[1] = (float)(v5 * rotTrans->trans[1]) + totalRotTrans->trans[1];
+                totalRotTrans->trans[2] = (float)(v5 * rotTrans->trans[2]) + totalRotTrans->trans[2];
+                totalRotTrans->transWeight = totalRotTrans->transWeight + weightScale;
             }
         }
         ++rotTrans;
@@ -2312,33 +2288,46 @@ void __cdecl XAnimApplyAdditives(
                 int boneCount,
                 XAnimCalcAnimInfo *info)
 {
-    const bitarray<160> *ignorePartBits = &info->ignorePartBits;
-    for ( signed int i = 0; i < boneCount; ++i )
+    DObjAnimMat *v5; // ecx
+    float *trans; // [esp+0h] [ebp-40h]
+    DObjAnimMat *v7; // [esp+18h] [ebp-28h]
+    float r; // [esp+24h] [ebp-1Ch]
+    float ra; // [esp+24h] [ebp-1Ch]
+    float rb; // [esp+24h] [ebp-1Ch]
+    signed int i; // [esp+28h] [ebp-18h]
+    float rot[4]; // [esp+2Ch] [ebp-14h] BYREF
+    const bitarray<160> *ignorePartBits; // [esp+3Ch] [ebp-4h]
+
+    ignorePartBits = &info->ignorePartBits;
+    for ( i = 0; i < boneCount; ++i )
     {
         if ( !ignorePartBits->testBit(i) )
         {
-            DObjAnimMat *v7 = &additiveArray[i];
-            const float r = Vec4LengthSq(v7->quat);
-            if ( r != 0.0f )
+            r = Vec4LengthSq(additiveArray[i].quat);
+            if ( r != 0.0 )
             {
-                // Exact zero-division identity:
-                // (q / sqrt(r)) * (sqrt(r) * weight) == q * weight
-                const float rb = sqrtf(r) * weight;
-                v7->quat[0] *= weight;
-                v7->quat[1] *= weight;
-                v7->quat[2] *= weight;
-                v7->quat[3] = (1.0f - rb) + (v7->quat[3] * weight);
-                float rot[4];
+                ra = sqrtf(r);
+                v7 = &additiveArray[i];
+                v7->quat[0] = (float)(1.0 / ra) * v7->quat[0];
+                v7->quat[1] = (float)(1.0 / ra) * v7->quat[1];
+                v7->quat[2] = (float)(1.0 / ra) * v7->quat[2];
+                v7->quat[3] = (float)(1.0 / ra) * v7->quat[3];
+                rb = ra * weight;
+                v7->quat[0] = rb * v7->quat[0];
+                v7->quat[1] = rb * v7->quat[1];
+                v7->quat[2] = rb * v7->quat[2];
+                v7->quat[3] = (float)((float)(1.0 - rb) * 1.0) + (float)(v7->quat[3] * rb);
                 QuatMultiply(v7->quat, rotTransArray[i].quat, rot);
                 rotTransArray[i].quat[0] = rot[0];
-                rotTransArray[i].quat[1] = rot[1];
-                rotTransArray[i].quat[2] = rot[2];
-                rotTransArray[i].quat[3] = rot[3];
+                v5 = &rotTransArray[i];
+                v5->quat[1] = rot[1];
+                v5->quat[2] = rot[2];
+                v5->quat[3] = rot[3];
             }
-            float *trans = rotTransArray[i].trans;
-            trans[0] += weight * additiveArray[i].trans[0];
-            trans[1] += weight * additiveArray[i].trans[1];
-            trans[2] += weight * additiveArray[i].trans[2];
+            trans = rotTransArray[i].trans;
+            *trans = (float)(weight * additiveArray[i].trans[0]) + *trans;
+            trans[1] = (float)(weight * additiveArray[i].trans[1]) + rotTransArray[i].trans[1];
+            trans[2] = (float)(weight * additiveArray[i].trans[2]) + rotTransArray[i].trans[2];
         }
     }
 }

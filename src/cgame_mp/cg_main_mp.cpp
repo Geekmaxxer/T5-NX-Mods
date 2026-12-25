@@ -1,6 +1,7 @@
 #include "cg_main_mp.h"
 #ifdef KISAK_SP
 #include "cg_animscripted_mp.h"
+#include <qcommon/common.h>
 #include <ui_mp/ui_main_mp.h>
 #ifdef KISAK_NX
 #include <game_mp/g_zmsaver_sp.h>
@@ -2912,12 +2913,11 @@ static void __cdecl CGScr_LoadClientScripts_SP(const char *mapname, ScriptFuncti
     CGScr_LoadScriptAndLabel(SCRIPTINSTANCE_CLIENT, "clientscripts/_callbacks", "sound_notify", functions);
     // --- 0x00655725-0x00655745: EDI = "clientscripts/_zombietron" (0x009dab44) when the
     //     `zombietron` dvar is set, else "clientscripts/_zombiemode" (0x009cc4d4).
-    // TODO(SP): `zombietron` is registered in Com_InitDvars at 0x0082bcf0 with default 0 and
-    // flags 0x40, so the DEFAULT path is _zombiemode; that is what is hardcoded here. Wire the
-    // real branch up if/when a `zombietron` dvar is added to this reconstruction (it is not
-    // registered anywhere in this tree today). Non-fatal either way: consumer row is
-    // bEnforceExists=0 and neither .csc ships in the campaign zones.
-    CGScr_LoadScriptAndLabel(SCRIPTINSTANCE_CLIENT, "clientscripts/_zombiemode", "zombie_eye_callback", functions);
+    //     (Dead Ops, 2026-12-10: the zombietron dvar is registered now - the real branch)
+    CGScr_LoadScriptAndLabel(SCRIPTINSTANCE_CLIENT,
+                             zombietron && zombietron->current.enabled ? "clientscripts/_zombietron"
+                                                                       : "clientscripts/_zombiemode",
+                             "zombie_eye_callback", functions);
     // --- EDI back to "clientscripts/_callbacks" (set at 0x00655754) ------------------------
     CGScr_LoadScriptAndLabel(
         SCRIPTINSTANCE_CLIENT,

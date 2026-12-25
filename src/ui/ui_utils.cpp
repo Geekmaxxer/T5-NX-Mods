@@ -1,5 +1,6 @@
 #include "ui_utils.h"
 #include "ui_splitscreen.h"
+#include <openblops_directory/directory_engine.h>
 #include <universal/assertive.h>
 #include <client_mp/cl_scrn_mp.h>
 #include "ui_feeders.h"
@@ -152,6 +153,8 @@ int __cdecl Item_IsVisible(int localClientNum, int contextIndex, itemDef_s *item
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
     if (UI_SplitScreenIsHiddenLayer(contextIndex, item)) return 0;
 #endif
+    if ( Directory_IsHiddenMapTabItem(contextIndex, item) )
+        return 0;
     if ( UI_NX_IsHiddenAimAssistHighlight(contextIndex, item) )
         return 0;
 #ifdef KISAK_MP

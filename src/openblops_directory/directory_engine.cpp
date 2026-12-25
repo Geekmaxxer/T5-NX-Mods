@@ -8,6 +8,7 @@
 #include <client/client.h>
 #include <client/splitscreen.h>
 #include <client_mp/cl_main_mp.h>
+#include <database/db_registry.h>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -49,6 +50,12 @@ const dvar_t *enabled, *publish, *address, *cohort, *relay, *forceRelay, *public
 std::string selectedAddress, selectedCohort, lastStatus;
 std::string passwordJoinId;
 unsigned passwordJoinGeneration = 0;
+enum class PendingJoinStage { None, AwaitFrontend, Refreshing };
+std::string pendingJoinId, pendingJoinMap, pendingJoinPassword, pendingDirectoryError, relayJoinError;
+PendingJoinStage pendingJoinStage = PendingJoinStage::None;
+bool frontendLost = false; // SP: a failed join shut down the frontend level
+uint64_t pendingJoinFrontendReadyAt = 0;
+uint64_t pendingJoinStartedAt = 0;
 unsigned lastRevision = ~0u, lastGeneration = 0;
 std::atomic<unsigned> generation{1};
 std::atomic<uint64_t> pinnedDirectory{0};
@@ -70,15 +77,32 @@ bool browserRequested = false;
 bool frameRunning = false;
 std::string lastHostSummary;
 uint64_t browserRequestedAt = 0;
-cmd_function_s browserCommand, cancelCommand, statusCommand;
+cmd_function_s browserCommand, cancelCommand, statusCommand, resumeJoinCommand;
 uint64_t Now();
+bool TryOpenBrowser();
+void ShowDirectoryError(const char *message);
 void OpenBrowser()
 {
     browserRequested = true;
     browserRequestedAt = Now();
 }
+void ResumePendingJoin()
+{
+    if (pendingJoinId.empty())
+        return;
+    Dvar_SetStringByName("password", const_cast<char *>(pendingJoinPassword.c_str()));
+    Dvar_SetStringByName("ui_mapname", const_cast<char *>(pendingJoinMap.c_str()));
+    Dvar_SetBoolByName("bo1_directory_enabled", true);
+    pendingJoinStage = PendingJoinStage::AwaitFrontend;
+    pendingJoinFrontendReadyAt = 0;
+    pendingJoinStartedAt = Now();
+}
 void Cancel()
 {
+    pendingJoinId.clear();
+    pendingJoinPassword.clear();
+    pendingJoinStage = PendingJoinStage::None;
+    pendingJoinFrontendReadyAt = 0;
     Directory_CancelJoin();
     Directory_CancelRefresh();
 }
@@ -142,10 +166,9 @@ void Send(const Endpoint &e, const std::string &s)
 }
 std::string ModTag(const char *raw)
 {
-    std::string value = raw;
-    if (value.compare(0, 5, "mods/") == 0 || value.compare(0, 5, "mods\\") == 0)
-        value.erase(0, 5);
-    return value;
+    char buf[36]{};
+    Directory_SanitizeModTag(raw, buf, sizeof(buf));
+    return buf;
 }
 std::string DisplayName(const char *s)
 {
@@ -199,6 +222,7 @@ void Initialize()
     Cmd_AddCommandInternal("directory_browser", OpenBrowser, &browserCommand);
     Cmd_AddCommandInternal("directory_cancel", Cancel, &cancelCommand);
     Cmd_AddCommandInternal("directory_status", PrintStatus, &statusCommand);
+    Cmd_AddCommandInternal("directory_resume_join", ResumePendingJoin, &resumeJoinCommand);
 }
 void UpdateRows()
 {
@@ -253,7 +277,46 @@ bool TryOpenBrowser()
     Com_Printf(14, "Directory: opened community Unranked browser\n");
     return true;
 }
+void ShowDirectoryError(const char *message)
+{
+    if (!message || !*message)
+        return;
+    Dvar_SetStringByName("ui_errorMessage", const_cast<char *>(message));
+    Com_PrintWarning(14, "Directory: %s\n", message);
+    auto *ui = UI_GetInfo(0);
+    if (ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "error_popmenu"))
+        Menus_OpenByName(0, &ui->uiDC, "error_popmenu");
+    else
+        pendingDirectoryError = message;
+}
 } // namespace
+void Directory_SanitizeModTag(const char *raw, char *out, size_t outSize)
+{
+    if (!out || !outSize)
+        return;
+    out[0] = 0;
+    if (!raw || !*raw)
+        return;
+    std::string value = raw;
+    if (value.compare(0, 5, "mods/") == 0 || value.compare(0, 5, "mods\\") == 0)
+        value.erase(0, 5);
+    while (!value.empty() && (value.back() == '/' || value.back() == '\\'))
+        value.pop_back();
+    std::string cleaned;
+    cleaned.reserve(32);
+    for (unsigned char ch : value)
+    {
+        char c = char(ch);
+        if (c == ' ')
+            c = '_';
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
+        {
+            if (cleaned.size() < 32)
+                cleaned += c;
+        }
+    }
+    I_strncpyz(out, cleaned.c_str(), outSize);
+}
 void Directory_Init()
 {
     Initialize();
@@ -292,6 +355,8 @@ bool Directory_HandleControllerKey(int localClientNum, UiContext *dc, menuDef_t 
     if (Directory_UpdateControllerKey(localClientNum, dc, menu, key))
         return true;
 #endif
+    if (Directory_HandleZombiesControllerKey(localClientNum, dc, menu, key))
+        return true;
 
     const char *name = menu->window.name;
     const bool browser = !I_stricmp(name, "server_browser_unranked") && Directory_Source(Dvar_GetInt("ui_netSource"));
@@ -680,14 +745,143 @@ void Directory_Frame()
         Dvar_SetStringByName("bo1_directory_status", const_cast<char *>(Directory_Status()));
         Com_Printf(14, "Directory: %s\n", lastStatus.c_str());
     }
+    if (client->TakeJoinFailure())
+        relayJoinError = Directory_Status();
     if (client->TakeDisconnect() && CL_GetLocalClientConnectionState(0) >= CA_CONNECTING)
+    {
         CL_Disconnect(0, 1);
+#ifdef KISAK_SP
+        // SP's menus are the map "frontend", a local server that connecting
+        // shut down. A plain disconnect does not bring it back (a dropped
+        // connection does, through Com_Error), so a join that fails here, the
+        // direct attempt or the relay, left no level: the UI reopened the main
+        // menu every frame over an empty screen until the game was closed.
+        frontendLost = !com_sv_running->current.enabled;
+#endif
+    }
+#ifdef KISAK_SP
+    if (frontendLost && CL_GetLocalClientConnectionState(0) >= CA_CONNECTING)
+        frontendLost = false; // the relay (or a retry) is connecting
+    else if (frontendLost && !client->Joining() && !com_sv_running->current.enabled)
+    {
+        frontendLost = false;
+        Com_Printf(14, "Directory: join failed; reloading the menus\n");
+        Cbuf_AddText(0, "map frontend\n");
+    }
+#endif
     Endpoint destination;
     if (client->TakeConnect(destination))
     {
         // Text is constructed only from validated numeric address components.
         Cbuf_AddText(0, va("set onlinegame 0; set systemlink 1; set xblive_basictraining 0; connect %s\n",
                            destination.Text().c_str()));
+    }
+    if (!relayJoinError.empty() && !client->Joining())
+    {
+#ifdef KISAK_SP
+        // Wait for the reloaded menu level, or the popup opens on menus it replaces.
+        auto *ui = UI_GetInfo(0);
+        const int ctx = ui ? ui->uiDC.contextIndex : 0;
+        const bool menusReady = !frontendLost && com_sv_running->current.enabled && Com_IsMenuLevel(nullptr)
+            && (Menu_IsMenuOpenAndVisible(ctx, "main_text") || Menu_IsMenuOpenAndVisible(ctx, "main")
+                || Menu_IsMenuOpenAndVisible(ctx, "main_online") || Menu_IsMenuOpenAndVisible(ctx, "menu_xboxlive")
+                || Menu_IsMenuOpenAndVisible(ctx, "server_browser_unranked"));
+#else
+        const bool menusReady = CL_GetLocalClientConnectionState(0) < CA_CONNECTING;
+#endif
+        if (menusReady)
+        {
+            ShowDirectoryError(relayJoinError.c_str());
+            relayJoinError.clear();
+        }
+    }
+    if (!pendingDirectoryError.empty())
+    {
+        auto *ui = UI_GetInfo(0);
+        if (ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "error_popmenu"))
+        {
+            Dvar_SetStringByName("ui_errorMessage", const_cast<char *>(pendingDirectoryError.c_str()));
+            Menus_OpenByName(0, &ui->uiDC, "error_popmenu");
+            pendingDirectoryError.clear();
+        }
+    }
+    if (pendingJoinStage == PendingJoinStage::AwaitFrontend)
+    {
+        auto *ui = UI_GetInfo(0);
+        const int ctx = ui ? ui->uiDC.contextIndex : 0;
+#ifdef KISAK_SP
+        const bool frontendReady = ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "mods_menu")
+            && Com_IsMenuLevel(nullptr)
+            && (Menu_IsMenuOpenAndVisible(ctx, "main_text") || Menu_IsMenuOpenAndVisible(ctx, "main")
+                || Menu_IsMenuOpenAndVisible(ctx, "main_online") || Menu_IsMenuOpenAndVisible(ctx, "menu_xboxlive"));
+#else
+        const bool frontendReady = ui && ui->uiDC.menuCount > 0 && Menus_FindByName(&ui->uiDC, "server_browser_unranked");
+#endif
+        if (frontendReady)
+        {
+            if (pendingJoinFrontendReadyAt == 0)
+                pendingJoinFrontendReadyAt = now;
+            if (now - pendingJoinFrontendReadyAt >= 350 && TryOpenBrowser())
+            {
+                if (client && !client->Refreshing())
+                    Directory_Refresh(0);
+                pendingJoinStage = PendingJoinStage::Refreshing;
+                pendingJoinStartedAt = now;
+            }
+        }
+        if (pendingJoinStage == PendingJoinStage::AwaitFrontend && now - pendingJoinStartedAt > 20000)
+        {
+            pendingJoinStage = PendingJoinStage::None;
+            pendingJoinFrontendReadyAt = 0;
+            pendingJoinId.clear();
+            pendingJoinPassword.clear();
+            ShowDirectoryError(Directory_Status());
+        }
+    }
+    else if (pendingJoinStage == PendingJoinStage::Refreshing)
+    {
+        auto *ui = UI_GetInfo(0);
+        if (!ui || !Menu_IsMenuOpenAndVisible(ui->uiDC.contextIndex, "server_browser_unranked"))
+        {
+            pendingJoinStage = PendingJoinStage::None;
+            pendingJoinFrontendReadyAt = 0;
+            pendingJoinId.clear();
+            pendingJoinPassword.clear();
+        }
+        else if (client && !client->Refreshing())
+        {
+            const auto &rows = client->Rows();
+            bool joined = false;
+            for (size_t i = 0; i < rows.size(); ++i)
+            {
+                if (rows[i].id == pendingJoinId && Directory_IsRow(0, int(i)))
+                {
+                    Dvar_SetStringByName("password", const_cast<char *>(pendingJoinPassword.c_str()));
+                    CG_SetThirdPerson(0);
+                    Dvar_SetStringByName("ui_mapname", const_cast<char *>(rows[i].map.c_str()));
+                    client->Join(i, relay->current.enabled, forceRelay->current.enabled, now);
+                    joined = true;
+                    break;
+                }
+            }
+            pendingJoinStage = PendingJoinStage::None;
+            pendingJoinFrontendReadyAt = 0;
+            pendingJoinId.clear();
+            pendingJoinPassword.clear();
+            if (!joined)
+            {
+                Dvar_SetStringByName("password", "");
+                ShowDirectoryError(UI_SafeTranslateString("OPENBLOPS_SERVER_GONE"));
+            }
+        }
+        else if (now - pendingJoinStartedAt > 20000)
+        {
+            pendingJoinStage = PendingJoinStage::None;
+            pendingJoinFrontendReadyAt = 0;
+            pendingJoinId.clear();
+            pendingJoinPassword.clear();
+            ShowDirectoryError(Directory_Status());
+        }
     }
 }
 bool Directory_Refresh(int source)
@@ -736,11 +930,71 @@ void Directory_ConnectionStarted(const char *address)
     if (connectionNotices.size() < 16)
         connectionNotices.emplace_back(address);
 }
+enum class JoinModAction { Ready, SwitchMod, Error };
+
+static JoinModAction ResolveJoinModAction(const Row &row, std::string &targetFsGame, std::string &errorMsg)
+{
+    targetFsGame.clear();
+    errorMsg.clear();
+    const std::string currentWireMod = ModTag(Dvar_GetString("fs_game"));
+#ifdef KISAK_SP
+    char folder[256]{};
+    const bool isCustomMap = !Directory_IsStockZombieMap(row.map.c_str());
+    if (isCustomMap)
+    {
+        if (!Directory_FindInstalledModForServer(row.map.c_str(), row.mod.c_str(), folder, sizeof(folder)))
+        {
+            errorMsg = va("You don't own this map (%s).\nDownload it from UGX-Mods or CallOfDutyRepo.", row.map.c_str());
+            return JoinModAction::Error;
+        }
+        const std::string desiredFsGame = std::string("mods/") + folder;
+        if (!I_stricmp(Dvar_GetString("fs_game"), desiredFsGame.c_str()))
+            return JoinModAction::Ready;
+        targetFsGame = desiredFsGame;
+        return JoinModAction::SwitchMod;
+    }
+    if (!row.mod.empty())
+    {
+        if (!I_stricmp(currentWireMod.c_str(), row.mod.c_str()))
+            return JoinModAction::Ready;
+        if (!Directory_FindInstalledModForServer(row.map.c_str(), row.mod.c_str(), folder, sizeof(folder)))
+        {
+            errorMsg = va("You don't own this mod (%s).\nDownload it from UGX-Mods or CallOfDutyRepo.", row.mod.c_str());
+            return JoinModAction::Error;
+        }
+        targetFsGame = std::string("mods/") + folder;
+        return JoinModAction::SwitchMod;
+    }
+    if (currentWireMod.empty())
+        return JoinModAction::Ready;
+    if (!Directory_ActiveModEditsMap(row.map.c_str()))
+    {
+        targetFsGame.clear();
+        return JoinModAction::SwitchMod;
+    }
+    errorMsg = "Your active mod modifies this map.\nUnload your mod (UNMODDED BLACK OPS) to join this server.";
+    return JoinModAction::Error;
+#else
+    if (row.mod != currentWireMod)
+    {
+        errorMsg = UI_SafeTranslateString("OPENBLOPS_SERVER_OTHER_MOD");
+        return JoinModAction::Error;
+    }
+    return JoinModAction::Ready;
+#endif
+}
+
 // The popup owns a directory ID, never a display-list position: refresh/sort
 // changes must not redirect the entered password to another game host.
 bool Directory_PromptJoinPassword(int source, int index)
 {
     if (!Directory_IsRow(source, index) || !client->Rows()[index].password) return false;
+    std::string targetFsGame, errorMsg;
+    if (ResolveJoinModAction(client->Rows()[index], targetFsGame, errorMsg) == JoinModAction::Error)
+    {
+        ShowDirectoryError(errorMsg.c_str());
+        return true;
+    }
     passwordJoinId = client->Rows()[index].id;
     passwordJoinGeneration = generation.load(std::memory_order_relaxed);
     _Dvar_RegisterString("ui_directory_joinPassword", "", 0, "Pending server password");
@@ -781,8 +1035,7 @@ bool Directory_AcceptJoinPassword()
             }
     }
     Dvar_SetStringByName("password", "");
-    Dvar_SetStringByName("ui_errorMessage", UI_SafeTranslateString("OPENBLOPS_SERVER_GONE"));
-    Menus_OpenByName(0, &ui->uiDC, "error_popmenu");
+    ShowDirectoryError(UI_SafeTranslateString("OPENBLOPS_SERVER_GONE"));
     return true;
 }
 bool Directory_Join(int source, int index)
@@ -796,10 +1049,30 @@ bool Directory_Join(int source, int index)
         Com_PrintWarning(14, "Directory row cannot fit this build's map/gametype fields\n");
         return true;
     }
-    if (row.mod != ModTag(Dvar_GetString("fs_game")))
+    std::string targetFsGame, errorMsg;
+    const JoinModAction action = ResolveJoinModAction(row, targetFsGame, errorMsg);
+    if (action == JoinModAction::Error)
     {
-        Dvar_SetStringByName("ui_errorMessage", UI_SafeTranslateString("OPENBLOPS_SERVER_OTHER_MOD"));
-        Com_PrintWarning(14, "Directory: select the host's mod before joining\n");
+        ShowDirectoryError(errorMsg.c_str());
+        return true;
+    }
+    if (action == JoinModAction::SwitchMod)
+    {
+        pendingJoinId = row.id;
+        pendingJoinMap = row.map;
+        pendingJoinPassword = row.password ? Dvar_GetString("password") : "";
+        pendingJoinStage = PendingJoinStage::None;
+        pendingJoinFrontendReadyAt = 0;
+        auto *ui = UI_GetInfo(0);
+        if (ui)
+            Menus_CloseAll(0, &ui->uiDC);
+        if (useFastFile->current.enabled)
+            DB_SyncXAssets();
+        Dvar_SetStringByName("fs_game", const_cast<char *>(targetFsGame.c_str()));
+        Com_QueueModLaunch("directory_resume_join\n");
+        Cbuf_AddText(0, "vid_restart\n");
+        Com_Printf(14, "Directory: reloading mod '%s' to join '%s' (%s)\n",
+            targetFsGame.empty() ? "unmodded" : targetFsGame.c_str(), row.name.c_str(), row.map.c_str());
         return true;
     }
     if (!row.password) Dvar_SetStringByName("password", "");

@@ -25,6 +25,8 @@ button:hover:not(:disabled), .button:hover, select:hover:not(:disabled) { border
 button:disabled, select:disabled { opacity: .5; cursor: default; }
 :focus-visible, .step:has(input:focus-visible) .button { outline: 2px solid var(--accent); outline-offset: 3px; }
 .step:has(input:disabled) .button { opacity: .5; cursor: default; }
+.buttons { display: flex; gap: .5rem; }
+.optional { color: var(--muted); font-weight: 400; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .result { padding: 1rem 1.3rem; margin-top: 1rem; }
 #status { margin: 0 0 .5rem; overflow-wrap: anywhere; }

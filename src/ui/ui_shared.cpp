@@ -47,11 +47,13 @@
 #include <cgame/cg_sound.h>
 #ifdef KISAK_NX
 #include <algorithm>
+#include <nx/nx_mod_interop.h>
 #include "ui_keyboard.h"
 #endif
 #if defined(KISAK_NX) && defined(KISAK_SP)
 #include <game_mp/g_zmsaver_sp.h>
 #include <gfx_d3d/r_screenshot.h>
+#include <t5/t5_pluto.h>
 #include <cstdio>
 #include <ctime>
 #elif defined(KISAK_NX) && defined(KISAK_NX_MENU_AUDIT)
@@ -3437,6 +3439,12 @@ void __cdecl UI_OpenMenu_f()
     const char *v0; // eax
     uiInfo_s *uiInfo; // [esp+8h] [ebp-4h]
 
+    const char *mapname = Dvar_GetString("sv_mapname");
+    if ( Dvar_GetBool("cl_ingame") && mapname && *mapname
+        && I_stricmp(mapname, "frontend") != 0 && !Com_IsMenuLevel(mapname) )
+    {
+        return;
+    }
     uiInfo = UI_GetInfo(0);
     v0 = Cmd_Argv(1);
     Menus_OpenByName(0, &uiInfo->uiDC, v0);
@@ -5293,6 +5301,7 @@ void    Menus_SetupOpenMenu(int localClientNum, UiContext *dc, menuDef_t *menu)
     if (!settingsPage && !settingsRoot)
         UI_NX_EnsureMenuFocus(localClientNum, dc, menu);
 #endif
+    Directory_PostOpenMenu(localClientNum, dc, menu);
 
     if (dc->isCursorVisible)
     {
@@ -5383,8 +5392,13 @@ static bool UI_NX_FocusServerBrowserColumns(int localClientNum, UiContext *dc, m
 
 static void UI_NX_FocusServerBrowserStart(int localClientNum, UiContext *dc, menuDef_t *menu)
 {
-    if (!UI_NX_FocusServerBrowserColumns(localClientNum, dc, menu)
-        && !UI_NX_FocusServerBrowserControl(localClientNum, dc, menu, ServerBrowserRegion::Servers))
+    if (UI_NX_FocusServerBrowserControl(localClientNum, dc, menu, ServerBrowserRegion::Servers))
+    {
+        if (itemDef_s *browser = Menu_FindItemByName(menu, "browser"))
+            UI_NX_SelectListBoxEdge(localClientNum, dc, browser, false);
+        return;
+    }
+    if (!UI_NX_FocusServerBrowserColumns(localClientNum, dc, menu))
         UI_NX_FocusServerBrowserControl(localClientNum, dc, menu, ServerBrowserRegion::Footer);
 }
 
@@ -6027,6 +6041,11 @@ static bool UI_NX_HandleServerBrowserKey(int localClientNum, UiContext *dc, menu
         const int count = list ? UI_FeederCount(localClientNum, context, list->special, list) : 0;
         if (region == ServerBrowserRegion::Servers)
         {
+            if (list && count > 0 && (list->cursorPos[context] < 0 || list->cursorPos[context] >= count))
+            {
+                list->cursorPos[context] = 0;
+                list->startPos[context] = 0;
+            }
             if (count > 0 && (up ? list->cursorPos[context] > 0 : list->cursorPos[context] < count - 1))
                 Item_ListBox_HandleKey(localClientNum, dc, browser, key, 1, 1);
             else if (up)
@@ -6062,8 +6081,13 @@ static bool UI_NX_HandleServerBrowserKey(int localClientNum, UiContext *dc, menu
         listBoxDef_s *list = Item_GetListBoxDef(current);
         if (!list)
             return true;
-        const int row = list->cursorPos[context];
         const int count = UI_FeederCount(localClientNum, context, list->special, list);
+        if (count > 0 && (list->cursorPos[context] < 0 || list->cursorPos[context] >= count))
+        {
+            list->cursorPos[context] = 0;
+            list->startPos[context] = 0;
+        }
+        const int row = list->cursorPos[context];
         if (row < 0 || row >= count)
             return true;
         UI_FeederSelection(localClientNum, context, list->special, row);
@@ -6368,14 +6392,16 @@ void ZMSaverTextRow(ZMSaverUiRow &row, menuDef_t *parent, const char *name, cons
 
 bool ZMSaverAvailable(const char *menu)
 {
-    if (!menu || !Dvar_GetBool("zmsaver_enabled"))
+    if (!menu || !Dvar_GetBool("zmsaver_enabled") || !NX_ModInterop_IsZMSaverAllowed())
         return false;
     if (!I_stricmp(menu, zmsaverSettingsMenu))
         return true;
     if (Dvar_GetBool("onlinegame") || Dvar_GetBool("systemlink") || Dvar_GetBool("splitscreen"))
         return false;
-    return !I_stricmp(menu, "levels_zombie")
-        || (!I_stricmp(menu, "pausedmenu") && zmsaver::IsMapSupported(Dvar_GetString("mapname")));
+    if (!I_stricmp(menu, "levels_zombie"))
+        return true;
+    return !I_stricmp(menu, "pausedmenu") && !T5_Pluto_HasActiveScripts()
+        && zmsaver::IsMapSupported(Dvar_GetString("mapname"));
 }
 
 bool OpenZMSaver(int localClientNum, UiContext *dc, menuDef_t *source, int font, ZMSaverPopupMode mode,
@@ -6989,6 +7015,8 @@ static void ZMSaverCycleMap(int localClientNum, UiContext *dc, int delta)
 
 static bool UI_NX_ZMSaverAction(int localClientNum, UiContext *dc, itemDef_s *item, const char *event)
 {
+    if (!NX_ModInterop_IsZMSaverAllowed())
+        return false;
     if (localClientNum || !item || !event || I_stricmp(event, "action"))
         return false;
     if (item->window.name && !I_stricmp(item->window.name, zmsaverSaveEntry))
@@ -7090,6 +7118,8 @@ static bool UI_NX_ZMSaverAction(int localClientNum, UiContext *dc, itemDef_s *it
 
 static bool UI_NX_ZMSaverKey(int localClientNum, UiContext *dc, menuDef_t *menu, int key, int down)
 {
+    if (!NX_ModInterop_IsZMSaverAllowed())
+        return false;
     if (down && !localClientNum && menu == &zmsaverPrompt.menu)
     {
         if (key == K_BUTTON_B || key == K_ESCAPE)
@@ -7239,6 +7269,8 @@ static void UI_NX_ZMSaverDrawPreview(UiContext *dc, menuDef_t *menu)
 
 static void UI_NX_ZMSaverPaint(menuDef_t *menu)
 {
+    if (!NX_ModInterop_IsZMSaverAllowed())
+        return;
     const char *menuName = menu->window.name;
     const char c0 = menuName ? menuName[0] : '\0';
     if ((c0 == 'o' || c0 == 'O') && !I_stricmp(menuName, zmsaverSettingsMenu))
@@ -10733,16 +10765,20 @@ double __cdecl Item_ListBox_ThumbPosition(int localClientNum, int contextIndex, 
 
 void __cdecl Scroll_ListBox_AutoFunc(int localClientNum, UiContext *dc, void *p)
 {
-    if ( dc->realTime > *(unsigned int *)p )
+    // the decompiled code read the item at 32-bit word 6, i.e. byte 48 on 64-bit: past the struct,
+    // a NULL item and a crash when a list scrolled by itself (holding a scroll arrow, Create a Class)
+    scrollInfo_s *si = (scrollInfo_s *)p;
+    if ( dc->realTime > (unsigned int)si->nextScrollTime )
     {
-        Item_ListBox_HandleKey(0, dc, *((itemDef_s **)p + 6), *((unsigned int *)p + 3), 1, 0);
-        *(unsigned int *)p = *((unsigned int *)p + 2) + dc->realTime;
+        if ( si->item )
+            Item_ListBox_HandleKey(0, dc, si->item, si->scrollKey, 1, 0);
+        si->nextScrollTime = si->adjustValue + dc->realTime;
     }
-    if ( dc->realTime > *((unsigned int *)p + 1) )
+    if ( dc->realTime > (unsigned int)si->nextAdjustTime )
     {
-        *((unsigned int *)p + 1) = dc->realTime + 150;
-        if ( *((int *)p + 2) > 20 )
-            *((unsigned int *)p + 2) -= 40;
+        si->nextAdjustTime = dc->realTime + 150;
+        if ( si->adjustValue > 20 )
+            si->adjustValue -= 40;
     }
 }
 
@@ -10840,7 +10876,9 @@ void __cdecl Scroll_ListBox_ThumbFunc(int localClientNum, UiContext *dc, scrollI
 
 void __cdecl Scroll_Slider_ThumbFunc(int localClientNum, UiContext *dc, itemDef_s **p)
 {
-    Scroll_Slider_SetThumbPos(dc, p[6]);
+    // p is the scrollInfo_s; p[6] was its item at the x86 offset (24),
+    // on 64-bit it read past the struct and dragging a slider crashed
+    Scroll_Slider_SetThumbPos(dc, reinterpret_cast<scrollInfo_s *>(p)->item);
 }
 
 void __cdecl Scroll_Slider_SetThumbPos(UiContext *dc, itemDef_s *item)
@@ -16352,48 +16390,36 @@ static itemDef_s *UI_NX_CloneItem(menuDef_t *menu, const itemDef_s *src, const c
 // that row's ui_highlight number in their expressions instead.
 bool UI_NX_IsHiddenAimAssistHighlight(int contextIndex, const itemDef_s *item)
 {
-    const char *name = item->window.name;
-    if ( !name || !item->parent )
-        return false;
-    // Fast-reject: every NX/ZMSaver highlight item starts with 'o'/'O' or 'z'/'Z'
-    // and ends with "_hl". Rejects >99% of UI items without any I_stricmp.
-    const char c0 = static_cast<char>(name[0] | 32);
-    if ( c0 != 'o' && c0 != 'z' )
-        return false;
-    const size_t len = strlen(name);
-    if ( len < 4 || name[len - 3] != '_' || (name[len - 2] | 32) != 'h' || (name[len - 1] | 32) != 'l' )
+    if ( !item->window.name || !item->parent )
         return false;
     const char *choice = nullptr;
+    if ( !I_stricmp(item->window.name, "options_gamepad_nx_aimassist_hl") )
+        choice = "options_gamepad_nx_aimassist";
+    else if ( !I_stricmp(item->window.name, "options_gamepad_nx_aimaccel_hl") )
+        choice = "options_gamepad_nx_aimaccel";
+    else if ( !I_stricmp(item->window.name, "options_gamepad_nx_gyroaim_hl") )
+        choice = "options_gamepad_nx_gyroaim";
+    else if ( !I_stricmp(item->window.name, "options_gamepad_nx_joyconmouse_hl") )
+        choice = "options_gamepad_nx_joyconmouse";
+    else if ( !I_stricmp(item->window.name, "options_graphics_performance_hl") )
+        choice = "options_graphics_performance";
+    else if ( !I_stricmp(item->window.name, "options_graphics_frame_limit_hl") )
+        choice = "options_graphics_frame_limit";
+    else if ( !I_stricmp(item->window.name, "openblops_host_maxplayers_hl") )
+        choice = "openblops_host_maxplayers";
 #if defined(KISAK_NX) && defined(KISAK_SP)
-    if ( c0 == 'z' )
+    else
     {
         for (const auto &option : zmsaverOptions)
-            if (!I_stricmp(name, option.highlight))
+            if (!I_stricmp(item->window.name, option.highlight))
             {
                 choice = option.dvar;
                 break;
             }
-        if (!choice && !I_stricmp(name, zmsaverSavedMatchesHighlight))
+        if (!choice && !I_stricmp(item->window.name, zmsaverSavedMatchesHighlight))
             choice = zmsaverSavedMatchesItem;
     }
 #endif
-    if ( !choice && c0 == 'o' )
-    {
-        if ( !I_stricmp(name, "options_gamepad_nx_aimassist_hl") )
-            choice = "options_gamepad_nx_aimassist";
-        else if ( !I_stricmp(name, "options_gamepad_nx_aimaccel_hl") )
-            choice = "options_gamepad_nx_aimaccel";
-        else if ( !I_stricmp(name, "options_gamepad_nx_gyroaim_hl") )
-            choice = "options_gamepad_nx_gyroaim";
-        else if ( !I_stricmp(name, "options_gamepad_nx_joyconmouse_hl") )
-            choice = "options_gamepad_nx_joyconmouse";
-        else if ( !I_stricmp(name, "options_graphics_performance_hl") )
-            choice = "options_graphics_performance";
-        else if ( !I_stricmp(name, "options_graphics_frame_limit_hl") )
-            choice = "options_graphics_frame_limit";
-        else if ( !I_stricmp(name, "openblops_host_maxplayers_hl") )
-            choice = "openblops_host_maxplayers";
-    }
     if (!choice)
         return false;
     const menuDef_t *menu = item->parent;
@@ -16685,15 +16711,20 @@ static bool UI_NX_AddControlsCategory(menuDef_t *menu)
     controls->window.background = nullptr;
     controls->window.dynamicFlags[0] = 4;
 #ifdef KISAK_SP
+    const bool showZmsaverTab = NX_ModInterop_IsZMSaverAllowed();
     const float multiplayerY = menu->items[multiplayer]->window.rectClient.y;
-    auto *zmsaver = UI_NX_CloneItem(menu, controls, settingsZMSaverItem, multiplayerY - controlsY, false);
-    if (!zmsaver)
-        return false;
-    static GenericEventScript openZMSaver{.action = "play uin_navigation_click ; close self ; open options_zmsaver ;"};
-    static GenericEventHandler zmsaverAction{"action", &openZMSaver, &onFocus};
-    zmsaver->onEvent = &zmsaverAction;
-    zmsaver->typeData.textDef->text = "ZMSaver";
-    UI_NX_MoveItem(controls, step);
+    itemDef_s *zmsaver = nullptr;
+    if (showZmsaverTab)
+    {
+        zmsaver = UI_NX_CloneItem(menu, controls, settingsZMSaverItem, multiplayerY - controlsY, false);
+        if (!zmsaver)
+            return false;
+        static GenericEventScript openZMSaver{.action = "play uin_navigation_click ; close self ; open options_zmsaver ;"};
+        static GenericEventHandler zmsaverAction{"action", &openZMSaver, &onFocus};
+        zmsaver->onEvent = &zmsaverAction;
+        zmsaver->typeData.textDef->text = "ZMSaver";
+        UI_NX_MoveItem(controls, step);
+    }
 #endif
 
     int output = 0;
@@ -16706,15 +16737,15 @@ static bool UI_NX_AddControlsCategory(menuDef_t *menu)
         itemDef_s *item = menu->items[i];
         const rectDef_s &row = item->window.rectClient;
 #ifdef KISAK_SP
-        if (i == multiplayer)
+        if (showZmsaverTab && i == multiplayer)
             items[output++] = zmsaver;
-        if (UI_NX_UsesSettingsColumn(row, category) && row.y >= multiplayerY)
+        if (showZmsaverTab && UI_NX_UsesSettingsColumn(row, category) && row.y >= multiplayerY)
             UI_NX_MoveItem(item, step);
 #endif
         if (UI_NX_UsesSettingsColumn(row, category) && row.y >= controlsY)
         {
 #ifdef KISAK_SP
-            if (row.y >= controlsY + step)
+            if (!showZmsaverTab || row.y >= controlsY + step)
 #endif
                 UI_NX_MoveItem(item, step);
         }

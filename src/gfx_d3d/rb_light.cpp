@@ -117,13 +117,9 @@ bool __cdecl R_SortedHistoryEntry(
     }
     if ( !--lightGridMutex.LockCount )
     {
-#if defined(__GNUC__) || defined(__clang__)
-        __atomic_store_n(&lightGridMutex.ThreadId, 0, __ATOMIC_RELEASE);
-#else
         Target[0] = 0;
         InterlockedExchange(Target, 0);
         lightGridMutex.ThreadId = 0;
-#endif
     }
     return result;
 }
@@ -214,21 +210,25 @@ htab *__cdecl findhash(const unsigned __int16 (*data)[3])
     return 0;
 }
 
-static inline void R_DecodeAccumulateLightGridColorsScaled(
-                const GfxCompressedLightGridColors * __restrict__ colors,
-                GfxDecodedLightGridColors * __restrict__ accumColors,
-                float scaleY);
-
 void __cdecl R_ApplyLightGridColorsPatch(const GfxModelLightingPatch *patch, unsigned __int8 *pixels)
 {
-    const float *heroPos = patch->useHeroLighting ? patch->heroPos : nullptr;
-    GfxDecodedLightGridColors accumulatedColors;
+    float *v2; // [esp+8h] [ebp-798h]
+    int j; // [esp+90h] [ebp-710h]
+    unsigned int i; // [esp+94h] [ebp-70Ch]
+    GfxDecodedLightGridColors decodedColors; // [esp+98h] [ebp-708h] BYREF
+    const float *heroPos; // [esp+41Ch] [ebp-384h]
+    GfxDecodedLightGridColors accumulatedColors; // [esp+420h] [ebp-380h] BYREF
 
+    if ( patch->useHeroLighting )
+        v2 = (float*)patch->heroPos;
+    else
+        v2 = 0;
+    heroPos = v2;
     if ( patch->colorsCount == 1 )
     {
-        R_DecodeLightGridColors(&rgp.world->lightGrid.colors[patch->colorsIndex[0]], &accumulatedColors);
-        R_AddHeroOnlyLightsToGridColors(&accumulatedColors, heroPos);
-        R_SetLightGridColorsVec4(&accumulatedColors, patch->primaryLightWeight, pixels);
+        R_DecodeLightGridColors(&rgp.world->lightGrid.colors[patch->colorsIndex[0]], &decodedColors);
+        R_AddHeroOnlyLightsToGridColors(&decodedColors, heroPos);
+        R_SetLightGridColorsVec4(&decodedColors, patch->primaryLightWeight, pixels);
     }
     else
     {
@@ -236,13 +236,18 @@ void __cdecl R_ApplyLightGridColorsPatch(const GfxModelLightingPatch *patch, uns
             &rgp.world->lightGrid.colors[patch->colorsIndex[0]],
             &accumulatedColors,
             patch->colorsWeight[0]);
-        for ( unsigned int i = 1; i < patch->colorsCount; ++i )
+        for ( i = 1; i < patch->colorsCount; ++i )
         {
-            constexpr float kScaleY = 31.875f / (4095.0f * 4095.0f);
-            R_DecodeAccumulateLightGridColorsScaled(
+            R_DecodeLightGridColorsWeighted(
                 &rgp.world->lightGrid.colors[patch->colorsIndex[i]],
-                &accumulatedColors,
-                kScaleY * patch->colorsWeight[i]);
+                &decodedColors,
+                patch->colorsWeight[i]);
+            for ( j = 0; j < 56; ++j )
+            {
+                accumulatedColors.rgb[j][0] = accumulatedColors.rgb[j][0] + decodedColors.rgb[j][0];
+                accumulatedColors.rgb[j][1] = accumulatedColors.rgb[j][1] + decodedColors.rgb[j][1];
+                accumulatedColors.rgb[j][2] = accumulatedColors.rgb[j][2] + decodedColors.rgb[j][2];
+            }
         }
         R_AddHeroOnlyLightsToGridColors(&accumulatedColors, heroPos);
         R_SetLightGridColorsVec4(&accumulatedColors, patch->primaryLightWeight, pixels);
@@ -356,8 +361,8 @@ void __cdecl SetPixelColorLightGridVec4_PC(unsigned __int8 *v, const float *colo
 }
 
 static inline void R_DecodeLightGridColorsScaled(
-                const GfxCompressedLightGridColors * __restrict__ colors,
-                GfxDecodedLightGridColors * __restrict__ decodedColors,
+                const GfxCompressedLightGridColors * __restrict colors,
+                GfxDecodedLightGridColors * __restrict decodedColors,
                 float scaleY)
 {
     constexpr float kFourOver63 = 4.0f / 63.0f;
@@ -415,59 +420,8 @@ void __cdecl R_DecodeLightGridColors(
     R_DecodeLightGridColorsScaled(colors, decodedColors, kScaleY);
 }
 
-static inline void R_DecodeAccumulateLightGridColorsScaled(
-                const GfxCompressedLightGridColors * __restrict__ colors,
-                GfxDecodedLightGridColors * __restrict__ accumColors,
-                float scaleY)
-{
-    constexpr float kFourOver63 = 4.0f / 63.0f;
-    constexpr float kTwoOver63  = 2.0f / 63.0f;
-#ifdef __aarch64__
-    const float32x4_t vScaleY = vdupq_n_f32(scaleY);
-    const float32x4_t v4o63   = vdupq_n_f32(kFourOver63);
-    const float32x4_t v2o63   = vdupq_n_f32(kTwoOver63);
-    const float32x4_t v63     = vdupq_n_f32(63.0f);
-    for ( int i = 0; i < 56; i += 4 )
-    {
-        uint32_t yArr[4], uArr[4], wArr[4];
-        for ( int k = 0; k < 4; ++k )
-        {
-            const unsigned int c0 = colors->rgb[i + k][0];
-            const unsigned int packed = ((unsigned int)colors->rgb[i + k][2] << 16)
-                                      | ((unsigned int)colors->rgb[i + k][1] << 8)
-                                      | c0;
-            yArr[k] = (packed >> 12) & 0xFFFu;
-            uArr[k] = (packed >> 6) & 0x3Fu;
-            wArr[k] = c0 & 0x3Fu;
-        }
-        const float32x4_t vfY = vcvtq_f32_u32(vld1q_u32(yArr));
-        const float32x4_t vfU = vcvtq_f32_u32(vld1q_u32(uArr));
-        const float32x4_t vfW = vcvtq_f32_u32(vld1q_u32(wArr));
-        const float32x4_t vYa = vmulq_f32(vmulq_f32(vfY, vfY), vScaleY);
-        float32x4x4_t acc = vld4q_f32(&accumColors->rgb[i][0]);
-        acc.val[0] = vfmaq_f32(acc.val[0], vmulq_f32(vfU, v4o63), vYa);
-        acc.val[1] = vfmaq_f32(acc.val[1], vmulq_f32(vsubq_f32(vsubq_f32(v63, vfU), vfW), v2o63), vYa);
-        acc.val[2] = vfmaq_f32(acc.val[2], vmulq_f32(vfW, v4o63), vYa);
-        vst4q_f32(&accumColors->rgb[i][0], acc);
-    }
-#else
-    for ( int i = 0; i < 56; ++i )
-    {
-        const unsigned int x = colors->rgb[i][0];
-        const unsigned int packed = ((unsigned int)colors->rgb[i][2] << 16) | x | ((unsigned int)colors->rgb[i][1] << 8);
-        const float Y = (float)((packed >> 12) & 0xFFFu);
-        const float Ya = (Y * Y) * scaleY;
-        const float u = (float)((packed >> 6) & 0x3Fu);
-        const float w = (float)(x & 0x3Fu);
-        accumColors->rgb[i][0] += (u * kFourOver63) * Ya;
-        accumColors->rgb[i][1] += ((63.0f - u - w) * kTwoOver63) * Ya;
-        accumColors->rgb[i][2] += (w * kFourOver63) * Ya;
-    }
-#endif
-}
-
 static inline void R_SumLightGridColorsWeighted(
-                const GfxCompressedLightGridColors * __restrict__ colors,
+                const GfxCompressedLightGridColors * __restrict colors,
                 float weight,
                 float outSum[3])
 {
@@ -1588,13 +1542,9 @@ void __cdecl R_InitLightVisHistory(const char *bspName)
                 }
                 if (!--lightGridMutex.LockCount)
                 {
-#if defined(__GNUC__) || defined(__clang__)
-                    __atomic_store_n(&lightGridMutex.ThreadId, 0, __ATOMIC_RELEASE);
-#else
                     Target[0] = 0;
                     InterlockedExchange(Target, 0);
                     lightGridMutex.ThreadId = 0;
-#endif
                 }
             }
             FS_FreeFile(buffer);

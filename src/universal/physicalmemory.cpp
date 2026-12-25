@@ -19,6 +19,16 @@ thread_local int g_alloc_type;
 int freeTot;
 int g_overAllocatedSize;
 
+// The retail game reserved 328 MB (0x14800000) for fastfiles. Large custom
+// zombie maps (Kowloon: its mod.ff alone takes 181 MB) need more, which the
+// PC community launcher for custom maps also provided. The Switch build keeps
+// the retail size: its zones load from .kbz files into their own memory.
+#ifdef KISAK_NX
+static const unsigned int PMEM_MAIN_SIZE = 0x14800000u;
+#else
+static const unsigned int PMEM_MAIN_SIZE = 0x20000000u; // 512 MB
+#endif
+
 void __cdecl PMem_Init()
 {
     unsigned __int8 *memory; // [esp+0h] [ebp-4h]
@@ -26,8 +36,8 @@ void __cdecl PMem_Init()
     if ( !g_physicalMemoryInit )
     {
         g_physicalMemoryInit = 1;
-        memory = (unsigned __int8 *)VirtualAlloc(0, 0x14800000u, 0x1000u, 4u);
-        PMem_InitPhysicalMemory(&g_mem, "main", memory, 0x14800000u);
+        memory = (unsigned __int8 *)VirtualAlloc(0, PMEM_MAIN_SIZE, 0x1000u, 4u);
+        PMem_InitPhysicalMemory(&g_mem, "main", memory, PMEM_MAIN_SIZE);
     }
 }
 

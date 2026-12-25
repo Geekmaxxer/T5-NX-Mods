@@ -31,6 +31,8 @@ const dvar_t *msg_dumpEnts;
 const dvar_t *msg_zlibCompress;
 const dvar_t *msg_zlibCompressOutput;
 const dvar_t *msg_hudelemspew;
+const dvar_t *msg_huffmanTables;
+const dvar_t *msg_deltaSkipEqual;
 
 unsigned __int8 tempNetchanPacketBuf[65536];
 
@@ -322,6 +324,10 @@ void __cdecl Netchan_Init(__int16 port)
     msg_zlibCompress = _Dvar_RegisterBool("msg_zlibCompress", 0, 0, "Enable zlib compression");
     msg_zlibCompressOutput = _Dvar_RegisterBool("msg_zlibCompressOutput", 0, 0, "Enable zlib compression console output");
     msg_hudelemspew = _Dvar_RegisterBool("msg_hudelemspew", 0, 0, "Debug hudelem fields changing");
+    msg_huffmanTables = _Dvar_RegisterBool("msg_huffmanTables", 1, 0,
+        "Huffman-code messages from code tables instead of walking the tree (the same bytes)");
+    msg_deltaSkipEqual = _Dvar_RegisterBool("msg_deltaSkipEqual", 1, 0,
+        "Entity deltas skip fields that are unchanged and cannot be forced, without testing them (the same bytes)");
     Cmd_AddCommandInternal("net_dumpprofile", Net_DumpProfile_f, &Net_DumpProfile_f_VAR);
     Cmd_AddCommandInternal("net_dumpnetfieldchanges", MSG_DumpNetFieldChanges_f, &MSG_DumpNetFieldChanges_f_VAR);
     Cmd_AddCommandInternal("getqport", Net_GetQPort_f, &Net_GetQPort_f_VAR);
@@ -811,11 +817,11 @@ int __cdecl NET_GetLoopPacket_Real(netsrc_t sock, netadr_t *net_from, msg_t *net
     if (static_cast<unsigned int>(sock) >= NS_PACKET)
         return 0;
     loop = &loopbacks[sock];
-    if ( loop->send - loop->get > 16 )
-        loop->get = loop->send - 16;
+    if ( loop->send - loop->get > LOOPBACK_PACKETS )
+        loop->get = loop->send - LOOPBACK_PACKETS;
     if ( loop->get >= loop->send )
         return 0;
-    i = loop->get & 0xF;
+    i = loop->get & (LOOPBACK_PACKETS - 1);
     _InterlockedExchangeAdd(&loop->get, 1u);
     if (loop->msgs[i].datalen > net_message->maxsize)
         return 0;
@@ -847,7 +853,7 @@ void __cdecl NET_SendLoopPacket(netsrc_t sock, unsigned int length, unsigned __i
     if (fromServer && target >= NS_MAXCLIENTS)
         return;
     loopback_t *loop = &loopbacks[target];
-    const int i = loop->send & 0xF;
+    const int i = loop->send & (LOOPBACK_PACKETS - 1);
     memcpy(loop->msgs[i].data, data, length);
     loop->msgs[i].datalen = length;
     loop->msgs[i].port = fromServer ? NS_CLIENT1 : sock;

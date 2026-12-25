@@ -12,6 +12,7 @@
 #include <universal/local_player_name.h>
 #include <universal/profile.h>
 
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +21,9 @@
 #include <fcntl.h>
 #include <sys/iosupport.h>
 #include <sys/stat.h>
+#include <cstring>
+#include <string>
+#include <utility>
 
 #include <windows.h>
 
@@ -318,6 +322,258 @@ static void nxLogShutdown(void)
     mutexUnlock(&s_logLock);
     threadWaitForExit(&s_logThread);
     threadClose(&s_logThread);
+}
+
+// ---------------------------------------------------------------------------
+// Async coalescing config writer. Gated archived-dvar changes (e.g., mod
+// scripts toggling cg_crosshairAlpha or menu bindings) used to flush 16 KB
+// synchronously across ~550 FS_Printf calls on the Main thread (100-200 ms
+// SD hitches every sprint/pause). Debounce 1 s, deduplicate unchanged snapshots
+// (after coalescing), and write in one contiguous syscall on a low-priority
+// background thread (0x3B on Core 2).
+// ---------------------------------------------------------------------------
+namespace {
+Mutex       s_cfgLock;
+CondVar     s_cfgCond;
+CondVar     s_cfgDoneCond;
+Thread      s_cfgThread;
+bool        s_cfgSyncInited = false;
+bool        s_cfgStarted = false;
+bool        s_cfgStopped = false;
+bool        s_cfgStop = false;
+bool        s_cfgFlushNow = false;
+bool        s_cfgDirty = false;
+bool        s_cfgWriting = false;
+uint64_t    s_cfgDeadlineTick = 0;
+std::string s_cfgPendingPath;
+std::string s_cfgPendingData;
+std::string s_cfgLastPath;
+std::string s_cfgLastData;
+
+static std::string nxNormalizeConfigPath(const char *ospath)
+{
+    std::string out = ospath ? ospath : "";
+    for (char &ch : out) {
+        if (ch == '\\')
+            ch = '/';
+    }
+    return out;
+}
+
+static bool nxWriteConfigPayloadSync(const std::string &path, const std::string &data)
+{
+    if (path.empty())
+        return false;
+
+    char tmp[512];
+    snprintf(tmp, sizeof(tmp), "%s", path.c_str());
+    char *scan = tmp;
+    if (std::strncmp(scan, "sdmc:/", 6) == 0)
+        scan += 6;
+    else if (scan[0] == '/')
+        ++scan;
+    for (char *p = scan; *p; ++p) {
+        if (*p == '/') {
+            *p = '\0';
+            if (mkdir(tmp, 0777) != 0 && errno != EEXIST) {
+                // Keep walking in case intermediate mounted root returned EROFS/ENOSYS.
+            }
+            *p = '/';
+        }
+    }
+
+    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+        return false;
+
+    size_t off = 0;
+    const size_t total = data.size();
+    bool ok = true;
+    while (off < total) {
+        const ssize_t w = write(fd, data.data() + off, total - off);
+        if (w <= 0) {
+            if (w < 0 && errno == EINTR)
+                continue;
+            ok = false;
+            break;
+        }
+        off += (size_t)w;
+    }
+    if (close(fd) != 0)
+        ok = false;
+    return ok;
+}
+
+static void nxEnsureCfgSyncInit()
+{
+    if (s_cfgSyncInited)
+        return;
+    mutexInit(&s_cfgLock);
+    condvarInit(&s_cfgCond);
+    condvarInit(&s_cfgDoneCond);
+    s_cfgSyncInited = true;
+}
+
+static void nxConfigThread(void *)
+{
+    for (;;) {
+        mutexLock(&s_cfgLock);
+        while (!s_cfgDirty && !s_cfgStop)
+            condvarWait(&s_cfgCond, &s_cfgLock);
+        if (!s_cfgDirty && s_cfgStop) {
+            mutexUnlock(&s_cfgLock);
+            return;
+        }
+
+        while (s_cfgDirty && !s_cfgFlushNow && !s_cfgStop) {
+            const uint64_t now = armGetSystemTick();
+            if (now >= s_cfgDeadlineTick)
+                break;
+            uint64_t waitNs = armTicksToNs(s_cfgDeadlineTick - now);
+            if (waitNs == 0)
+                waitNs = 1;
+            condvarWaitTimeout(&s_cfgCond, &s_cfgLock, waitNs);
+        }
+
+        if (s_cfgPendingPath == s_cfgLastPath && s_cfgPendingData == s_cfgLastData) {
+            s_cfgDirty = false;
+            condvarWakeAll(&s_cfgDoneCond);
+            if (s_cfgStop) {
+                mutexUnlock(&s_cfgLock);
+                return;
+            }
+            mutexUnlock(&s_cfgLock);
+            continue;
+        }
+
+        std::string path = std::move(s_cfgPendingPath);
+        std::string payload = std::move(s_cfgPendingData);
+        s_cfgPendingPath.clear();
+        s_cfgPendingData.clear();
+        s_cfgDirty = false;
+        s_cfgWriting = true;
+        mutexUnlock(&s_cfgLock);
+
+        const bool ok = nxWriteConfigPayloadSync(path, payload);
+
+        mutexLock(&s_cfgLock);
+        if (ok && !s_cfgDirty) {
+            s_cfgLastPath = std::move(path);
+            s_cfgLastData = std::move(payload);
+        } else if (!ok) {
+            s_cfgLastPath.clear();
+            s_cfgLastData.clear();
+        }
+        s_cfgWriting = false;
+        condvarWakeAll(&s_cfgDoneCond);
+        if (s_cfgStop && !s_cfgDirty) {
+            mutexUnlock(&s_cfgLock);
+            return;
+        }
+        mutexUnlock(&s_cfgLock);
+    }
+}
+
+static void nxConfigShutdown(void)
+{
+    if (!s_cfgSyncInited)
+        return;
+    mutexLock(&s_cfgLock);
+    if (!s_cfgStarted || s_cfgStopped) {
+        mutexUnlock(&s_cfgLock);
+        return;
+    }
+    s_cfgFlushNow = true;
+    s_cfgStop = true;
+    condvarWakeAll(&s_cfgCond);
+    while (s_cfgDirty || s_cfgWriting)
+        condvarWait(&s_cfgDoneCond, &s_cfgLock);
+    mutexUnlock(&s_cfgLock);
+    threadWaitForExit(&s_cfgThread);
+    threadClose(&s_cfgThread);
+    mutexLock(&s_cfgLock);
+    s_cfgStopped = true;
+    s_cfgStarted = false;
+    s_cfgFlushNow = false;
+    mutexUnlock(&s_cfgLock);
+}
+} // namespace
+
+extern "C" void NX_QueueConfigWrite(const char *ospath, const char *data, size_t len)
+{
+    if (!ospath || !*ospath)
+        return;
+    nxEnsureCfgSyncInit();
+    std::string normPath = nxNormalizeConfigPath(ospath);
+
+    mutexLock(&s_cfgLock);
+    if (!s_cfgDirty && !s_cfgWriting
+        && normPath == s_cfgLastPath
+        && len == s_cfgLastData.size()
+        && (len == 0 || std::memcmp(data, s_cfgLastData.data(), len) == 0)) {
+        mutexUnlock(&s_cfgLock);
+        return;
+    }
+
+    if (!s_cfgStarted && !s_cfgStopped) {
+        if (R_SUCCEEDED(threadCreate(&s_cfgThread, nxConfigThread, nullptr, nullptr, 0x10000, 0x3B, -2))) {
+#ifndef KISAK_NX2
+            svcSetThreadCoreMask(s_cfgThread.handle, 2, 0x7);
+#endif
+            if (R_SUCCEEDED(threadStart(&s_cfgThread))) {
+                s_cfgStarted = true;
+                atexit(nxConfigShutdown);
+            } else {
+                threadClose(&s_cfgThread);
+            }
+        }
+    }
+
+    if (!s_cfgStarted) {
+        std::string payload(data ? data : "", len);
+        mutexUnlock(&s_cfgLock);
+        if (nxWriteConfigPayloadSync(normPath, payload)) {
+            mutexLock(&s_cfgLock);
+            s_cfgLastPath = std::move(normPath);
+            s_cfgLastData = std::move(payload);
+            mutexUnlock(&s_cfgLock);
+        }
+        return;
+    }
+
+    s_cfgPendingPath = std::move(normPath);
+    s_cfgPendingData.assign(data ? data : "", len);
+    s_cfgDirty = true;
+    s_cfgDeadlineTick = armGetSystemTick() + armGetSystemTickFreq();
+    condvarWakeAll(&s_cfgCond);
+    mutexUnlock(&s_cfgLock);
+}
+
+extern "C" void NX_FlushConfigWrites(void)
+{
+    if (!s_cfgSyncInited)
+        return;
+    mutexLock(&s_cfgLock);
+    if (!s_cfgStarted) {
+        mutexUnlock(&s_cfgLock);
+        return;
+    }
+    s_cfgFlushNow = true;
+    condvarWakeAll(&s_cfgCond);
+    while (s_cfgDirty || s_cfgWriting)
+        condvarWait(&s_cfgDoneCond, &s_cfgLock);
+    s_cfgFlushNow = false;
+    mutexUnlock(&s_cfgLock);
+}
+
+extern "C" void NX_ResetConfigWriteCache(void)
+{
+    if (!s_cfgSyncInited)
+        return;
+    mutexLock(&s_cfgLock);
+    s_cfgLastPath.clear();
+    s_cfgLastData.clear();
+    mutexUnlock(&s_cfgLock);
 }
 
 // Crash: whatever the ring holds, without the lock (its holder may be the

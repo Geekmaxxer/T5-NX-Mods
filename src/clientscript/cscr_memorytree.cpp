@@ -234,15 +234,18 @@ void __cdecl MT_AddMemoryNode(scriptInstance_t inst, int newNode, unsigned int s
         level = 0x10000;
         while (1)
         {
-            if (newNode == node
-                && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_memorytree.cpp",
-                    303,
-                    0,
-                    "%s",
-                    "newNode != node"))
+            if (newNode == node)
             {
-                __debugbreak();
+                if (!Assert_MyHandler(
+                        "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_memorytree.cpp",
+                        303,
+                        0,
+                        "%s",
+                        "newNode != node"))
+                {
+                    __debugbreak();
+                }
+                return;
             }
             score = MT_GetScore(inst, node);
             if (score == newScore
@@ -258,15 +261,18 @@ void __cdecl MT_AddMemoryNode(scriptInstance_t inst, int newNode, unsigned int s
             if (score < newScore)
                 break;
             level >>= 1;
-            if (newNode == nodeNum
-                && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_memorytree.cpp",
-                    340,
-                    0,
-                    "%s",
-                    "newNode != nodeNum"))
+            if (newNode == nodeNum)
             {
-                __debugbreak();
+                if (!Assert_MyHandler(
+                        "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_memorytree.cpp",
+                        340,
+                        0,
+                        "%s",
+                        "newNode != nodeNum"))
+                {
+                    __debugbreak();
+                }
+                return;
             }
             if (newNode >= nodeNum)
             {
@@ -294,15 +300,18 @@ void __cdecl MT_AddMemoryNode(scriptInstance_t inst, int newNode, unsigned int s
             {
                 __debugbreak();
             }
-            if (node == newNode
-                && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_memorytree.cpp",
-                    313,
-                    0,
-                    "%s",
-                    "node != newNode"))
+            if (node == newNode)
             {
-                __debugbreak();
+                if (!Assert_MyHandler(
+                        "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_memorytree.cpp",
+                        313,
+                        0,
+                        "%s",
+                        "node != newNode"))
+                {
+                    __debugbreak();
+                }
+                return;
             }
             *parentNode = newNode;
             v3 = &gScrMemTreeGlob[inst].nodes[node];
@@ -314,15 +323,18 @@ void __cdecl MT_AddMemoryNode(scriptInstance_t inst, int newNode, unsigned int s
             if (!node)
                 break;
             level >>= 1;
-            if (node == nodeNum
-                && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_memorytree.cpp",
-                    322,
-                    0,
-                    "%s",
-                    "node != nodeNum"))
+            if (node == nodeNum)
             {
-                __debugbreak();
+                if (!Assert_MyHandler(
+                        "C:\\projects_pc\\cod\\codsrc\\src\\clientscript\\cscr_memorytree.cpp",
+                        322,
+                        0,
+                        "%s",
+                        "node != nodeNum"))
+                {
+                    __debugbreak();
+                }
+                return;
             }
             if (node >= nodeNum)
             {

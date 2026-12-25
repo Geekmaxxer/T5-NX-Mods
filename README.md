@@ -2,18 +2,18 @@
 
 OpenBLOPS-NX is a source reconstruction of **Black Ops** for Windows PC and Nintendo Switch. Campaign, Multiplayer, and Zombies are playable, including the base-game and DLC Zombies maps.
 
-The port was made primarily by [HDErick](https://github.com/HDErick) and [NaGaa95](https://github.com/NaGaa95/)
+The port was made primarily by [HDErick](https://github.com/HDErick) and [NaGaa95](https://github.com/NaGaa95/), then later improved by Voyd, [Bap](https://github.com/Geekmaxxer) and [Joolace](https://github.com/Joolace).
 
 - **Campaign** uses the single-player build and supports saving and resuming at checkpoints.
 - **Multiplayer** uses a separate build. Direct-connect builds include a community server browser, public and password-protected hosting, and offline matches with bots.
-- **Zombies** runs from the single-player build. It supports solo play (with **ZMSaver** save-and-resume support on this branch) and online co-op in direct-connect builds with Zombies networking.
+- **Zombies** runs from the single-player build. It supports solo play (with **ZMSaver** save-and-resume support on this branch), custom maps & mods via the Zombies **MODS** menu, Dead Ops Arcade, Plutonium-compatible loose `.gsc` scripts, and online co-op in direct-connect builds with Zombies networking.
 - **Local split-screen** is experimental.
 
 You need your own copy of the PC game and the DLC files for any DLC you want to play. This repository contains source code and tools. Game data comes from your installation.
 
 ## ZMSaver
 
-**ZMSaver** is a solo Zombies save-and-resume modification for OpenBLOPS-NX on Nintendo Switch and Nintendo Switch 2. Its main purpose is to let you save high-round or mid-match solo Zombies runs at any eligible point and resume them later without losing your setup, progression, or round state. [Switch installation guide](README-SWITCH.md#installing)
+**ZMSaver** (v1.1.0, based on OpenBLOPS-NX **v1.2.0**) is a solo Zombies save-and-resume modification for OpenBLOPS-NX on Nintendo Switch and Nintendo Switch 2. Its main purpose is to let you save high-round or mid-match solo Zombies runs at any eligible point and resume them later without losing your setup, progression, or round state. [Switch installation guide](README-SWITCH.md#installing)
 
 ### Features
 
@@ -25,8 +25,9 @@ You need your own copy of the PC game and the DLC files for any DLC you want to 
   - **Reset Mystery Box Hits:** Resets the Mystery Box hit counter when loading a save while preserving its saved location.
   - **Save Load Countdown:** Optional 5-second countdown before resuming gameplay after loading a save.
   - **Saved Matches:** Opens the **Saved Games** manager so you can cycle through all 10 Zombies maps, inspect saved slots and thumbnails, and delete saves (**Press X to Delete Save**, with double-press confirmation) across all ZMSaver popups.
-- **Side-by-Side Installation & Mod Compatibility:** Ships as `ZMS-OpenBLOPS-NX.nro` (Switch) and `ZMS-OpenBLOPS-NX2.nro` (Switch 2) so it installs right next to your existing `OpenBLOPS-NX.nro` without overwriting it. You can also combine the ZMSaver and Animated Camos source edits into a single build using `tools/nx/nx_mods.py`.
-- **Switch Performance Optimizations:** Includes Switch CPU, GPU/DXVK Sarek, particle/FX, and load-time optimizations without compromising stock visual quality or stability.
+- **Mod-Launcher & Loose-Script Coexistence:** Automatically disables ZMSaver whenever any mod is loaded via the Zombies **MODS** menu or whenever Plutonium loose `.gsc` scripts are active on a map, so modded runs and stock ZMSaver saves never collide. Returning to Unmodded Black Ops cleanly re-enables ZMSaver.
+- **Side-by-Side Installation & Mod Composition:** Ships as `ZMS-OpenBLOPS-NX.nro` (Switch) and `ZMS-OpenBLOPS-NX2.nro` (Switch 2) so it installs right next to your existing `OpenBLOPS-NX.nro` without overwriting it. You can also combine the ZMSaver and Animated Camos source edits into a single build using `tools/nx/nx_mods.py`.
+- **OpenBLOPS-NX v1.2.0 Baseline:** Includes upstream v1.2.0 improvements (Mesa 26.3.1, LinkerMod mod launcher, Dead Ops Arcade, host CPU/bandwidth reductions, Zombies join/pause fixes, Executive Order fixes, and Plutonium loose GSC script support) alongside Switch performance optimizations.
 
 ### Quick Install (Switch & Switch 2)
 
@@ -37,7 +38,7 @@ You need your own copy of the PC game and the DLC files for any DLC you want to 
 ## Source and setup
 
 - **Windows PC.** With Visual Studio 2022, CMake, and the June 2010 DirectX SDK, run `./tools/pc/build.ps1 -GameFolder "C:/path/to/GAMEFOLDER"` in PowerShell. It builds `OpenBLOPS.exe` (Campaign and Zombies) and `OpenBLOPS-MP.exe` (Multiplayer) in `build-nx/PC-build/`.
-- **Nintendo Switch and Switch 2.** Use the [web installer](installer/README.md) to combine the [latest OpenBLOPS-NX release](https://github.com/HDErick/OpenBLOPS-NX/releases/latest) with your PC game data and convert the installed zones, then add `ZMS-OpenBLOPS-NX.nro` (Switch) or `ZMS-OpenBLOPS-NX2.nro` (Switch 2). To build from source with devkitPro and the project’s Mesa/DXVK dependencies, run `sh tools/nx/build-sarek.sh` (Switch) or `sh tools/nx/build-switch2.sh` (Switch 2). The NROs go to `build-nx/NX-build/` and `build-nx/NX2-build/`. [Switch notes](README-SWITCH.md)
+- **Nintendo Switch and Switch 2.** Use the [web installer](installer/README.md) to combine the [latest OpenBLOPS-NX release](https://github.com/HDErick/OpenBLOPS-NX/releases/latest) with your PC game data and convert the installed zones, then add `ZMS-OpenBLOPS-NX.nro` (Switch) or `ZMS-OpenBLOPS-NX2.nro` (Switch 2). To build from source with devkitPro and the project's Mesa/DXVK dependencies, run `sh tools/nx/build-sarek.sh` (Switch) or `sh tools/nx/build-switch2.sh` (Switch 2). The NROs go to `build-nx/NX-build/` and `build-nx/NX2-build/`. [Switch notes](README-SWITCH.md)
 
 Install the Switch game data and NROs in `sdmc:/switch/OpenBLOPS-NX/` (or `sdmc:/switch/OpenBLOPS-NX2/` on Switch 2). Open Homebrew Menu in application mode by holding **R** while opening an installed game. Choose `ZMS-OpenBLOPS-NX.nro` (`ZMS-OpenBLOPS-NX2.nro` on Switch 2) for Campaign and Zombies with ZMSaver, or `OpenBLOPS-NX-MP.nro` (`OpenBLOPS-NX2-MP.nro`) for Multiplayer.
 

@@ -20,9 +20,9 @@
 #include <bgame/bg_misc.h>
 #include <ui_mp/ui_main_mp.h>
 #include <client/client.h>
+#include <ui/ui_main.h>
 #ifdef KISAK_SP
 #include <qcommon/common.h>
-#include <ui/ui_main.h>
 #endif
 
 const char *sbColumnNames[18] =
@@ -967,6 +967,7 @@ int __cdecl CG_DrawScoreboard(int localClientNum)
     }
     CG_DrawScoreboard_Backdrop(localClientNum, fade);
     CG_DrawScoreboard_ScoresList(localClientNum, fade);
+    UI_DrawActiveModWatermark(localClientNum, fade);
     return 1;
 }
 
@@ -1225,7 +1226,11 @@ double __cdecl CG_DrawScoreboard_ListColumnHeaders(
     int fieldCount; // [esp+40h] [ebp-4h] BYREF
 
     scale = 0.315f;
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+    if ( CG_IsShowingZombieMap() && !zombietron->current.enabled ) // (Dead Ops keeps 0.315: retail 0x00891130)
+#else
     if ( CG_IsShowingZombieMap() )
+#endif
     {
         v5 = scale * 1.5;
         scale = v5;

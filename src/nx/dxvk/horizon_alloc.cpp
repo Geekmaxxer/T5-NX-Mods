@@ -18,7 +18,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <malloc.h>
-#include <pthread.h>
 #include <vulkan/vulkan_core.h>
 
 namespace {
@@ -57,52 +56,31 @@ constexpr int kMagBatch = 16;
 
 struct ThreadMagazine {
     struct Bin {
-        FreeNode *head;
-        int count;
+        FreeNode *head = nullptr;
+        int count = 0;
     };
     Bin bins[kMagClasses];
+
+    ~ThreadMagazine() {
+        for (int i = 0; i < kMagClasses; ++i) {
+            if (!bins[i].head) continue;
+            SizeClass &c = s_classes[i];
+            FreeNode *head = bins[i].head;
+            FreeNode *tail = head;
+            while (tail->next) tail = tail->next;
+            lock(&c.lock);
+            tail->next = c.free;
+            c.free = head;
+            unlock(&c.lock);
+            bins[i].head = nullptr;
+            bins[i].count = 0;
+        }
+    }
 };
 
-// POD static __thread avoids __cxa_guard / __cxa_thread_atexit on hot NVK
-// alloc/free calls, while a one-time pthread_key destructor returns cached
-// blocks to s_classes on thread exit (cold path only).
-static __thread ThreadMagazine s_threadMag;
-static __thread bool s_magRegistered = false;
-static pthread_key_t s_magKey;
-static pthread_once_t s_magKeyOnce = PTHREAD_ONCE_INIT;
-
-static void flushThreadMag(void *ptr) {
-    ThreadMagazine *mag = static_cast<ThreadMagazine *>(ptr);
-    if (!mag) return;
-    for (int i = 0; i < kMagClasses; ++i) {
-        FreeNode *head = mag->bins[i].head;
-        if (!head) continue;
-        FreeNode *tail = head;
-        while (tail->next) tail = tail->next;
-        SizeClass &c = s_classes[i];
-        lock(&c.lock);
-        tail->next = c.free;
-        c.free = head;
-        unlock(&c.lock);
-        mag->bins[i].head = nullptr;
-        mag->bins[i].count = 0;
-    }
-}
-
-static void initMagKey() {
-    pthread_key_create(&s_magKey, flushThreadMag);
-}
-
-static inline void ensureMagRegistered() {
-    if (__builtin_expect(!s_magRegistered, 0)) {
-        pthread_once(&s_magKeyOnce, initMagKey);
-        pthread_setspecific(s_magKey, &s_threadMag);
-        s_magRegistered = true;
-    }
-}
-
-static inline ThreadMagazine &threadMag() {
-    return s_threadMag;
+static ThreadMagazine &threadMag() {
+    static thread_local ThreadMagazine mag;
+    return mag;
 }
 
 void *large_alloc(size_t size, size_t align)
@@ -135,7 +113,6 @@ void *alloc(void *, size_t size, size_t align, VkSystemAllocationScope)
             return reinterpret_cast<char *>(n) + kHeader;
         }
         SizeClass &c = s_classes[cls - 1];
-        ensureMagRegistered();
         FreeNode *first = nullptr;
         lock(&c.lock);
         if (c.free) {
@@ -216,7 +193,6 @@ void release(void *, void *memory)
     }
     FreeNode *n = reinterpret_cast<FreeNode *>(user - kHeader);
     if (cls <= u32(kMagClasses)) {
-        ensureMagRegistered();
         auto &bin = threadMag().bins[cls - 1];
         n->next = bin.head;
         bin.head = n;

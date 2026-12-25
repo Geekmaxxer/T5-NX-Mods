@@ -629,6 +629,9 @@ static void __cdecl CG_Actor_UpdateLookAt_SP(int localClientNum, centity_s *cent
     DObj *obj = Com_GetClientDObj(entityNum, localClientNum);
     if (!obj)
         return;
+    unsigned char headBone = 0;
+    DObjGetBoneIndex(obj, scr_const.j_head, &headBone, -1);
+    cent->pose.actor.headBone = headBone;
 
     if (info->lookAtEntNum != ENTITYNUM_NONE)
     {
@@ -683,9 +686,6 @@ static void __cdecl CG_Actor_UpdateLookAt_SP(int localClientNum, centity_s *cent
     const float *targetOrigin = target->nextState.lerp.pos.trBase;
     if (target->nextState.number == cg->clientNum)
     {
-        unsigned char headBone = 0;
-        DObjGetBoneIndex(obj, scr_const.j_head, &headBone, -1);
-        cent->pose.actor.headBone = headBone;
         float headAxis[3][3];
         CG_DObjGetWorldBoneMatrix(&cent->pose, obj, headBone, headAxis, headOrigin);
         computedSkel = true;

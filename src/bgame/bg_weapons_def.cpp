@@ -24,7 +24,7 @@ WeaponVariantDef *bg_weaponVariantDefs[2048];
 WeaponVariantDefHash bg_weaponVariantNameHashTable[2048];
 bool bg_weaponVariantNameHashTableSorted;
 
-gitem_s bg_itemlist[2048];
+gitem_s bg_itemlist[BG_ITEMLIST_SIZE];
 
 unsigned int __cdecl BG_GetNumWeapons()
 {
@@ -84,7 +84,7 @@ unsigned int __cdecl BG_GetWeaponIndex(const WeaponVariantDef *weapVariantDef)
 
 void __cdecl BG_ShutdownWeaponDefFiles()
 {
-    if ( fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string )
+    if ( !useFastFile || !useFastFile->current.enabled )
     {
         BG_ClearWeaponDefInternal();
         BG_FreeWeaponDefStrings();
@@ -154,7 +154,7 @@ void __cdecl BG_ClearWeaponDef()
     int itemIdx; // [esp+0h] [ebp-4h]
 
     BG_InitDefaultWeaponDef();
-    for ( itemIdx = 1; itemIdx < 2048; ++itemIdx )
+    for ( itemIdx = 1; itemIdx < BG_ITEMLIST_SIZE; ++itemIdx )
         bg_itemlist[itemIdx].giType = IT_BAD;
     BG_ClearWeaponDefAmmo();
     BG_LoadPlayerAnimTypes();
@@ -186,9 +186,13 @@ void __cdecl BG_SetupWeaponIndex(unsigned int weapIndex)
 void __cdecl BG_FillInWeaponItems(unsigned int weapIndex)
 {
 #ifdef KISAK_SP
+    if ( weapIndex >= BG_ITEM_WEAPON_STRIDE )
+        return;
     for (unsigned int weaponModel = 0; weaponModel < 16; ++weaponModel)
         bg_itemlist[weapIndex + BG_ITEM_WEAPON_STRIDE * weaponModel].giType = IT_WEAPON;
 #else
+    if ( weapIndex >= BG_ITEMLIST_SIZE )
+        return;
     bg_itemlist[weapIndex].giType = IT_WEAPON;
 #endif
 }
@@ -425,10 +429,7 @@ void __cdecl BG_SetupWeaponMountedVersions(unsigned int weaponIndex, void (__cde
 
 bool __cdecl BG_IsDefaultWeapon(const char *name)
 {
-    bool v2; // [esp+0h] [ebp-8h]
-
-    v2 = fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string;
-    return !v2 && useFastFile->current.enabled && DB_IsXAssetDefault(ASSET_TYPE_WEAPON, name);
+    return useFastFile->current.enabled && DB_IsXAssetDefault(ASSET_TYPE_WEAPON, name);
 }
 
 int __cdecl BG_GetWeaponIndexForName(const char *name)

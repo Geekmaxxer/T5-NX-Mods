@@ -94,7 +94,14 @@ void Client::Fail(Request &r, const std::string &why, uint64_t now)
     if (op == "list")
         refreshing = false;
     if (op == "join")
+    {
+        if (RelayPhase())
+        {
+            FailRelayJoin();
+            return;
+        }
         CancelJoin();
+    }
     if (op == "heartbeat")
     {
         cookie.clear();
@@ -189,6 +196,19 @@ bool Client::TakeDisconnect()
     disconnectReady = false;
     return b;
 }
+bool Client::TakeJoinFailure()
+{
+    bool b = joinFailed;
+    joinFailed = false;
+    return b;
+}
+// The relay was the last route to the host; tell the player it failed.
+void Client::FailRelayJoin()
+{
+    CancelJoin();
+    status = "Failed to connect to host via relay";
+    joinFailed = true;
+}
 void Client::SetHost(bool enabled, const Row &row, uint64_t now)
 {
     if (!enabled && publishing)
@@ -268,8 +288,13 @@ void Client::Tick(uint64_t now, bool connected)
     if (phase != Idle && now - joinAt >= 40000)
     {
         disconnectReady = true;
-        CancelJoin();
-        status = "Directory connection timed out";
+        if (RelayPhase())
+            FailRelayJoin();
+        else
+        {
+            CancelJoin();
+            status = "Directory connection timed out";
+        }
     }
     for (size_t i = 0; i < bindings.size();)
     {
@@ -279,10 +304,7 @@ void Client::Tick(uint64_t now, bool connected)
             bool guest = b.role == "client";
             bindings.erase(bindings.begin() + i);
             if (guest)
-            {
-                CancelJoin();
-                status = "Relay setup timed out";
-            }
+                FailRelayJoin();
             continue;
         }
         if (!b.sent || now - b.sent >= 500)

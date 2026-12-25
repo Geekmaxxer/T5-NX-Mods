@@ -1,6 +1,7 @@
 #include "sv_msg_write_mp.h"
 #include "msg.h"
 #include "sv_msg_write.h"
+#include "net_chan_mp.h"
 
 #include <cstring>
 #include <server_mp/sv_snapshot_profile_mp.h>
@@ -223,7 +224,6 @@ int __cdecl MSG_WriteEntityDelta(
     const unsigned __int8 *to; // [esp+2Ch] [ebp-4h]
 
     lc = -1;
-#ifndef NDEBUG
     if ( maxStateFieldCount / 32 != 2 )
     {
         v9 = va("The fieldsChanged array needs to be changed to %i\n", numEntityStateFields / 32 + 1);
@@ -236,11 +236,10 @@ int __cdecl MSG_WriteEntityDelta(
                         v9) )
             __debugbreak();
     }
-#endif
     ++g_entsDeltaCompared;
     to = (const unsigned __int8 *)toES;
     startBits = MSG_GetUsedBitCount(msg);
-#ifndef NDEBUG
+    memset(fieldsChanged, 0, sizeof(fieldsChanged));
     if ( msg->readOnly
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\sv_msg_write_mp.cpp",
@@ -265,26 +264,29 @@ int __cdecl MSG_WriteEntityDelta(
                         v10) )
             __debugbreak();
     }
-#endif
-    // Fast-path: when fromES and toES are bit-identical and the entity was not just unlinked,
-    // no NetField can differ or be forced-sent (MSG_ShouldEntityFieldBeForcedSent only forces on
-    // trType transitions or entJustUnlinked), so lc is guaranteed to be -1.
-    if ( fromES && !snapInfo->entJustUnlinked && memcmp(fromES, toES, sizeof(entityState_s)) == 0 )
-    {
-        if ( flags )
-            return 0;
-        MSG_WriteEntityIndex(snapInfo, msg, *(unsigned int *)to, indexBits);
-        MSG_WriteBit0(msg);
-        MSG_WriteBit0(msg);
-        return MSG_GetUsedBitCount(msg) - startBits;
-    }
-    fieldsChanged[0] = 0;
-    fieldsChanged[1] = 0;
-    fieldsChanged[2] = 0;
     i = 0;
     field = stateFields;
+    // msg_deltaSkipEqual: a field whose 1, 2 or 4 bytes are the same in both
+    // states is sent only when forced, and only the bits codes
+    // 0xFFFFFFBB..0xFFFFFFC3 can be (MSG_ShouldEntityFieldBeForcedSent), so
+    // every other such field is skipped without the tests.
+    const bool skipEqual = fromES && msg_deltaSkipEqual && msg_deltaSkipEqual->current.enabled;
     while ( i < numFields )
     {
+        if ( skipEqual && ((unsigned int)field->bits < 0xFFFFFFBBu || (unsigned int)field->bits > 0xFFFFFFC3u) )
+        {
+            const char *a = (const char *)&fromES->number + field->offset;
+            const char *b = (const char *)&toES->number + field->offset;
+            const bool equal = field->size == 4 ? !memcmp(a, b, 4)
+                             : field->size == 2 ? !memcmp(a, b, 2)
+                             : field->size == 1 && *a == *b;
+            if ( equal )
+            {
+                ++i;
+                ++field;
+                continue;
+            }
+        }
         if ( MSG_ShouldSendEntityField(snapInfo, fromES, toES, field) )
         {
             lc = i;
@@ -293,7 +295,6 @@ int __cdecl MSG_WriteEntityDelta(
         ++i;
         ++field;
     }
-#ifndef NDEBUG
     if ( (lc < -1 || lc > numFields)
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\sv_msg_write_mp.cpp",
@@ -305,12 +306,10 @@ int __cdecl MSG_WriteEntityDelta(
     {
         __debugbreak();
     }
-#endif
     if ( lc >= 0 )
     {
         MSG_WriteEntityIndex(snapInfo, msg, *(unsigned int *)to, indexBits);
         MSG_WriteBit0(msg);
-#ifndef NDEBUG
         if ( (fieldsChanged[lc >> 5] & (1 << (lc & 0x1F))) == 0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\sv_msg_write_mp.cpp",
@@ -321,7 +320,6 @@ int __cdecl MSG_WriteEntityDelta(
         {
             __debugbreak();
         }
-#endif
         MSG_WriteEntityDeltaFields(
             snapInfo,
             msg,

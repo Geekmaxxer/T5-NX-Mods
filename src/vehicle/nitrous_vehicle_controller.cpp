@@ -892,8 +892,9 @@ void NitrousVehicleController::UpdateControlsDefault(
         if ( v10 )
         {
             m_phys_user_data = rbveh->m_phys_user_data;
-            p_m_mat = (int)&m_phys_user_data->body->m_mat;
-            v7 = (float *)(p_m_mat + 16);
+            // nx-port: kept as a pointer. The decompile's int truncated it on 64-bit,
+            // and braking a wheeled vehicle could crash at a sign-extended address.
+            v7 = (float *)((char *)&m_phys_user_data->body->m_mat + 16);
             //velocity = NitrousVehicle::get_velocity(rbveh, (phys_vec3 *)&v6);
             phys_vec3 tmp;
             //velocity = rbveh->get_velocity((phys_vec3 *)&v6);

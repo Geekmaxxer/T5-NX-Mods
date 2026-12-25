@@ -1989,7 +1989,7 @@ static void tMenuRowArray(Reader &r, Prelink &z, Prelink::Loc lb, uint32_t field
 // the row table widen. rows is sized by maxRows, cells by numColumns.
 static void tListBoxDef(Reader &r, Prelink &z, Prelink::Loc obj, uint32_t field) {
     Prelink::Loc lb = z.alloc(OUT, SZ_LISTBOXDEF, 8);
-    b4Reserve(3, 668, lb);
+    const uint32_t lbX86 = b4Reserve(3, 668, lb);
 
     uint8_t  head[640];                    // mousePos .. elementBackgroundColor
     r.bytes(head, 640);
@@ -2012,9 +2012,11 @@ static void tListBoxDef(Reader &r, Prelink &z, Prelink::Loc obj, uint32_t field)
 
     z.putPtr(obj, field, lb);
 
-    tMaterialHandle(r, z, lb, 640, selIconTag);
-    tMaterialHandle(r, z, lb, 648, bgItemTag);
-    tMaterialHandle(r, z, lb, 656, hlTexTag);
+    // the x86 slots (+640/+644/+648) can be named by a later material alias
+    // (a menu reusing the listbox's highlight texture)
+    tMaterialHandle(r, z, lb, 640, selIconTag, lbX86 + 640);
+    tMaterialHandle(r, z, lb, 648, bgItemTag, lbX86 + 644);
+    tMaterialHandle(r, z, lb, 656, hlTexTag, lbX86 + 648);
 
     if (rowsTag != TAG_NULL) tMenuRowArray(r, z, lb, 672, maxRows, numColumns);
     else                     z.putPtr(lb, 672, Prelink::none());

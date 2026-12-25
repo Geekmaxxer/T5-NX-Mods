@@ -406,6 +406,7 @@ int __cdecl R_AllocTextureOverride(
                 GfxImage *img2,
                 int prevOverride);
 GfxBrushModel *__cdecl R_GetBrushModel(unsigned int modelIndex);
+GfxBrushModel *__cdecl R_GetBrushModelIfValid(unsigned int modelIndex); // null if the map has no such brush model
 void __cdecl R_AddBrushModelToSceneFromAngles(
                 const GfxBrushModel *bmodel,
                 const float *origin,

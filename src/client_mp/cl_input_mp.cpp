@@ -1,5 +1,6 @@
 #include <universal/local_client_limits.h>
 #include "cl_input_mp.h"
+#include "cl_view_angles.h"
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
 #include <client/splitscreen.h>
 #endif
@@ -28,6 +29,8 @@
 #include <win32/win_gamepad.h>
 #include "cl_cgame_mp.h"
 #include <aim_assist/aim_assist.h>
+#include <bgame/bg_misc.h>
+#include <qcommon/common.h>
 #include <cgame/cg_gamepad.h>
 #include <monkey/monkey.h>
 #include <universal/com_math_anglevectors.h>
@@ -44,6 +47,12 @@ const dvar_t *cl_nodelta;
 const dvar_t *cl_inputTimeScaleFrac;
 const dvar_t *cl_dblTapMaxHoldTime;
 const dvar_t *cl_dblTapMaxDelayTime;
+
+// Set by a campaign checkpoint restore (g_checkpoint_client_sp.cpp), which throws
+// the client's snapshots away: until a full snapshot arrives, the client must not
+// ask the server for a delta against one it no longer has ("Delta from invalid
+// frame"). CL_ParseSnapshot clears it.
+int g_checkpointForceNoDelta;
 
 
 void __cdecl CL_SetStance(int localClientNum, StanceState stance)
@@ -332,7 +341,8 @@ void __cdecl CL_WritePacket(int localClientNum)
         }
         else if ( !cl_nodelta->current.enabled
                         && cl->snap.valid
-                        && clc->serverMessageSequence == cl->snap.messageNum )
+                        && clc->serverMessageSequence == cl->snap.messageNum
+                        && !g_checkpointForceNoDelta )
         {
             MSG_WriteBits(&buf, 0, 3u);
         }
@@ -514,6 +524,14 @@ void __cdecl CL_CreateNewCommands(int localClientNum)
     }
 }
 
+void CL_CheckViewAngles(float *angles, const float *previous, const playerState_s *ps)
+{
+    float fallback[3];
+    for ( int i = 0; i < 3; ++i )
+        fallback[i] = ps->viewangles[i] - ps->delta_angles[i];
+    CL_RepairViewAngles(angles, previous ? previous : fallback, fallback);
+}
+
 usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
 {
     int ControllerIndex; // eax
@@ -525,6 +543,9 @@ usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
     for ( i = 0; i < 2; ++i )
         cmd.button_bits.array[i] = 0;
     LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
+    CL_CheckViewAngles(LocalClientGlobals->viewangles, nullptr, &LocalClientGlobals->snap.ps);
+    const float previousAngles[3] = { LocalClientGlobals->viewangles[0], LocalClientGlobals->viewangles[1],
+                                      LocalClientGlobals->viewangles[2] };
     oldAngles = LocalClientGlobals->viewangles[0];
     CL_AdjustAngles(localClientNum);
     memset(&cmd, 0, sizeof(cmd));
@@ -550,6 +571,8 @@ usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
             )
             CL_GamepadMove(localClientNum, &cmd);
         CL_RandomMove(&cmd);
+        // Before the pitch limiter, which would turn a bad pitch into a 90-degree jump.
+        CL_CheckViewAngles(LocalClientGlobals->viewangles, previousAngles, &LocalClientGlobals->snap.ps);
         if ( (float)(LocalClientGlobals->viewangles[0] - oldAngles) <= 90.0 )
         {
             if ( (float)(oldAngles - LocalClientGlobals->viewangles[0]) > 90.0 )
@@ -570,6 +593,7 @@ usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
             CL_ClampViewAngle(localClientNum, 0, -90.0, 90.0);
         }
     }
+    CL_WrapViewAngles(LocalClientGlobals->viewangles);
     CL_FinishMove(localClientNum, &cmd);
     memcpy(result, &cmd, sizeof(usercmd_s));
     return result;
@@ -892,6 +916,12 @@ void __cdecl CL_GamepadMove(int localClientNum, usercmd_s *cmd)
             if ( (LocalClientGlobals->snap.ps.pm_flags & 0x800) == 0 && LocalClientGlobals->snap.ps.weaponstate != 35 )
             {
                 pitch = CL_GamepadAxisValue(localClientNum, 4u);
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+                // Dead Ops (retail 0x00881F10): no pitch invert - the stick is an aim direction on the ground
+                if ( zombietron && zombietron->current.enabled )
+                    pitch = -pitch;
+                else
+#endif
                 pitch = (float)(Dvar_GetBool("input_invertPitch") ? 1 : -1) * pitch;
                 yaw = -CL_GamepadAxisValue(localClientNum, 3u);
                 forward = CL_GamepadAxisValue(localClientNum, 1u);
@@ -974,6 +1004,27 @@ void __cdecl CL_GamepadMove(int localClientNum, usercmd_s *cmd)
                     for ( j = 0; j < 2; ++j )
                         aimInput.button_bits.array[j] = cmd->button_bits.array[j];
                     aimInput.localClientNum = localClientNum;
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+                    // Dead Ops (retail 0x00881F10): top-down camera modes aim with the top-down aim; from mode 2 the
+                    // aim stick past 90% fires (bit 0 the weapon, 34/35 the vehicle guns: the chopper / tank
+                    // pickups). Noclip keeps the normal aim, a dead player does not fire
+                    const bool topDownAim = player_topDownCamMode->current.integer != 0
+                                            && LocalClientGlobals->snap.ps.pm_type != 2;
+                    if ( topDownAim )
+                    {
+                        if ( player_topDownCamMode->current.integer > 1 && sqrtf(yaw * yaw + pitch * pitch) > 0.9f
+                             && LocalClientGlobals->snap.ps.pm_type < 9 )
+                        {
+                            cmd->button_bits.setBit(0);
+                            cmd->button_bits.setBit(34u);
+                            cmd->button_bits.setBit(35u);
+                        }
+                        AimAssist_UpdateGamePadInput_TopDown(&aimInput, &aimOutput);
+                    }
+                    else
+#else
+                    const bool topDownAim = false;
+#endif
                     AimAssist_UpdateGamePadInput(&aimInput, &aimOutput);
                     LocalClientGlobals->viewangles[0] = aimOutput.pitch;
                     LocalClientGlobals->viewangles[1] = aimOutput.yaw;
@@ -981,7 +1032,9 @@ void __cdecl CL_GamepadMove(int localClientNum, usercmd_s *cmd)
                     cmd->meleeChargeDist = aimOutput.meleeChargeDist;
 #ifdef KISAK_NX
                     // Aiming down sights: the bit set above (the aim button
-                    // held, against the toggle-ADS state).
+                    // held, against the toggle-ADS state). No gyro in top-down:
+                    // the view faces the aim stick.
+                    if ( !topDownAim )
                     CL_NX_GyroAim(localClientNum, LocalClientGlobals, kb[9].active != LocalClientGlobals->usingAds,
                                   0.001f * timeMsec);
 #endif
@@ -1132,7 +1185,13 @@ void __cdecl CL_MouseMove(int localClientNum, usercmd_s *cmd)
         {
             mx = mx * accelSensitivity;
             my = my * accelSensitivity;
-            if ( mx != 0.0 || my != 0.0 )
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+            // Dead Ops (retail 0x00881930): in top-down camera modes no mouse look - the mouse aims (below)
+            const bool topDownAim = player_topDownCamMode->current.integer != 0 && LocalClientGlobals->snap.ps.pm_type != 2;
+#else
+            const bool topDownAim = false;
+#endif
+            if ( !topDownAim && (mx != 0.0 || my != 0.0) )
             {
                 yawMove = 0;
                 pitchMove = 0;
@@ -1209,6 +1268,27 @@ void __cdecl CL_MouseMove(int localClientNum, usercmd_s *cmd)
                 for ( j = 0; j < 2; ++j )
                     aimInput.button_bits.array[j] = cmd->button_bits.array[j];
                 aimInput.localClientNum = 0;
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+                if ( topDownAim )
+                {
+                    // retail calls it every frame; without movement it only backs up the aim state, which the
+                    // gamepad's next frame restores unchanged, so it is skipped then
+                    if ( mx != 0.0f || my != 0.0f )
+                    {
+                        aimInput.pitchAxis = my;
+                        aimInput.yawAxis = mx;
+                        AimAssist_UpdateMouseInput_TopDown(&aimInput, &aimOutput);
+                    }
+                    else
+                    {
+                        aimOutput.pitch = aimInput.pitch;
+                        aimOutput.yaw = aimInput.yaw;
+                        aimOutput.meleeChargeYaw = 0.0f;
+                        aimOutput.meleeChargeDist = 0;
+                    }
+                }
+                else
+#endif
                 AimAssist_UpdateMouseInput(&aimInput, &aimOutput);
                 LocalClientGlobals->viewangles[0] = aimOutput.pitch;
                 LocalClientGlobals->viewangles[1] = aimOutput.yaw;

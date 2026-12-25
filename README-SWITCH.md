@@ -19,10 +19,10 @@ overview and the PC build.
 
 | Console | File | Title / Version | Modes |
 |---|---|---|---|
-| Switch | `ZMS-OpenBLOPS-NX.nro` | `OpenBlops-NX: ZMSaver` (`1.0.0`) | Campaign and Zombies with ZMSaver (single-player) |
-| Switch | `OpenBLOPS-NX-MP.nro` | `OpenBLOPS-NX-MP` (`1.1.1`) | Multiplayer (unchanged original metadata) |
-| Switch 2 | `ZMS-OpenBLOPS-NX2.nro` | `OpenBlops-NX2: ZMSaver` (`1.0.0`) | Campaign and Zombies with ZMSaver (single-player) |
-| Switch 2 | `OpenBLOPS-NX2-MP.nro` | `OpenBLOPS-NX2-MP` (`1.1.1`) | Multiplayer (unchanged original metadata) |
+| Switch | `ZMS-OpenBLOPS-NX.nro` | `OpenBlops-NX: ZMSaver` (`1.1.0`) | Campaign and Zombies with ZMSaver (single-player, OpenBLOPS-NX 1.2.0) |
+| Switch | `OpenBLOPS-NX-MP.nro` | `OpenBLOPS-NX-MP` (`1.2.0`) | Multiplayer (unchanged original metadata) |
+| Switch 2 | `ZMS-OpenBLOPS-NX2.nro` | `OpenBlops-NX2: ZMSaver` (`1.1.0`) | Campaign and Zombies with ZMSaver (single-player, OpenBLOPS-NX 1.2.0) |
+| Switch 2 | `OpenBLOPS-NX2-MP.nro` | `OpenBLOPS-NX2-MP` (`1.2.0`) | Multiplayer (unchanged original metadata) |
 
 The ZMSaver single-player executables use distinct filenames so they install
 side-by-side next to your existing `OpenBLOPS-NX.nro` / `OpenBLOPS-NX2.nro`
@@ -110,6 +110,11 @@ Moon, Nacht der Untoten, Verrückt, Shi No Numa, and Der Riese).
   - **Saved Matches:** Opens the **Saved Games** browser, where you can hover
     the map name in the top-left corner and press Left/Right to cycle through
     all 10 Zombies maps, inspect slots and thumbnails, and delete saves.
+
+- **Mod-Launcher & Loose-Script Coexistence:** ZMSaver is automatically
+  disabled whenever any mod is loaded from the Zombies **MODS** menu, or when
+  Plutonium loose `.gsc` scripts are active on the current map, and re-enables
+  cleanly when returning to Unmodded Black Ops.
 
 Save files (`.zmsnapshot` banks and `.zmthumb` thumbnails) are stored under
 `sdmc:/switch/OpenBLOPS-NX/saves/zmsaver/` (or `OpenBLOPS-NX2/saves/zmsaver/` on

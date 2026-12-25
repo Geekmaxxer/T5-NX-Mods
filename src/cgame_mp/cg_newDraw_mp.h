@@ -320,4 +320,5 @@ extern const dvar_t *cg_sprintMeterDisabledColor;
 extern const dvar_t *cg_drawTalk;
 #ifdef KISAK_SP
 void CG_DrawZombiePlayerScores_SP(int localClientNum, const rectDef_s *rect);
+void CG_DrawDeadOpsPlayers(int localClientNum, const rectDef_s *rect);
 #endif

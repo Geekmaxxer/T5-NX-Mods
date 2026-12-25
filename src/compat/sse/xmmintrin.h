@@ -161,8 +161,11 @@ static inline __m128 _mm_mul_ss(__m128 a, __m128 b)
 static inline int _mm_cvttss_si32(__m128 a)
 {
     const float value = vgetq_lane_f32(a.m128_vf, 0);
-    if (__builtin_expect(!(value >= -2147483648.0f && value < 2147483648.0f), 0))
+    if (!(value >= -2147483648.0f && value < 2147483648.0f))
+    {
+        feraiseexcept(FE_INVALID);
         return INT32_MIN;
+    }
     return (int)value;
 }
 static inline __m128 _mm_div_ps(__m128 a, __m128 b)
@@ -213,14 +216,6 @@ static inline __m128 _mm_unpacklo_ps(__m128 a, __m128 b)
     r.m128_vf = vzip1q_f32(a.m128_vf, b.m128_vf);
     return r;
 }
-#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)
-#define _mm_shuffle_ps(a, b, imm) __extension__ ({ \
-    __m128 __kisak_shuf_a = (a); __m128 __kisak_shuf_b = (b); __m128 __kisak_shuf_r; \
-    __kisak_shuf_r.m128_vf = __builtin_shufflevector(__kisak_shuf_a.m128_vf, __kisak_shuf_b.m128_vf, \
-        ((imm) & 3), (((imm) >> 2) & 3), 4 + (((imm) >> 4) & 3), 4 + (((imm) >> 6) & 3)); \
-    __kisak_shuf_r; \
-})
-#else
 static inline __m128 _mm_shuffle_ps_impl(__m128 a, __m128 b, unsigned imm)
 {
     __m128 r;
@@ -231,7 +226,6 @@ static inline __m128 _mm_shuffle_ps_impl(__m128 a, __m128 b, unsigned imm)
     return r;
 }
 #define _mm_shuffle_ps(a, b, imm) _mm_shuffle_ps_impl((a), (b), (unsigned)(imm))
-#endif
 
 // float -> int conversions; round-to-nearest-even (fcvtns matches x86 default MXCSR mode).
 static inline int _mm_cvtss_si32(__m128 a)

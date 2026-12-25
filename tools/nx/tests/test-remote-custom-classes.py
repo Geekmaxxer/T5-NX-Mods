@@ -51,6 +51,7 @@ struct{int realtime=0;}cls;
 const char*Info_ValueForKey(char*s,const char*){return s;}
 constexpr int ERR_DROP=1;
 void Com_Error(int,const char*s){throw std::runtime_error(s);}void Com_Printf(int,const char*,...){}
+std::string queued;void Cbuf_AddText(int,const char*t){queued+=t;}
 bool DDL_AssociateBuffer(char*b,int size,ddlDef_t*d){assert(size==int(STATS_BUFFER_SIZE));memcpy(b+4,&d->version,4);return true;}
 struct Wire{netadr_t to;std::vector<unsigned char>data;};std::deque<Wire>toServer,toClient;
 void NET_OutOfBandData(netsrc_t source,netadr_t to,const unsigned char*data,int size){
@@ -122,7 +123,18 @@ int main(){
  // Exhaust the remaining chunks while preserving the intentionally wrong hash.
  for(unsigned i=4;i<customclasses::Count(tx.header.size);++i){auto k=tx.header;k.index=i;k.checksum^=1;unsigned offset=i*customclasses::ChunkBytes;rx.Receive(k,payload.data()+offset,std::min(customclasses::ChunkBytes,k.size-offset),k.size);}
  assert(rx.failed&&!rx.complete&&rx.Ack().index==customclasses::Rejected);
- puts("PASS: joining peer's exact CAC bits, retries/reordering/duplicates, lost final ACK, endpoint/challenge isolation, no unrelated profile data, pre-spawn readiness, gamestate preservation, reconnect and malformed packets");
+ // A host with another stats layout rejects the offer: it lets that player in
+ // with the default classes, and the client joins again without offering them.
+ auto*other=&clients[2];netadr_t otherAddress{300};other->header.netchan.remoteAddress=otherAddress;other->header.state=CS_CONNECTED;
+ assert(SV_CustomClassSyncConnect(other)&&SV_CustomClassSyncPending(other));
+ connection.serverAddress=otherAddress;state=CA_CHALLENGING;CL_CustomClassSyncBegin(0);toServer.clear();toClient.clear();
+ CL_CustomClassSyncPump(0);assert(!toServer.empty());auto offer=toServer.front();toServer.clear();
+ schema.version=101;m=Message(offer);assert(SV_CustomClassSyncPacket(otherAddress,&m));schema.version=100;
+ assert(!SV_CustomClassSyncPending(other)&&!SV_CustomClassSyncReady(other)&&toClient.size()==1);
+ assert(CL_CustomClassSyncOffer(otherAddress));
+ m=Message(toClient.front());assert(CL_CustomClassSyncAck(0,otherAddress,&m));
+ assert(queued=="reconnect\n"&&sending[0].data.empty()&&!CL_CustomClassSyncOffer(otherAddress)&&CL_CustomClassSyncOffer(peerAddress));
+ puts("PASS: joining peer's exact CAC bits, retries/reordering/duplicates, lost final ACK, endpoint/challenge isolation, no unrelated profile data, pre-spawn readiness, gamestate preservation, reconnect, malformed packets and a host with another stats layout");
 }
 '''
 cpp=out/'remote.cpp';exe=cpp.with_suffix('.exe');cpp.write_text(code)

@@ -175,6 +175,27 @@ GfxBrushModel *__cdecl R_GetBrushModel(unsigned int modelIndex)
     return &rgp.world->models[modelIndex];
 }
 
+// For an entity's networked brush model. A script setmodel on a script_brushmodel
+// writes an xmodel index into the same field (G_DObjUpdate) while the entity stays
+// a brush model; custom zombie_nuketown sends 224 with 198 brush models. The
+// retail game, built without asserts, read past the array. Return null instead
+// (callers skip the entity) and warn once.
+GfxBrushModel *__cdecl R_GetBrushModelIfValid(unsigned int modelIndex)
+{
+    if (!rgp.world)
+        return nullptr;
+    if (modelIndex < rgp.world->modelCount)
+        return &rgp.world->models[modelIndex];
+    static bool warned;
+    if (!warned)
+    {
+        warned = true;
+        Com_PrintWarning(8, "Entity brush model %u is not in this map (%u brush models): not drawn\n",
+            modelIndex, rgp.world->modelCount);
+    }
+    return nullptr;
+}
+
 void __cdecl R_AddBrushModelToSceneFromAngles(
                 const GfxBrushModel *bmodel,
                 const float *origin,
@@ -1099,6 +1120,20 @@ void __cdecl R_SetupViewProjectionMatrices(GfxViewParms *viewParms, bool offsetm
     MatrixInverse44(viewParms->viewProjectionMatrix.m, viewParms->inverseViewProjectionMatrix.m);
 }
 
+// A draw surface keeps 3 bits of reflection probe index and every draw path masks
+// it with & 7. Maps built with the mod tools can have more probes (custom
+// zombie_nuketown: 16+); the retail game, built without asserts, drew those with
+// the masked probe. Warn once instead of stopping the game.
+static void R_WarnReflectionProbeIndex(unsigned int reflectionProbeIndex)
+{
+    static bool warned;
+    if (reflectionProbeIndex < 8 || warned)
+        return;
+    warned = true;
+    Com_PrintWarning(8, "Reflection probe %u is past the 8 a draw surface can hold: drawn with probe %u, as in the retail game\n",
+        reflectionProbeIndex, reflectionProbeIndex & 7);
+}
+
 void __cdecl R_AddBModelSurfacesCamera(
                 BModelDrawInfo *bmodelInfo,
                 const GfxBrushModel *bmodel,
@@ -1129,17 +1164,7 @@ void __cdecl R_AddBModelSurfacesCamera(
         __debugbreak();
     surfId = bmodelInfo->surfId;
     modelSurf = (BModelSurface *)((char *)frontEndDataOut + 4 * surfId);
-    if ( reflectionProbeIndex >= 8
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_scene.cpp",
-                    999,
-                    0,
-                    "reflectionProbeIndex doesn't index 1 << MTL_SORT_ENVMAP_BITS\n\t%i not in [0, %i)",
-                    reflectionProbeIndex,
-                    8) )
-    {
-        __debugbreak();
-    }
+    R_WarnReflectionProbeIndex(reflectionProbeIndex);
     if ( gfxDrawMethod.emissiveTechType >= 0x82u
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_scene.cpp",
@@ -1392,7 +1417,7 @@ void R_AddXModelSurfacesCamera(
     material = XModelGetSkins(model, lod);
     iassert(material);
 
-    bcassert(reflectionProbeIndex, 1 << 3 /*MTL_SORT_ENVMAP_BITS*/);
+    R_WarnReflectionProbeIndex(reflectionProbeIndex);
     bcassert(gfxDrawMethod.emissiveTechType, 130 /*TECHNIQUE_COUNT*/);
 
     subMatIndex = 0;
@@ -1720,7 +1745,7 @@ void __cdecl R_AddDObjSurfacesCamera(
             boneMatrix = DObjGetRotTransArray(obj);
             modelCount = DObjGetNumModels(obj);
 
-            bcassert(sceneEnt->reflectionProbeIndex, 8 /*1 << MTL_SORT_ENVMAP_BITS*/);
+            R_WarnReflectionProbeIndex(sceneEnt->reflectionProbeIndex);
             bcassert(gfxDrawMethod.emissiveTechType, 130/*TECHNIQUE_COUNT*/);
 
             gfxEntIndex = sceneEnt->gfxEntIndex;

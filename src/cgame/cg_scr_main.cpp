@@ -340,12 +340,12 @@ BuiltinFunctionDef client_functions[154] =
   { "setdvarfloat", &CScr_SetDvarFloat, 0 },
   { "setdvar", CScr_SetDvar, 0 },
   { "setsaveddvar", &CScr_SetSavedDvar, 0 },
-  { "openfile", &CScr_OpenFile, 1 },
-  { "closefile", &CScr_CloseFile, 1 },
-  { "fprintln", &CScr_FPrintln, 1 },
-  { "fprintfields", &CScr_FPrintFields, 1 },
-  { "freadln", &CScr_FReadLn, 1 },
-  { "fgetarg", &CScr_FGetArg, 1 },
+  { "openfile", &CScr_OpenFile, 0 },
+  { "closefile", &CScr_CloseFile, 0 },
+  { "fprintln", &CScr_FPrintln, 0 },
+  { "fprintfields", &CScr_FPrintFields, 0 },
+  { "freadln", &CScr_FReadLn, 0 },
+  { "fgetarg", &CScr_FGetArg, 0 },
   { "ui3dsetwindow", &CScr_SetUI3DTextureWindow, 0 },
   { "playbink", &CScr_PlayBink, 0 },
   { "stopbink", &CScr_StopBink, 0 },
@@ -5857,6 +5857,12 @@ void __cdecl CScr_OpenFile()
     {
         filename = Scr_GetString(0, SCRIPTINSTANCE_CLIENT);
         mode = Scr_GetString(1u, SCRIPTINSTANCE_CLIENT);
+        if ( strstr(filename, "..") )
+        {
+            Com_Printf(24, "OpenFile failed. Relative paths are not allowed!\n");
+            Scr_AddInt(-1, SCRIPTINSTANCE_CLIENT);
+            return;
+        }
         f = g_cs_file == 0 ? &g_cs_file : 0;
         if ( !f )
         {

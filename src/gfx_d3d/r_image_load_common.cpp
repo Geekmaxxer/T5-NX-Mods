@@ -509,6 +509,8 @@ void __cdecl Image_Upload2D_CopyDataBlock_PC(
     {
         __debugbreak();
     }
+    if ( !src || !dst )
+        return;
     if ( format <= D3DFMT_DXT1 )
     {
         if ( format != D3DFMT_DXT1 )

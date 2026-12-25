@@ -917,6 +917,13 @@ char __cdecl Sys_SpawnStreamThread(void (__cdecl *function)(unsigned int))
         SetThreadIdealProcessor(threadHandle[14], 0);
     else
         SetThreadIdealProcessor(threadHandle[14], 2u);
+#ifdef KISAK_NX
+    // Horizon OS does not time-slice equal-priority threads; keep background
+    // sound/IWD streaming at HOS 0x2D: strictly below Main (0x2C), Render (0x2A),
+    // Audio Mixer (0x2B), and DXVK hot pipe (0x2B), while staying above DXVK
+    // shader compilers (0x2E) so audio streams do not starve.
+    NX_SetThreadHorizonPriority(threadHandle[14], 0x2Du);
+#endif
     Sys_ResumeThread(THREAD_CONTEXT_STREAM);
     return 1;
 }

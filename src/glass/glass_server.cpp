@@ -1,3 +1,4 @@
+#include <cmath>
 #include "glass_server.h"
 #include <game_mp/g_main_mp.h>
 #include <game_mp/g_utils_mp.h>
@@ -737,6 +738,12 @@ void __cdecl GlassSv_PredictTouch(gentity_s *other)
             tvel[1] = actor->Physics.vVelocity[1];
             tvel[2] = actor->Physics.vVelocity[2];
         }
+        // a vehicle whose physics went non-finite (Vorkuta's ending, on the motorcycle) sent a NaN box
+        // into the trace (assert in CM_TraceThroughBrush). No glass can be predicted from it: skip this frame.
+        if (!std::isfinite(tvel[0]) || !std::isfinite(tvel[1]) || !std::isfinite(tvel[2])
+         || !std::isfinite(other->r.absmin[0]) || !std::isfinite(other->r.absmin[1]) || !std::isfinite(other->r.absmin[2])
+         || !std::isfinite(other->r.absmax[0]) || !std::isfinite(other->r.absmax[1]) || !std::isfinite(other->r.absmax[2]))
+            return;
         PROF_SCOPED("GlassSv_PredictTouch");
 
         maxs = other->r.absmax[0];

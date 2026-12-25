@@ -14,7 +14,6 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
-#include <unordered_map>
 
 #include <database/database.h>
 #include <bgame/bg_weapons.h>
@@ -82,6 +81,8 @@ void DB_FreeKbz(XZone *zone)
 }
 static XAssetHeader registerAsset(XAssetType type, XAssetHeader h)
 {
+    if (type == ASSET_TYPE_IMAGE)
+        RB_Resource_Flush();
     if (type == ASSET_TYPE_CLIPMAP)
         type = ASSET_TYPE_CLIPMAP_PVS;
 
@@ -115,7 +116,7 @@ struct KbzBuildCtx {
     uint8_t *const *block;
     const uint32_t *blockSize;
     uint32_t        nblk;
-    std::unordered_map<const void *, GfxImage *> builtLoadDefs;
+    std::vector<std::pair<const void *, GfxImage *>> builtLoadDefs;
     std::vector<GfxImage *> pendingImages;
     std::vector<KbzPendingFile> pendingFiles;
     std::vector<std::pair<GfxImage *, GfxImage *>> pendingDuplicates;
@@ -172,12 +173,12 @@ static unsigned buildTechniqueSet(XAssetHeader h, KbzBuildCtx &)
         for (unsigned pass_i = 0; pass_i < tech->passCount; ++pass_i) {
             MaterialPass *pass = &tech->passArray[pass_i];
 
-            if (pass->vertexShader && !pass->vertexShader->prog.vs) {
+            if (pass->vertexShader && !pass->vertexShader->prog.vs && pass->vertexShader->prog.loadDef.program) {
                 Load_CreateMaterialVertexShader(&pass->vertexShader->prog.loadDef,
                                                 pass->vertexShader);
                 ++built;
             }
-            if (pass->pixelShader && !pass->pixelShader->prog.ps) {
+            if (pass->pixelShader && !pass->pixelShader->prog.ps && pass->pixelShader->prog.loadDef.program) {
                 fixFrostShader(*pass->pixelShader);
                 Load_CreateMaterialPixelShader(&pass->pixelShader->prog.loadDef,
                                                pass->pixelShader);
@@ -190,6 +191,15 @@ static unsigned buildTechniqueSet(XAssetHeader h, KbzBuildCtx &)
         }
     }
     return built;
+}
+
+static unsigned buildMaterialTechniqueSet(XAssetHeader h, KbzBuildCtx &ctx)
+{
+    Material *m = h.material;
+    if (!m || !m->techniqueSet) return 0;
+    XAssetHeader ts;
+    ts.techniqueSet = m->techniqueSet;
+    return buildTechniqueSet(ts, ctx);
 }
 static const size_t   kFileBatchBytes  = 32u << 20;
 static const unsigned kFileBatchImages = 32;
@@ -337,23 +347,29 @@ static void flushImages(KbzBuildCtx &ctx)
         for (size_t i = 0; i < ctx.pendingFiles.size(); ++i) {
             KbzPendingFile &pending = ctx.pendingFiles[i];
             if (!pending.read && !Image_Kbz_ReadFile(pending.file.image, &pending.file)) {
-                for (size_t j = 0; j < ctx.pendingFiles.size(); ++j)
-                    Image_Kbz_FreeFileData(&ctx.pendingFiles[j].file);
-                GfxImage *image = pending.file.image;
-                ctx.pendingFiles.clear();
-                ctx.pendingImages.clear();
-                ctx.pendingFileBytes = 0;
-                Com_Error(ERR_DROP, "Couldn't load image '%s'\n", image->name);
-                return;
+                // A custom map can reference an image its files do not ship (a texture
+                // its author had locally). One missing texture used to end the map load
+                // ("Couldn't load image"); draw it with the default texture of its kind
+                // instead, as a missing streamed image is.
+                GfxImage *missing = pending.file.image;
+                Com_PrintWarning(8, "Image '%s' is missing, using a default texture\n", missing->name);
+                Image_Kbz_FreeFileData(&pending.file);
+                pending.file.image = nullptr;
+                Image_Kbz_LockImageLoad(true);
+                Sys_KbzHoldDeviceLock(true);
+                Image_AssignDefaultTexture(missing);
+                Sys_KbzHoldDeviceLock(false);
+                Image_Kbz_LockImageLoad(false);
+                continue;
             }
             DB_LoadedExternalData(pending.externalDataSize);
         }
         Image_Kbz_LockImageLoad(true);
-        for (size_t i = 0; i < ctx.pendingFiles.size(); ++i) {
-            Sys_KbzHoldDeviceLock(true);
-            Image_Kbz_CreateFromFileData(&ctx.pendingFiles[i].file);
-            Sys_KbzHoldDeviceLock(false);
-        }
+        Sys_KbzHoldDeviceLock(true);
+        for (size_t i = 0; i < ctx.pendingFiles.size(); ++i)
+            if (ctx.pendingFiles[i].file.image)
+                Image_Kbz_CreateFromFileData(&ctx.pendingFiles[i].file);
+        Sys_KbzHoldDeviceLock(false);
         Image_Kbz_LockImageLoad(false);
         ctx.pendingFiles.clear();
         ctx.pendingFileBytes = 0;
@@ -362,13 +378,11 @@ static void flushImages(KbzBuildCtx &ctx)
         GfxImage *image = ctx.pendingImages[i];
         if (!image->texture.basemap)
             continue;
-#ifndef NDEBUG
         if (!Sys_KbzIsTexture(image->texture.basemap)) {
             Com_Error(ERR_DROP, "KBZ: image '%s' upload returned a non-texture %p\n",
                       image->name, (void *)image->texture.basemap);
             return;
         }
-#endif
         ++ctx.imagesBuilt;
     }
     ctx.pendingImages.clear();
@@ -418,12 +432,12 @@ static void queueImage(XAssetHeader h, KbzBuildCtx &ctx)
         Com_Error(ERR_DROP, "KBZ: cannot upload image '%s': no D3D device\n", image->name);
         return;
     }
-    auto it = ctx.builtLoadDefs.find(loadDef);
-    if (it != ctx.builtLoadDefs.end()) {
-        ctx.pendingDuplicates.push_back(std::make_pair(image, it->second));
-        return;
-    }
-    ctx.builtLoadDefs.emplace(loadDef, image);
+    for (size_t i = 0; i < ctx.builtLoadDefs.size(); ++i)
+        if (ctx.builtLoadDefs[i].first == loadDef) {
+            ctx.pendingDuplicates.push_back(std::make_pair(image, ctx.builtLoadDefs[i].second));
+            return;
+        }
+    ctx.builtLoadDefs.push_back(std::make_pair(loadDef, image));
     if (queueFileImage(image, ctx))
         return;
     const bool holdDevice = image->texture.loadDef->resourceSize != 0 || image->category == 5;
@@ -454,8 +468,9 @@ static unsigned buildGfxWorld(XAssetHeader h, KbzBuildCtx &)
 }
 
 static const KbzBuildStep kBuildSteps[] = {
-    { ASSET_TYPE_TECHNIQUE_SET, buildTechniqueSet, "shader/vertex-decl objects" },
-    { ASSET_TYPE_GFXWORLD,      buildGfxWorld,     "world vertex buffers" },
+    { ASSET_TYPE_TECHNIQUE_SET, buildTechniqueSet,         "shader/vertex-decl objects" },
+    { ASSET_TYPE_MATERIAL,      buildMaterialTechniqueSet, "material shader/vertex-decl objects" },
+    { ASSET_TYPE_GFXWORLD,      buildGfxWorld,             "world vertex buffers" },
 };
 static void buildRuntimeObjects(const char *path,
                                 const std::vector<KbzRegistered> &registered,
@@ -476,7 +491,6 @@ static void buildRuntimeObjects(const char *path,
                        path, built, bs->what, visited, (int)bs->type);
     }
 }
-#ifndef NDEBUG
 static void auditMaterialImages(const char *path, const std::vector<KbzRegistered> &registered,
                                 KbzBuildCtx &ctx)
 {
@@ -511,7 +525,6 @@ static void auditMaterialImages(const char *path, const std::vector<KbzRegistere
            path, checked, bad);
     fflush(stdout);
 }
-#endif
 struct KbzImageAudit { unsigned checked = 0, bad = 0; };
 
 static void auditDatabaseImage(XAssetHeader h, void *data)
@@ -661,13 +674,11 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
     const uint8_t *p = storage.metadata;
     const uint8_t *end = p + storage.metadataSize;
 
-#ifndef NDEBUG
     for (uint32_t i = 0; i < nblk; ++i)
         if (block[i])
             printf("[kbz] '%s' block %u = [%p, %p) %u bytes\n",
                    path, i, (void *)block[i], (void *)(block[i] + blockSize[i]), blockSize[i]);
     fflush(stdout);
-#endif
     const uint8_t *relocTable = p;
     for (uint32_t i = 0; i < relocCount; ++i) {
         if (p + 10 > end) break;
@@ -716,7 +727,6 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
         queueImage(h, ctx);
     }
     finishImages(ctx);
-    RB_Resource_Flush();
     const unsigned imagesBuilt = ctx.imagesBuilt;
     std::vector<KbzRegistered> registered;
     registered.reserve(assetCount);
@@ -731,6 +741,10 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
         slots.redirect(h.data, added.data);
         KbzRegistered rec = { (XAssetType)type, added };
         registered.push_back(rec);
+        if ((XAssetType)type == ASSET_TYPE_TECHNIQUE_SET && added.data != h.data) {
+            KbzRegistered origRec = { (XAssetType)type, h };
+            registered.push_back(origRec);
+        }
     }
     if (imagesVisited)
         Com_Printf(16, "KBZ: '%s' built %u textures over %u images BEFORE registration (including overrides)\n",
@@ -742,15 +756,13 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
                    slots.assetsMoved(), slots.assetsUnreferenced());
     resolveFxRefs(path, fxRefSection, end, block, blockSize, nblk);
     buildRuntimeObjects(path, registered, ctx);
-#ifndef NDEBUG
     auditMaterialImages(path, registered, ctx);
-#endif
 
     Com_Printf(16, "DB_TryLoadKbz: loaded '%s' (%u assets, %u relocs)\n",
                path, assetCount, relocCount);
     return 1;
 }
-int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone)
+int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone, bool besideFirst)
 {
     char cand[2][512];
     int nCand = 0;
@@ -759,8 +771,15 @@ int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone)
         char *dst = cand[nCand];
         Sys_KbzNativePath(ffFilename, dst, 512);
         size_t len = strlen(dst);
-        if (len >= 3 && !strcmp(dst + len - 3, ".ff")) { strcpy(dst + len - 3, ".kbz"); nCand++; }
-        else if (len + 5 < 512)                        { strcat(dst, ".kbz"); nCand++; }
+        if (len >= 3 && !I_stricmp(dst + len - 3, ".ff"))       { strcpy(dst + len - 3, ".kbz"); nCand++; }
+        else if (len >= 4 && !I_stricmp(dst + len - 4, ".kbz")) { nCand++; }
+        else if (len + 5 < 512)                                 { strcat(dst, ".kbz"); nCand++; }
+    }
+    if (besideFirst && nCand == 2) {
+        char first[512];
+        memcpy(first, cand[0], sizeof(first));
+        memcpy(cand[0], cand[1], sizeof(first));
+        memcpy(cand[1], first, sizeof(first));
     }
 
     for (int i = 0; i < nCand; ++i) {

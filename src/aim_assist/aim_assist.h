@@ -267,6 +267,11 @@ void __cdecl AimAssist_ClearAutoMeleeTarget(AimAssistGlobals *aaGlob);
 char __cdecl AimAssist_UpdateAutoMeleeTarget(AimAssistGlobals *aaGlob, int localClientNum);
 void __cdecl AimAssist_SetAutoMeleeTarget(AimAssistGlobals *aaGlob, const AimScreenTarget *screenTarget);
 void __cdecl AimAssist_UpdateMouseInput(const AimInput *input, AimOutput *output);
+#ifdef KISAK_SP
+// Dead Ops Arcade (top-down camera modes): aim_assist.cpp
+void __cdecl AimAssist_UpdateGamePadInput_TopDown(const AimInput *input, AimOutput *output);
+void __cdecl AimAssist_UpdateMouseInput_TopDown(const AimInput *input, AimOutput *output);
+#endif
 void __cdecl AimAssist_DrawDebugOverlay(int localClientNum);
 void __cdecl AimAssist_DrawCenterBox(
                 const AimAssistGlobals *aaGlob,

@@ -1,4 +1,5 @@
 #include <bit>
+#include <t5/t5_pluto.h>
 #ifdef KISAK_SP
 #include <game/actor_badplace.h>
 #include <game/actor_exposed.h>
@@ -1241,6 +1242,7 @@ void __cdecl    G_InitGame(int levelTime, int randomSeed, int restart, int regis
                 Path_AutoDisconnectPaths();
             }
 
+            T5_Pluto_RunMain();   // main() of the loose scripts, before the gametype and the level
             {
                 PROF_SCOPED("Load Game");
                 if (Pregame_ShouldLoadPregame())
@@ -1264,6 +1266,7 @@ void __cdecl    G_InitGame(int levelTime, int randomSeed, int restart, int regis
                 PROF_SCOPED("Load Level");
                 Scr_LoadLevel();
             }
+            T5_Pluto_RunInit();   // init() of the loose scripts
 
             {
                 PROF_SCOPED("Startup Gametype");
@@ -3790,6 +3793,7 @@ static void G_LogCubaProgress_SP()
 
 void    G_RunFrame(int levelTime)
 {
+    T5_Pluto_Frame();   // Plutonium script events (dvar_changed, player commands...)
     int Time; // eax
     int v3; // eax
     trigger_info_t *v4; // eax

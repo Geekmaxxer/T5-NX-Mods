@@ -263,15 +263,16 @@ cmodel_t *__cdecl CM_ClipHandleToModel(unsigned int handle)
         return &cm.cmodels[handle];
     if ( handle != 0x3FFF && handle != 0x4000 )
     {
-        v2 = va("handle: %d, cm.numSubModels: %d", handle, cm.numSubModels);
-        if ( !Assert_MyHandler(
-                        "C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\cm_trace.cpp",
-                        223,
-                        0,
-                        "%s\n\t%s",
-                        "( handle == CAPSULE_MODEL_HANDLE ) || ( handle == TEMP_BRUSH_MODEL_HANDLE )",
-                        v2) )
-            __debugbreak();
+        // A brush model the map does not have (custom zombie_nuketown: 224 of 198).
+        // The retail game, built without asserts, gave it the box model below;
+        // do the same and warn once instead of stopping the game.
+        static bool warned;
+        if ( !warned )
+        {
+            warned = true;
+            v2 = va("handle: %d, cm.numSubModels: %d", handle, cm.numSubModels);
+            Com_PrintWarning(1, "Collision model %s is not in this map: using a box, as in the retail game\n", v2);
+        }
     }
     CM_GetBox(&box_brush, &box_model, 0);
     return box_model;

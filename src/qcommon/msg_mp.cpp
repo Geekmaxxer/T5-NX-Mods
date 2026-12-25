@@ -2742,6 +2742,32 @@ unsigned int kbitmask[33] =
 int msgInit;
 huffman_t msgHuff;
 unsigned int huffBytesSeen[256];
+
+// Code and decode tables of the message tree (Huff_BuildCodeTable), made with
+// it in MSG_initHuffmanInternal: the same bytes as the walk up the tree a bit
+// at a time, each way. msg_huffmanTables 0 walks the tree.
+static unsigned int msgHuffCodes[256];
+static unsigned char msgHuffLengths[256];
+static unsigned short msgHuffDecode[1 << HUFF_DECODE_BITS];
+static bool msgHuffTables;
+
+static bool MSG_UseHuffmanTables()
+{
+    return msgHuffTables && msg_huffmanTables && msg_huffmanTables->current.enabled;
+}
+
+// The size MSG_WriteBitsCompress would return for these bytes, from the code
+// lengths alone; -1 when it would not use them (zlib, or no tables).
+int MSG_HuffmanCompressedSize(const unsigned __int8 *from, int fromSizeBytes)
+{
+    if (msg_zlibCompress->current.enabled || !MSG_UseHuffmanTables())
+        return -1;
+    unsigned int bits = 0;
+    for (int i = 0; i < fromSizeBytes; ++i)
+        bits += msgHuffLengths[from[i]];
+    const int compressedSize = (int)((bits + 7) >> 3) + 1;
+    return compressedSize > fromSizeBytes + 1 ? fromSizeBytes + 1 : compressedSize;
+}
 netFieldOrderInfo_t orderInfo;
 
 float (*__cdecl MSG_GetMapCenter())[3]
@@ -2866,7 +2892,8 @@ void __cdecl MSG_GotoBookmark(msg_t *msg, const msg_bookmark_t *bookmark)
 
 void __cdecl MSG_WriteBits(msg_t *msg, int value, unsigned int bits)
 {
-#ifndef NDEBUG
+    int bit; // [esp+4h] [ebp-4h]
+
     if ( bits > 0x20
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg_mp.cpp", 277, 0, "%s", "(unsigned)bits <= 32") )
     {
@@ -2877,35 +2904,31 @@ void __cdecl MSG_WriteBits(msg_t *msg, int value, unsigned int bits)
     {
         __debugbreak();
     }
-#endif
     if ( msg->maxsize - msg->cursize >= 4 )
     {
-        unsigned int uval = static_cast<unsigned int>(value);
 #ifdef KISAK_SP
         unsigned int wholeBits = bits & ~7u;
         bits &= 7u;
 #endif
         while ( bits )
         {
-            unsigned int bit = static_cast<unsigned int>(msg->bit) & 7u;
+            --bits;
+            bit = msg->bit & 7;
             if ( !bit )
             {
                 msg->bit = 8 * msg->cursize;
                 msg->data[msg->cursize++] = 0;
             }
-            unsigned int avail = 8u - bit;
-            unsigned int take = bits < avail ? bits : avail;
-            unsigned int mask = (1u << take) - 1u;
-            msg->data[msg->bit >> 3] |= static_cast<unsigned __int8>((uval & mask) << bit);
-            msg->bit += static_cast<int>(take);
-            uval >>= take;
-            bits -= take;
+            if ( (value & 1) != 0 )
+                msg->data[msg->bit >> 3] |= 1 << bit;
+            ++msg->bit;
+            value >>= 1;
         }
 #ifdef KISAK_SP
         while (wholeBits)
         {
-            msg->data[msg->cursize++] = static_cast<unsigned char>(uval);
-            uval >>= 8;
+            msg->data[msg->cursize++] = (unsigned char)value;
+            value >>= 8;
             wholeBits -= 8;
         }
 #endif
@@ -2918,13 +2941,11 @@ void __cdecl MSG_WriteBits(msg_t *msg, int value, unsigned int bits)
 
 void __cdecl MSG_WriteBit0(msg_t *msg)
 {
-#ifndef NDEBUG
     if ( msg->readOnly )
     {
         if ( !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg_mp.cpp", 309, 0, "%s", "!msg->readOnly") )
             __debugbreak();
     }
-#endif
     if ( (msg->bit & 7) == 0 )
     {
         if ( msg->cursize >= msg->maxsize )
@@ -2942,13 +2963,11 @@ void __cdecl MSG_WriteBit1(msg_t *msg)
 {
     int bit; // [esp+4h] [ebp-4h]
 
-#ifndef NDEBUG
     if ( msg->readOnly )
     {
         if ( !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\qcommon\\msg_mp.cpp", 332, 0, "%s", "!msg->readOnly") )
             __debugbreak();
     }
-#endif
     bit = msg->bit & 7;
     if ( !bit )
     {
@@ -2965,46 +2984,39 @@ void __cdecl MSG_WriteBit1(msg_t *msg)
 
 int __cdecl MSG_ReadBits(msg_t *msg, unsigned int bits)
 {
-#ifndef NDEBUG
-    iassert((unsigned)bits <= 32);
-#endif
+    unsigned int bit; // [esp+0h] [ebp-Ch]
+    int value; // [esp+8h] [ebp-4h]
 
-    unsigned int uval = 0;
-    unsigned int shift = 0;
+    iassert((unsigned)bits <= 32);
+
+    value = 0;
 
 #ifdef KISAK_SP
     unsigned int partialBits = bits & 7u;
 #else
     unsigned int partialBits = bits;
 #endif
-    unsigned int rem = partialBits;
-    while ( rem )
+    for (int i = 0; i < partialBits; ++i)
     {
-        unsigned int bit = static_cast<unsigned int>(msg->bit) & 7u;
-        if ( !bit )
+        bit = msg->bit & 7;
+        if (!bit)
         {
-            if ( msg->readcount >= msg->splitSize + msg->cursize )
+            if (msg->readcount >= msg->splitSize + msg->cursize)
             {
                 msg->overflowed = 1;
                 return -1;
             }
             msg->bit = 8 * msg->readcount++;
         }
-        unsigned int avail = 8u - bit;
-        unsigned int take = rem < avail ? rem : avail;
-        unsigned int mask = (1u << take) - 1u;
-        unsigned int byteVal = static_cast<unsigned int>(MSG_GetByte(msg, msg->bit >> 3));
-        uval |= ((byteVal >> bit) & mask) << shift;
-        msg->bit += static_cast<int>(take);
-        shift += take;
-        rem -= take;
+        value |= ((MSG_GetByte(msg, msg->bit / 8) >> bit) & 1) << i;
+        ++msg->bit;
     }
 
 #ifdef KISAK_SP
     for (unsigned int i = partialBits; i < bits; i += 8)
-        uval |= static_cast<unsigned int>(MSG_ReadByte(msg)) << i;
+        value |= (unsigned int)MSG_ReadByte(msg) << i;
 #endif
-    return static_cast<int>(uval);
+    return value;
 }
 
 int __cdecl MSG_GetByte(msg_t *msg, int where)
@@ -3012,9 +3024,7 @@ int __cdecl MSG_GetByte(msg_t *msg, int where)
     if ( where < msg->cursize )
         return msg->data[where];
 
-#ifndef NDEBUG
     iassert(msg->splitData);
-#endif
 
     return msg->splitData[where - msg->cursize];
 }
@@ -3108,8 +3118,11 @@ int __cdecl MSG_WriteBitsCompress(
         *to = COMPRESSION_TYPE_HUFFMAN;
         bit = 0;
 
-        for ( int i = 0; i < fromSizeBytes; ++i )
-            Huff_offsetTransmit(&msgHuff.compressDecompress, from[i], to + 1, &bit);
+        if ( MSG_UseHuffmanTables() )
+            bit = Huff_WriteWithTable(msgHuffCodes, msgHuffLengths, from, fromSizeBytes, to + 1);
+        else
+            for ( int i = 0; i < fromSizeBytes; ++i )
+                Huff_offsetTransmit(&msgHuff.compressDecompress, from[i], to + 1, &bit);
         compressedSize = ((bit + 7) >> 3) + 1;
         if ( compressedSize > fromSizeBytes + 1 )
         {
@@ -3198,6 +3211,28 @@ unsigned int __cdecl MSG_ReadBitsCompress(
         i = 0;
         data = to;
         bit = 0;
+        if ( MSG_UseHuffmanTables() )
+        {
+            // While the window's three bytes lie in the message; the last
+            // symbols are walked below as before.
+            while ( bit + HUFF_DECODE_BITS + 8 <= bits )
+            {
+                const int byte = bit >> 3;
+                const unsigned int window = ((unsigned int)from[byte] | (unsigned int)from[byte + 1] << 8
+                                             | (unsigned int)from[byte + 2] << 16) >> (bit & 7);
+                const unsigned int entry = msgHuffDecode[window & ((1u << HUFF_DECODE_BITS) - 1)];
+                if ( entry )
+                {
+                    *data++ = (unsigned __int8)(entry & 511);
+                    bit += entry >> 9;
+                }
+                else
+                {
+                    Huff_offsetReceive(msgHuff.compressDecompress.tree, &get, from, &bit);
+                    *data++ = get;
+                }
+            }
+        }
         while ( bit < bits )
         {
             Huff_offsetReceive(msgHuff.compressDecompress.tree, &get, from, &bit);
@@ -5671,6 +5706,8 @@ void MSG_initHuffmanInternal()
     Huff_Init(&msgHuff);
     time = Sys_Milliseconds();
     Huff_BuildFromData(&msgHuff.compressDecompress, msg_hData);
+    msgHuffTables = Huff_BuildCodeTable(&msgHuff.compressDecompress, msgHuffCodes, msgHuffLengths);
+    Huff_BuildDecodeTable(msgHuff.compressDecompress.tree, msgHuffDecode);
     time2 = Sys_Milliseconds();
     Com_Printf(16, "Huffman Took %d Milliseconds\n", time2 - time);
 }
