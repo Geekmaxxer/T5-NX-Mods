@@ -2,10 +2,16 @@
 #include "common.h"
 #ifdef KISAK_NX
 #include <switch.h>
+#undef ET_NONE
+#undef EV_NONE
 #include <nx/nx_load_boost.h>
 #include <nx/nx_stall_scope.h>
 #include <nx/nx_display.h>
-#include <nx/nx_animated_camos.h>
+#include <nx/nx_mod_interop.h>
+extern "C" void NX_QueueConfigWrite(const char *ospath, const char *data, size_t len);
+extern "C" void NX_FlushConfigWrites(void);
+extern "C" void NX_ResetConfigWriteCache(void);
+static void Com_WriteConfigToFileAsync_NX(int localClientNum, char *filename);
 #endif
 #include <live/live_storage.h>
 
@@ -20,6 +26,9 @@
 #include <win32/win_content.h>
 #include <monkey/monkey.h>
 #include <universal/com_files.h>
+#ifdef KISAK_NX
+#include <nx/nx_animated_camos.h>
+#endif
 #include <ctime>
 #include "threads.h"
 #include <universal/com_buildinfo.h>
@@ -946,10 +955,6 @@ void __cdecl Com_CheckError()
     }
 }
 
-#ifdef KISAK_NX
-static void Com_WriteModifiedConfig(int localClientNum);
-#endif
-
 void __cdecl    Com_Quit_f()
 {
 #ifdef KISAK_NX
@@ -960,14 +965,13 @@ void __cdecl    Com_Quit_f()
     Com_Printf(0, "quitting...\n");
     R_PopRemoteScreenUpdate();
     Com_SyncThreads();
-    if (!com_errorEntered)
-    {
 #ifdef KISAK_NX
-        if (com_fullyInitialized)
-            Com_WriteModifiedConfig(0);
+    if ( !com_errorEntered && (dvar_modifiedFlags & 1) != 0 )
+        Com_WriteConfiguration(0);
+    NX_FlushConfigWrites();
 #endif
+    if (!com_errorEntered)
         LiveStorage_SaveOfflineStats(0);
-    }
     Sys_EnterCriticalSection(CRITSECT_COM_ERROR);
     GScr_Shutdown();
     if ( !com_errorEntered )
@@ -1810,6 +1814,98 @@ void __cdecl Com_RunAutoExec(int localClientNum, int controllerIndex)
     }
 }
 
+static char s_activeConfigFsGame[256] = "";
+
+static const char *Com_BaseConfigFilename()
+{
+#ifdef KISAK_SP
+    return "config.cfg";
+#else
+    return "config_mp.cfg";
+#endif
+}
+
+static void Com_BuildProfileConfigName(const char *fsGame, char *out, size_t outSize)
+{
+    if ( fsGame && *fsGame )
+    {
+        char norm[256];
+        I_strncpyz(norm, fsGame, sizeof(norm));
+        for ( size_t i = 0; norm[i]; ++i )
+        {
+            if ( norm[i] == '\\' )
+                norm[i] = '/';
+        }
+        size_t len = strlen(norm);
+        while ( len > 0 && norm[len - 1] == '/' )
+            norm[--len] = 0;
+        if ( len > 0 )
+        {
+            Com_sprintf(out, outSize, "%s/%s", norm, Com_BaseConfigFilename());
+            return;
+        }
+    }
+    I_strncpyz(out, Com_BaseConfigFilename(), outSize);
+}
+
+static void Com_GetCurrentProfileConfigName(char *out, size_t outSize)
+{
+    const char *fsGame = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
+    Com_BuildProfileConfigName(fsGame, out, outSize);
+}
+
+static bool Com_PlayersFileExists(const char *relPath)
+{
+    if ( !relPath || !*relPath || !fs_homepath || !fs_homepath->current.string || !*fs_homepath->current.string )
+        return false;
+    char osPath[256];
+    FS_BuildOSPath((char *)fs_homepath->current.string, (char *)"players", (char *)relPath, osPath);
+    FILE *f = fopen(osPath, "rb");
+    if ( !f )
+        return false;
+    fclose(f);
+    return true;
+}
+
+static void Com_EnsureModConfigAdopted(const char *fsGame)
+{
+    if ( !fsGame || !*fsGame || !fs_homepath || !fs_homepath->current.string || !*fs_homepath->current.string )
+        return;
+
+    char profileCfg[256];
+    Com_BuildProfileConfigName(fsGame, profileCfg, sizeof(profileCfg));
+
+    char dstPath[256];
+    FS_BuildOSPath((char *)fs_homepath->current.string, (char *)"players", profileCfg, dstPath);
+
+    FILE *existing = fopen(dstPath, "rb");
+    if ( existing )
+    {
+        fclose(existing);
+        return;
+    }
+
+    char srcPath[256];
+    FS_BuildOSPath((char *)fs_homepath->current.string, (char *)"players", (char *)Com_BaseConfigFilename(), srcPath);
+
+    FILE *src = fopen(srcPath, "rb");
+    if ( !src )
+        return;
+
+    FS_CreatePath(dstPath);
+    FILE *dst = fopen(dstPath, "wb");
+    if ( dst )
+    {
+        char buf[8192];
+        size_t n = 0;
+        while ( (n = fread(buf, 1, sizeof(buf), src)) > 0 )
+            fwrite(buf, 1, n, dst);
+        fclose(dst);
+        Com_Printf(16, "Com_EnsureModConfigAdopted: initialized '%s' from unmodded '%s'\n", dstPath, srcPath);
+    }
+    fclose(src);
+}
+
 void __cdecl Com_ExecStartupConfigs(int localClientNum, const char *configFile)
 {
     Cbuf_AddText(localClientNum, "exec " DEFAULT_CFG "\n");
@@ -1826,9 +1922,9 @@ void __cdecl Com_ExecStartupConfigs(int localClientNum, const char *configFile)
     }
 #endif
 
-    if ( configFile )
+    if ( configFile && *configFile )
     {
-        Cbuf_AddText(localClientNum, va("exec %s\n", configFile));
+        Cbuf_AddText(localClientNum, va("exec \"%s\"\n", configFile));
     }
 
     Cbuf_Execute(localClientNum, Com_LocalClient_GetControllerIndex(localClientNum));
@@ -1873,7 +1969,14 @@ void __cdecl Com_InitUIAndCommonXAssets()
 
 unsigned int __cdecl Com_CalculateStreamBuffer()
 {
-    return 402653184;
+#if defined(KISAK_NX) && !defined(KISAK_NX2)
+    // Switch 1 shares ~3.2 GB across CPU zones and NVK Vulkan Heap 0 (~1.75 GB
+    // budget); cap streamed IWIs at 192 MB so static fastfile textures plus
+    // streamed high-mips fit comfortably on mega-mods.
+    return 201326592u;
+#else
+    return 402653184u;
+#endif
 }
 
 void __cdecl Com_Init(char *commandLine)
@@ -2685,6 +2788,7 @@ void Com_InitDvars()
     arcademode = _Dvar_RegisterBool("arcademode", 0, 0x100u, "Current game is an arcade mode game");
     zombiemode = _Dvar_RegisterBool("zombiemode", 0, 0x40u, "Current game is an zombie game");
     legacy_zombiemode = _Dvar_RegisterBool("legacy_zombiemode", 0, 0x40u, "Current game is a legacy zombie game");
+    _Dvar_RegisterString("gm_version", (char *)"1.4.0", 0x40u, "GameMod compatibility version");
 #ifdef KISAK_SP
     // The zombie patch scripts place Mule Kick on every map but remove it
     // unless scr_zm_extra_perk_<map> or scr_zm_extra_perk_all is set
@@ -2699,7 +2803,14 @@ void Com_InitDvars()
                                                         0x40u,
                                                         "Force Split Screen to Fullscreen (for HUD)");
     zombietron = _Dvar_RegisterBool("zombietron", 0, 0x40u, "Current game is an zombietron top down game");
+#ifdef KISAK_SP
+    // Dead Ops Arcade is always in the Zombies map list, like FIVE below.
+    // Read-only (0x40) as well, so the "0" older configs and profiles saved
+    // can't hide it again; setting it to 1 still works.
+    zombietron_discovered = _Dvar_RegisterBool("zombietron_discovered", 1, 0x4041u, "Zombietron mode discovered");
+#else
     zombietron_discovered = _Dvar_RegisterBool("zombietron_discovered", 0, 0x4001u, "Zombietron mode discovered");
+#endif
 #ifdef KISAK_SP
     // retail SP 0082bd22 registers this with a default of 1
     zombiefive_discovered = _Dvar_RegisterBool("zombiefive_discovered", 1, 0x4001u, "Zombie Five map discovered");
@@ -2878,19 +2989,18 @@ void Com_InitDvars()
 
 void __cdecl Com_StartupConfigs(int localClientNum)
 {
+    const char *curFsGame = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
+    I_strncpyz(s_activeConfigFsGame, curFsGame, sizeof(s_activeConfigFsGame));
+    Com_EnsureModConfigAdopted(curFsGame);
+
+    char cfgName[256];
+    Com_BuildProfileConfigName(curFsGame, cfgName, sizeof(cfgName));
+
 #ifdef KISAK_SP
-    // Retail SP (Ghidra 0x0082ce33-0x0082ce40, Com_Init_Try_Block_Function): calls
-    // Com_ExecStartupConfigs(localClientNum, "config.cfg") directly. No validation-gate
-    // call exists in the real sequence -- the call immediately preceding it (FUN_00496de0, still
-    // unnamed in Ghidra) is an unrelated trivial global-array store, not config validation.
-    // CLAIM RE-VERIFIED 2026-08-26 by decompiling 0x00496de0: its entire body is
-    // `(&DAT_0243fc88)[param_1 * 5] = param_2;` -- a one-line store into a 5-dword-stride global
-    // array. The note above is exactly right. Con_Restricted_
-    // ValidateConfig/"config_mp.cfg" has no retail counterpart on the SP boot path.
-    Com_ExecStartupConfigs(localClientNum, "config.cfg");
+    Com_ExecStartupConfigs(localClientNum, cfgName);
 #else
-    if ( Con_Restricted_ValidateConfig("config_mp.cfg") )
-        Com_ExecStartupConfigs(localClientNum, "config_mp.cfg");
+    if ( Com_PlayersFileExists(cfgName) || Con_Restricted_ValidateConfig(cfgName) )
+        Com_ExecStartupConfigs(localClientNum, cfgName);
     else
         Com_ExecStartupConfigs(localClientNum, 0);
 #endif
@@ -2953,7 +3063,13 @@ void __cdecl Com_WriteConfig_f()
         I_strncpyz(filename, v0, 128);
         Com_DefaultExtension(filename, 0x80u, ".cfg");
         Com_Printf(0, "Writing %s.\n", filename);
+#ifdef KISAK_NX
+        NX_FlushConfigWrites();
+#endif
         Com_WriteConfigToFile(0, filename);
+#ifdef KISAK_NX
+        NX_ResetConfigWriteCache();
+#endif
     }
     else
     {
@@ -2968,11 +3084,6 @@ void __cdecl Com_WriteConfigToFile(int localClientNum, char *filename)
     f = FS_FOpenFileWriteToDir(filename, (char*)"players", fs_homepath->current.string);
     if ( f )
     {
-#ifdef KISAK_NX
-        // Keep the profile's small writes together on SD storage.
-        char buffer[32768];
-        setvbuf(FS_FileForHandle(f), buffer, _IOFBF, sizeof(buffer));
-#endif
         FS_Printf(f, (char*)"// generated by Call of Duty, do not modify\n");
 #ifndef KISAK_DEDICATED
         if (!IsDedicatedServer())
@@ -3196,7 +3307,7 @@ void __cdecl Com_LoadLevelFastFiles(char *mapName)
 {
     int ControllerIndex; // eax
     const char *basename; // [esp+44h] [ebp-C4h]
-    XZoneInfo zoneInfo[4]; // [esp+48h] [ebp-C0h] BYREF
+    XZoneInfo zoneInfo[12]; // [esp+48h] [ebp-C0h] BYREF
     char specOpsZoneName[68]; // [esp+78h] [ebp-90h] BYREF
     const char *levelSharedFastFile; // [esp+BCh] [ebp-4Ch]
     char levelPatchZoneName[64]; // [esp+C0h] [ebp-48h] BYREF
@@ -3246,6 +3357,10 @@ void __cdecl Com_LoadLevelFastFiles(char *mapName)
         Dvar_SetBool((dvar_s *)zombiemode, 1);
         Dvar_SetBool((dvar_s *)zombietron, 1);
     }
+    else
+    {
+        Dvar_SetBool((dvar_s *)zombietron, 0);
+    }
     if ( I_stristr(mapName, "zombie_cod5_") )
     {
         Dvar_SetBool((dvar_s *)zombiemode, 1);
@@ -3257,12 +3372,22 @@ void __cdecl Com_LoadLevelFastFiles(char *mapName)
     }
     if ( !Com_IsMenuLevel(mapName) )
         Com_LoadCommonFastFile();
-    levelSharedFastFile = Com_GetLevelSharedFastFile(mapName);
-    if ( levelSharedFastFile )
     {
-        zoneInfo[zoneCount].name = levelSharedFastFile;
-        zoneInfo[zoneCount].allocFlags = 4096;
-        zoneInfo[zoneCount++].freeFlags = 0;
+        const char *sharedZones[8];
+        int sharedCount = 0;
+        extern int Com_GetLevelSharedFastFiles(const char *name, const char **outZones, int maxZones);
+        sharedCount = Com_GetLevelSharedFastFiles(mapName, sharedZones, 8);
+        for ( int s = 0; s < sharedCount && zoneCount < 10; ++s )
+        {
+            zoneInfo[zoneCount].name = sharedZones[s];
+#ifdef KISAK_SP
+            zoneInfo[zoneCount].allocFlags = 0x2000;
+#else
+            zoneInfo[zoneCount].allocFlags = 4096;
+#endif
+            zoneInfo[zoneCount++].freeFlags = 0;
+        }
+        (void)levelSharedFastFile;
     }
     if ( !I_strncmp("so_", mapName, strlen("so_")) )
     {
@@ -3296,6 +3421,24 @@ void __cdecl Com_LoadLevelFastFiles(char *mapName)
         zoneInfo[zoneCount].allocFlags = 0x4000;
 #endif
     zoneInfo[zoneCount++].freeFlags = 0;
+    char levelPatchOverrideName[64];
+    levelPatchOverrideName[0] = 0;
+    if ( !Com_IsMenuLevel(mapName) )
+    {
+        if ( zombiemode->current.enabled && DB_ModZoneExists("common_zombie_patch_override") && zoneCount < 12 )
+        {
+            zoneInfo[zoneCount].name = "common_zombie_patch_override";
+            zoneInfo[zoneCount].allocFlags = 0x10000;
+            zoneInfo[zoneCount++].freeFlags = 0;
+        }
+        Com_sprintf(levelPatchOverrideName, sizeof(levelPatchOverrideName), "%s_patch_override", mapName);
+        if ( DB_ModZoneExists(levelPatchOverrideName) && zoneCount < 12 )
+        {
+            zoneInfo[zoneCount].name = levelPatchOverrideName;
+            zoneInfo[zoneCount].allocFlags = 0x10000;
+            zoneInfo[zoneCount++].freeFlags = 0;
+        }
+    }
     R_BeginRemoteScreenUpdate();
     DB_LoadXAssets(zoneInfo, zoneCount, 0);
     R_EndRemoteScreenUpdate(0);
@@ -3303,48 +3446,158 @@ void __cdecl Com_LoadLevelFastFiles(char *mapName)
 
 int gLevelDependenciesInited = 0;
 int gLevelDependenciesCount;
-char gLevelDependencies[16][2][64];
-char *__cdecl Com_GetLevelSharedFastFile(char *mapName)
-{
-    int i; // [esp+0h] [ebp-4010h]
-    char *data_p; // [esp+4h] [ebp-400Ch] BYREF
-    char loadBuffer[16384]; // [esp+8h] [ebp-4008h] BYREF
-    char *src; // [esp+400Ch] [ebp-4h]
+char gLevelDependencies[64][2][64];
 
-    if ( !gLevelDependenciesInited )
+void Com_ResetLevelDependencies()
+{
+    gLevelDependenciesInited = 0;
+    gLevelDependenciesCount = 0;
+}
+
+static void Com_EnsureLevelDependenciesLoaded()
+{
+    char *data_p;
+    char loadBuffer[16384];
+    char *src;
+
+    if ( gLevelDependenciesInited )
+        return;
+    gLevelDependenciesInited = 1;
+    gLevelDependenciesCount = 0;
+    data_p = Com_LoadInfoString((char*)"level_dependencies.csv", "level_dependency_info", "", loadBuffer);
+    Com_BeginParseSession("level_dependencies.csv");
+    Com_SetCSV(1);
+    while ( 1 )
     {
-        gLevelDependenciesInited = 1;
-        data_p = Com_LoadInfoString((char*)"level_dependencies.csv", "level_dependency_info", "", loadBuffer);
-        Com_BeginParseSession("level_dependencies.csv");
-        Com_SetCSV(1);
-        while ( 1 )
+        src = (char *)Com_Parse((const char **)&data_p);
+        if ( !*src )
+            break;
+        if ( *src != 47 )
         {
-            src = (char *)Com_Parse((const char **)&data_p);
-            if ( !*src )
-                break;
-            if ( *src != 47 )
+            if ( gLevelDependenciesCount >= 64 )
             {
-                if ( gLevelDependenciesCount >= 16 )
-                {
-                    Com_PrintWarning(10, "Failed to load level dependencies: Max is %d\n", 16);
-                }
-                else
-                {
-                    I_strncpyz(gLevelDependencies[gLevelDependenciesCount][0], src, 64);
-                    src = (char *)Com_Parse((const char **)&data_p);
-                    I_strncpyz(gLevelDependencies[gLevelDependenciesCount][1], src, 64);
-                    ++gLevelDependenciesCount;
-                }
+                Com_PrintWarning(10, "Failed to load level dependencies: Max is %d\n", 64);
+            }
+            else
+            {
+                I_strncpyz(gLevelDependencies[gLevelDependenciesCount][0], src, 64);
+                src = (char *)Com_Parse((const char **)&data_p);
+                I_strncpyz(gLevelDependencies[gLevelDependenciesCount][1], src, 64);
+                ++gLevelDependenciesCount;
             }
         }
-        Com_EndParseSession();
     }
-    for ( i = 0; i < gLevelDependenciesCount; ++i )
+    Com_EndParseSession();
+}
+
+int Com_GetLevelSharedFastFiles(const char *mapName, const char **outZones, int maxZones)
+{
+    int found = 0;
+    Com_EnsureLevelDependenciesLoaded();
+    for ( int i = 0; i < gLevelDependenciesCount && found < maxZones; ++i )
+    {
+        if ( !I_strcmp(gLevelDependencies[i][0], mapName) && gLevelDependencies[i][1][0] )
+            outZones[found++] = gLevelDependencies[i][1];
+    }
+    return found;
+}
+
+char *__cdecl Com_GetLevelSharedFastFile(char *mapName)
+{
+    Com_EnsureLevelDependenciesLoaded();
+    for ( int i = 0; i < gLevelDependenciesCount; ++i )
     {
         if ( !I_strcmp(gLevelDependencies[i][0], mapName) )
             return gLevelDependencies[i][1];
     }
     return 0;
+}
+
+static char s_pendingModLaunchCmd[256] = "";
+
+void Com_QueueModLaunch(const char *launchCmd)
+{
+    if ( launchCmd && *launchCmd )
+        I_strncpyz(s_pendingModLaunchCmd, launchCmd, sizeof(s_pendingModLaunchCmd));
+    else
+        s_pendingModLaunchCmd[0] = 0;
+}
+
+void Com_ReloadModSession()
+{
+    char targetFsGame[256];
+    const char *cur = (fs_gameDirVar && fs_gameDirVar->current.string) ? fs_gameDirVar->current.string : "";
+    I_strncpyz(targetFsGame, cur, sizeof(targetFsGame));
+
+    if ( com_fullyInitialized && I_stricmp(s_activeConfigFsGame, targetFsGame) != 0 )
+    {
+        char outgoingCfg[256];
+        Com_BuildProfileConfigName(s_activeConfigFsGame, outgoingCfg, sizeof(outgoingCfg));
+        LiveStorage_OfflineStatsFrame();
+        dvar_modifiedFlags &= ~1u;
+#ifdef KISAK_NX
+        Com_WriteConfigToFileAsync_NX(0, outgoingCfg);
+#else
+        Com_WriteConfigToFile(0, outgoingCfg);
+#endif
+    }
+#ifdef KISAK_NX
+    NX_FlushConfigWrites();
+#endif
+
+    Com_Printf(16, "Com_ReloadModSession: switching mod to '%s'\n", targetFsGame);
+    R_Cinematic_StopPlayback();
+    R_Cinematic_StopPlayback_Now();
+    Com_ShutdownInternal("EXE_DISCONNECTED");
+
+    if ( I_stricmp(Dvar_GetString("fs_game"), targetFsGame) != 0 )
+        Dvar_SetStringByName("fs_game", targetFsGame);
+
+#ifdef KISAK_NX
+    NX_ModInterop_Evaluate(targetFsGame);
+#endif
+    FS_Restart(0, 0);
+#ifdef KISAK_NX
+    NX_LoadCamoSettings();
+#endif
+    DB_ReloadModZones();
+
+    if ( !IsDedicatedServer() )
+    {
+        CL_InitRenderer();
+        Com_StartHunkUsers();
+    }
+
+    I_strncpyz(s_activeConfigFsGame, targetFsGame, sizeof(s_activeConfigFsGame));
+    Com_EnsureModConfigAdopted(targetFsGame);
+    {
+        char incomingCfg[256];
+        Com_BuildProfileConfigName(targetFsGame, incomingCfg, sizeof(incomingCfg));
+        if ( Com_PlayersFileExists(incomingCfg) )
+        {
+            extern bool cmd_insideCBufExecute[MAX_LOCAL_CLIENTS];
+            if ( cmd_insideCBufExecute[0] )
+            {
+                // Called from vid_restart, inside Cbuf_Execute, which can't
+                // nest: run the config right after the current command, ahead
+                // of the rest of the buffer and the queued launch command.
+                Cbuf_InsertText(0, va("exec \"%s\"\n", incomingCfg));
+            }
+            else
+            {
+                Cbuf_AddText(0, va("exec \"%s\"\n", incomingCfg));
+                Cbuf_Execute(0, Com_LocalClient_GetControllerIndex(0));
+                if ( I_stricmp(Dvar_GetString("fs_game"), targetFsGame) != 0 )
+                    Dvar_SetStringByName("fs_game", targetFsGame);
+            }
+        }
+    }
+
+    if ( s_pendingModLaunchCmd[0] )
+    {
+        Cbuf_AddText(0, s_pendingModLaunchCmd);
+        s_pendingModLaunchCmd[0] = 0;
+    }
 }
 
 void Com_LoadCommonFastFile()
@@ -3863,33 +4116,62 @@ unsigned int Com_Frame_Try_Block_Function()
     return result;
 }
 
-static void Com_WriteModifiedConfig(int localClientNum)
+#ifdef KISAK_NX
+static void Com_WriteConfigToFileAsync_NX(int localClientNum, char *filename)
 {
-    if (!(dvar_modifiedFlags & 1u))
+    if ( !fs_homepath || !fs_homepath->current.string || !filename || !*filename )
         return;
 
-    dvar_modifiedFlags &= ~1u;
-#ifdef KISAK_SP
-    char configFile[] = "config.cfg";
+    char ospath[256];
+    FS_BuildOSPath((char *)fs_homepath->current.string, (char *)"players", filename, ospath);
+
+    std::string buf;
+    buf.reserve(20480);
+    struct CaptureGuard
+    {
+        CaptureGuard(std::string *out) { FS_NX_BeginWriteCapture(out); }
+        ~CaptureGuard() { FS_NX_EndWriteCapture(); }
+    } captureGuard(&buf);
+
+    const int f = FS_NX_CAPTURE_HANDLE;
+    FS_Printf(f, (char*)"// generated by Call of Duty, do not modify\n");
+#ifndef KISAK_DEDICATED
+    if (!IsDedicatedServer())
+    {
+        FS_Printf(f, (char*)"unbindall\n");
+        Key_WriteBindings(localClientNum, f);
+        Gamepad_WriteBindings(localClientNum, f);
+    }
 #else
-    char configFile[] = "config_mp.cfg";
+    Gamepad_WriteBindings(localClientNum, f);
 #endif
-    Com_WriteConfigToFile(localClientNum, configFile);
+    Directory_BeforeConfigWrite();
+    Dvar_WriteVariables(f);
+    Con_WriteFilterConfigString(f);
+
+    FS_NX_InvalidateDirCacheForPath(ospath);
+    NX_QueueConfigWrite(ospath, buf.data(), buf.size());
 }
+#endif
 
 void __cdecl Com_WriteConfiguration(int localClientNum)
 {
-    if (!com_fullyInitialized)
-        return;
+    char configFile[256];
 
-    LiveStorage_OfflineStatsFrame();
+    if ( com_fullyInitialized )
+    {
+        LiveStorage_OfflineStatsFrame();
+        if ( (dvar_modifiedFlags & 1) != 0 )
+        {
+            dvar_modifiedFlags &= ~1u;
+            Com_GetCurrentProfileConfigName(configFile, sizeof(configFile));
 #ifdef KISAK_NX
-    // An SD write can block the simulation for seconds. Leave the archive
-    // dirty until the frontend is back or the app exits cleanly.
-    if (CL_GetLocalClientConnectionState(localClientNum) == CA_ACTIVE && !Com_IsMenuLevel(nullptr))
-        return;
+            Com_WriteConfigToFileAsync_NX(localClientNum, configFile);
+#else
+            Com_WriteConfigToFile(localClientNum, configFile);
 #endif
-    Com_WriteModifiedConfig(localClientNum);
+        }
+    }
 }
 
 int __cdecl Com_ModifyMsec(int msec)

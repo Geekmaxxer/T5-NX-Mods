@@ -2157,7 +2157,7 @@ bool __cdecl BG_CanItemBeGrabbed(const entityState_s *ent, const playerState_s *
         __debugbreak();
     if ( (ps->weapFlags & 0x80) != 0 )
         return 0;
-    if ( ent->un3.item < 1 || ent->un3.item >= 2048 )
+    if ( ent->un3.item < 1 || ent->un3.item >= BG_ITEMLIST_SIZE )
     {
 #ifdef KISAK_SP
         v4 = va("\x15" "BG_CanItemBeGrabbed: index out of range (index is %i, eType is %i)", ent->un3.item, ent->eType);
@@ -2306,7 +2306,7 @@ bool __cdecl BG_PlayerHasRoomForEntAllAmmoTypes(const entityState_s *ent, const 
         __debugbreak();
     if ( !ps && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\bgame\\bg_misc.cpp", 1340, 0, "%s", "ps") )
         __debugbreak();
-    if ( ent->un3.item < 1 || ent->un3.item >= 2048 )
+    if ( ent->un3.item < 1 || ent->un3.item >= BG_ITEMLIST_SIZE )
     {
 #ifdef KISAK_SP
         v2 = va("\x15" "BG_PlayerHasRoomForAllAmmoTypesOfEnt: index out of range (index is %i, eType is %i)", ent->un3.item, ent->eType);

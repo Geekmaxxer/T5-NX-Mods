@@ -176,12 +176,12 @@ static unsigned buildTechniqueSet(XAssetHeader h, KbzBuildCtx &)
         for (unsigned pass_i = 0; pass_i < tech->passCount; ++pass_i) {
             MaterialPass *pass = &tech->passArray[pass_i];
 
-            if (pass->vertexShader && !pass->vertexShader->prog.vs) {
+            if (pass->vertexShader && !pass->vertexShader->prog.vs && pass->vertexShader->prog.loadDef.program) {
                 Load_CreateMaterialVertexShader(&pass->vertexShader->prog.loadDef,
                                                 pass->vertexShader);
                 ++built;
             }
-            if (pass->pixelShader && !pass->pixelShader->prog.ps) {
+            if (pass->pixelShader && !pass->pixelShader->prog.ps && pass->pixelShader->prog.loadDef.program) {
                 fixFrostShader(*pass->pixelShader);
                 Load_CreateMaterialPixelShader(&pass->pixelShader->prog.loadDef,
                                                pass->pixelShader);
@@ -194,6 +194,15 @@ static unsigned buildTechniqueSet(XAssetHeader h, KbzBuildCtx &)
         }
     }
     return built;
+}
+
+static unsigned buildMaterialTechniqueSet(XAssetHeader h, KbzBuildCtx &ctx)
+{
+    Material *m = h.material;
+    if (!m || !m->techniqueSet) return 0;
+    XAssetHeader ts;
+    ts.techniqueSet = m->techniqueSet;
+    return buildTechniqueSet(ts, ctx);
 }
 static const size_t   kFileBatchBytes  = 32u << 20;
 static const unsigned kFileBatchImages = 32;
@@ -341,21 +350,28 @@ static void flushImages(KbzBuildCtx &ctx)
         for (size_t i = 0; i < ctx.pendingFiles.size(); ++i) {
             KbzPendingFile &pending = ctx.pendingFiles[i];
             if (!pending.read && !Image_Kbz_ReadFile(pending.file.image, &pending.file)) {
-                for (size_t j = 0; j < ctx.pendingFiles.size(); ++j)
-                    Image_Kbz_FreeFileData(&ctx.pendingFiles[j].file);
-                GfxImage *image = pending.file.image;
-                ctx.pendingFiles.clear();
-                ctx.pendingImages.clear();
-                ctx.pendingFileBytes = 0;
-                Com_Error(ERR_DROP, "Couldn't load image '%s'\n", image->name);
-                return;
+                // A custom map can reference an image its files do not ship (a texture
+                // its author had locally). One missing texture used to end the map load
+                // ("Couldn't load image"); draw it with the default texture of its kind
+                // instead, as a missing streamed image is.
+                GfxImage *missing = pending.file.image;
+                Com_PrintWarning(8, "Image '%s' is missing, using a default texture\n", missing->name);
+                Image_Kbz_FreeFileData(&pending.file);
+                pending.file.image = nullptr;
+                Image_Kbz_LockImageLoad(true);
+                Sys_KbzHoldDeviceLock(true);
+                Image_AssignDefaultTexture(missing);
+                Sys_KbzHoldDeviceLock(false);
+                Image_Kbz_LockImageLoad(false);
+                continue;
             }
             DB_LoadedExternalData(pending.externalDataSize);
         }
         Image_Kbz_LockImageLoad(true);
         Sys_KbzHoldDeviceLock(true);
         for (size_t i = 0; i < ctx.pendingFiles.size(); ++i)
-            Image_Kbz_CreateFromFileData(&ctx.pendingFiles[i].file);
+            if (ctx.pendingFiles[i].file.image)
+                Image_Kbz_CreateFromFileData(&ctx.pendingFiles[i].file);
         Sys_KbzHoldDeviceLock(false);
         Image_Kbz_LockImageLoad(false);
         ctx.pendingFiles.clear();
@@ -455,8 +471,9 @@ static unsigned buildGfxWorld(XAssetHeader h, KbzBuildCtx &)
 }
 
 static const KbzBuildStep kBuildSteps[] = {
-    { ASSET_TYPE_TECHNIQUE_SET, buildTechniqueSet, "shader/vertex-decl objects" },
-    { ASSET_TYPE_GFXWORLD,      buildGfxWorld,     "world vertex buffers" },
+    { ASSET_TYPE_TECHNIQUE_SET, buildTechniqueSet,         "shader/vertex-decl objects" },
+    { ASSET_TYPE_MATERIAL,      buildMaterialTechniqueSet, "material shader/vertex-decl objects" },
+    { ASSET_TYPE_GFXWORLD,      buildGfxWorld,             "world vertex buffers" },
 };
 static void buildRuntimeObjects(const char *path,
                                 const std::vector<KbzRegistered> &registered,
@@ -727,6 +744,10 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
         slots.redirect(h.data, added.data);
         KbzRegistered rec = { (XAssetType)type, added };
         registered.push_back(rec);
+        if ((XAssetType)type == ASSET_TYPE_TECHNIQUE_SET && added.data != h.data) {
+            KbzRegistered origRec = { (XAssetType)type, h };
+            registered.push_back(origRec);
+        }
     }
     if (imagesVisited)
         Com_Printf(16, "KBZ: '%s' built %u textures over %u images BEFORE registration (including overrides)\n",
@@ -744,27 +765,37 @@ static int loadKbzImage(const char *path, KbzStorage &storage)
                path, assetCount, relocCount);
     return 1;
 }
-int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone)
+int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone, bool besideFirst)
 {
     char cand[2][512];
     int nCand = 0;
 #ifdef KISAK_NX
-    if (NX_SkipCamoZone(zoneName))
+    if (!besideFirst && NX_SkipCamoZone(zoneName))
         return 1;
-    if (const char *profile = NX_CamoZoneProfile(zoneName))
+    if (!besideFirst)
     {
-        snprintf(cand[nCand++], 512, "%s/kbz/animatedcamos/%s/%s.kbz",
-                 Sys_KbzInstallDir(), profile, zoneName);
+        if (const char *profile = NX_CamoZoneProfile(zoneName))
+        {
+            snprintf(cand[nCand++], 512, "%s/kbz/animatedcamos/%s/%s.kbz",
+                     Sys_KbzInstallDir(), profile, zoneName);
+        }
     }
-    else
+    if (nCand == 0)
 #endif
     {
         snprintf(cand[nCand++], 512, "%s/kbz/%s.kbz", Sys_KbzInstallDir(), zoneName);
         char *dst = cand[nCand];
         Sys_KbzNativePath(ffFilename, dst, 512);
         size_t len = strlen(dst);
-        if (len >= 3 && !strcmp(dst + len - 3, ".ff")) { strcpy(dst + len - 3, ".kbz"); nCand++; }
-        else if (len + 5 < 512)                        { strcat(dst, ".kbz"); nCand++; }
+        if (len >= 3 && !I_stricmp(dst + len - 3, ".ff"))       { strcpy(dst + len - 3, ".kbz"); nCand++; }
+        else if (len >= 4 && !I_stricmp(dst + len - 4, ".kbz")) { nCand++; }
+        else if (len + 5 < 512)                                 { strcat(dst, ".kbz"); nCand++; }
+    }
+    if (besideFirst && nCand == 2) {
+        char first[512];
+        memcpy(first, cand[0], sizeof(first));
+        memcpy(cand[0], cand[1], sizeof(first));
+        memcpy(cand[1], first, sizeof(first));
     }
 
     for (int i = 0; i < nCand; ++i) {

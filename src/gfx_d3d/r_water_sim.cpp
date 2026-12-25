@@ -432,11 +432,15 @@ void __cdecl R_WaterSimulationRestart()
         Dvar_SetFloat((dvar_s *)r_watersim_windDir, rgp.world->waterDirection);
         for ( i = 0; i < 2; ++i )
         {
-            if ( rgp.world->waterBuffers[i].bufferSize )
+            // a custom map can ship water buffers in its world while its collision map
+            // has no water cells; then R_InitWaterSimulationBuffers never allocated ours (the
+            // simulation stays off) and the copy wrote through a null pointer.
+            if ( rgp.world->waterBuffers[i].bufferSize && buffersAllocated && data.buffer[i].v )
                 memcpy(
                     (unsigned __int8 *)data.buffer[i].v,
                     (unsigned __int8 *)rgp.world->waterBuffers[i].buffer,
-                    rgp.world->waterBuffers[i].bufferSize);
+                    rgp.world->waterBuffers[i].bufferSize < data.buffer[i].bufferSize
+                        ? rgp.world->waterBuffers[i].bufferSize : data.buffer[i].bufferSize);
         }
     }
 }

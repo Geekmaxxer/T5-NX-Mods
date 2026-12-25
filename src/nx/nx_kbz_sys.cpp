@@ -3,6 +3,7 @@
 
 #include "nx_load_boost.h"
 #include "nx_animated_camos.h"
+#include "nx_mod_interop.h"
 #include <universal/dvar.h>
 #include <atomic>
 #include <cstdio>
@@ -72,6 +73,8 @@ bool NX_HasCamoSettings()
 
 bool NX_CamoEnabled(NxCamoOption option)
 {
+    if (!NX_ModInterop_IsAnimatedCamosAllowed())
+        return false;
     return (s_camoSettings.load() & (NX_CAMO_MASTER | option)) == 0;
 }
 
@@ -102,6 +105,13 @@ const char *NX_CamoZoneProfile(const char *zoneName)
         {"zombie_theater_patch",        NX_CAMO_TRAPS},
     };
     const unsigned settings = s_camoSettings.load();
+    if (!NX_ModInterop_IsAnimatedCamosAllowed())
+    {
+        for (const auto &map : maps)
+            if (std::strcmp(zoneName, map.name) == 0)
+                return "stock";
+        return nullptr;
+    }
     if ((settings & (NX_CAMO_MASTER | NX_CAMO_BOX | NX_CAMO_GEORGE | NX_CAMO_TRAPS)) == 0)
         return nullptr;
     for (const auto &map : maps)

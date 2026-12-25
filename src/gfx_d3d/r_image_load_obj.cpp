@@ -10,6 +10,7 @@
 #include "r_pixelcost_load_obj.h"
 #include "r_outdoor.h"
 #include "r_dvars.h"
+#include <database/db_registry.h>
 
 const BuiltinImageConstructorTable constructorTable[12] =
 {
@@ -28,6 +29,79 @@ const BuiltinImageConstructorTable constructorTable[12] =
 };
 
 FastCriticalSection s_imageLoadLock;
+
+static bool Image_UpgradeV6Header(GfxImageFileHeader *hdr, int *fileSize, unsigned __int8 v6Prefix[20], int *v6PrefixLen)
+{
+    *v6PrefixLen = 0;
+    if ( hdr->tag[0] != 'I' || hdr->tag[1] != 'W' || hdr->tag[2] != 'i' || hdr->version != 6 )
+        return false;
+    const int avail = *fileSize - 28;
+    *v6PrefixLen = avail >= 20 ? 20 : (avail > 0 ? avail : 0);
+    if ( *v6PrefixLen > 0 )
+        memcpy(v6Prefix, reinterpret_cast<const unsigned __int8 *>(hdr) + 28, *v6PrefixLen);
+    int v6Sizes[4];
+    memcpy(v6Sizes, reinterpret_cast<const unsigned __int8 *>(hdr) + 12, sizeof(v6Sizes));
+    hdr->version = 13;
+    hdr->gamma = 2.2f;
+    for ( int i = 0; i < 4; ++i )
+        hdr->fileSizeForPicmip[i] = v6Sizes[i] + 20;
+    for ( int i = 4; i < 8; ++i )
+        hdr->fileSizeForPicmip[i] = hdr->fileSizeForPicmip[3];
+    *fileSize += 20;
+    return true;
+}
+
+#ifdef KISAK_NX
+static int Image_NxMaxDimCap()
+{
+#ifdef KISAK_NX2
+    return 2048;
+#else
+    // Switch 1 has a ~3.1 GB heap (shared by KBZ blocks, hunk, vertex buffers,
+    // CPU texture copies, and GLES driver copies): step down cleanly as tracked
+    // image bytes climb so multi-gigabyte mega-mods fit without OOM.
+    const unsigned int tracked = Image_TrackBytes > 0 ? (unsigned int)Image_TrackBytes : 0u;
+    if ( tracked >= (320u * 1024u * 1024u) )
+        return 256;
+    if ( tracked >= (180u * 1024u * 1024u) )
+        return 512;
+    return 1024;
+#endif
+}
+#endif
+
+static void Image_ApplyNxMaxDimensionCap(GfxImage *image, const GfxImageFileHeader *fileHeader)
+{
+#ifdef KISAK_NX
+    // Only bail on non-mipmapped textures (IMG_FLAG_NOMIPMAPS == 2); 2K/4K mod
+    // textures marked IMG_FLAG_NOPICMIP (0x1) still ship valid mip chains.
+    if ( (fileHeader->flags & 2) != 0 )
+        return;
+    const int maxDim = fileHeader->dimensions[0] > fileHeader->dimensions[1]
+                     ? fileHeader->dimensions[0] : fileHeader->dimensions[1];
+    const int maxCap = Image_NxMaxDimCap();
+    if ( maxDim <= maxCap )
+        return;
+    const int curPicmip = image->picmip.platform[!useFastFile->current.enabled];
+    const int mipCount = (int)Image_CountMipmapsForFile(fileHeader);
+    int capMips = curPicmip;
+    while ( (maxDim >> capMips) > maxCap && capMips + 1 < mipCount && capMips < 7
+         && fileHeader->fileSizeForPicmip[capMips + 1] > 48
+         && fileHeader->fileSizeForPicmip[capMips + 1] < fileHeader->fileSizeForPicmip[capMips] )
+    {
+        ++capMips;
+    }
+    if ( capMips > curPicmip )
+    {
+        image->picmip.platform[0] = (unsigned __int8)capMips;
+        image->picmip.platform[1] = (unsigned __int8)capMips;
+        image->noPicmip = 0;
+    }
+#else
+    (void)image;
+    (void)fileHeader;
+#endif
+}
 
 char __cdecl Image_ValidateHeader(GfxImageFileHeader *imageFile, const char *filepath)
 {
@@ -91,7 +165,12 @@ static unsigned int Image_FormatFromDx10Header(GfxImage *image, const GfxImageFi
 
 void __cdecl Image_LoadFromData(GfxImage *image, GfxImageFileHeader *fileHeader, unsigned __int8 *srcData)
 {
-    image->loadedSize = fileHeader->fileSizeForPicmip[image->skippedMipLevels] - 48;
+    int actualMip = image->picmip.platform[!useFastFile->current.enabled];
+    if ( image->skippedMipLevels > actualMip )
+        actualMip = image->skippedMipLevels;
+    if ( actualMip < 0 || actualMip > 7 || fileHeader->fileSizeForPicmip[actualMip] <= 48 )
+        actualMip = image->skippedMipLevels;
+    image->loadedSize = fileHeader->fileSizeForPicmip[actualMip] - 48;
     image->baseSize = fileHeader->fileSizeForPicmip[0] - 48;
     Image_TrackBytes += image->loadedSize;
     image->texture.basemap = 0;
@@ -510,6 +589,62 @@ void __cdecl Image_LoadDxtc(
     {
         __debugbreak();
     }
+#if defined(KISAK_NX) && !defined(KISAK_NX2)
+    // Some community mods ship huge (e.g. 4096x4096) DXT textures with
+    // IMG_FLAG_NOMIPMAPS (flags & 2) set, bypassing picmip selection. Decimate
+    // their 4x4 DXT blocks in-place on Switch 1 to stay within Image_NxMaxDimCap().
+    if ( (fileHeader->flags & 2) != 0
+        && image->mapType != 5
+        && fileHeader->dimensions[2] <= 1
+        && (format == D3DFMT_DXT1 || format == D3DFMT_DXT3 || format == D3DFMT_DXT5) )
+    {
+        const int maxCap = Image_NxMaxDimCap();
+        const int w = fileHeader->dimensions[0];
+        const int h = fileHeader->dimensions[1];
+        const int maxDim = w > h ? w : h;
+        if ( maxDim > maxCap && w >= 8 && h >= 8 )
+        {
+            int shift = 0;
+            while ( (maxDim >> shift) > maxCap && (w >> (shift + 1)) >= 4 && (h >> (shift + 1)) >= 4 )
+                ++shift;
+            if ( shift > 0 )
+            {
+                const int step = 1 << shift;
+                const int oldBx = (w + 3) >> 2;
+                const int oldBy = (h + 3) >> 2;
+                const int newW = w >> shift;
+                const int newH = h >> shift;
+                const int newBx = (newW + 3) >> 2;
+                const int newBy = (newH + 3) >> 2;
+                for ( int by = 0; by < newBy; ++by )
+                {
+                    int srcY = by * step;
+                    if ( srcY >= oldBy )
+                        srcY = oldBy - 1;
+                    for ( int bx = 0; bx < newBx; ++bx )
+                    {
+                        int srcX = bx * step;
+                        if ( srcX >= oldBx )
+                            srcX = oldBx - 1;
+                        const size_t dstOff = static_cast<size_t>(by * newBx + bx) * bytesPerBlock;
+                        const size_t srcOff = static_cast<size_t>(srcY * oldBx + srcX) * bytesPerBlock;
+                        if ( dstOff != srcOff )
+                            memcpy(data + dstOff, data + srcOff, bytesPerBlock);
+                    }
+                }
+                GfxImageFileHeader shrunkHeader = *fileHeader;
+                shrunkHeader.dimensions[0] = static_cast<__int16>(newW);
+                shrunkHeader.dimensions[1] = static_cast<__int16>(newH);
+                Image_TrackBytes -= image->loadedSize;
+                image->loadedSize = newBx * newBy * bytesPerBlock;
+                Image_TrackBytes += image->loadedSize;
+                Image_SetupFromFile(image, &shrunkHeader, format);
+                Image_UploadData(image, format, D3DCUBEMAP_FACE_POSITIVE_X, 0, data);
+                return;
+            }
+        }
+    }
+#endif
     Image_SetupFromFile(image, fileHeader, format);
     if ( image->mapType == 5 )
         faceCount = 6;
@@ -577,7 +712,7 @@ char __cdecl Image_LoadToBuffer(GfxImage *image, bool loadHighmip, unsigned __in
         Com_PrintError(8, "ERROR: image '%s' is missing\n", filepath);
         return 0;
     }
-    if ( (unsigned int)fileSize < 0x30
+    if ( (unsigned int)fileSize < 28
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_image_load_obj.cpp",
                     1334,
@@ -588,7 +723,14 @@ char __cdecl Image_LoadToBuffer(GfxImage *image, bool loadHighmip, unsigned __in
     {
         __debugbreak();
     }
-    if ( FS_Read((unsigned __int8 *)&fileHeader, 0x30u, fileHandle) != 48 )
+    int headerReadBytes = fileSize < 48 ? fileSize : 48;
+    unsigned __int8 v6Prefix[20];
+    int v6PrefixLen = 0;
+    int picmipIdx = 0;
+    if ( FS_Read((unsigned __int8 *)&fileHeader, headerReadBytes, fileHandle) != headerReadBytes )
+        goto LABEL_15;
+    Image_UpgradeV6Header(&fileHeader, &fileSize, v6Prefix, &v6PrefixLen);
+    if ( !v6PrefixLen && headerReadBytes < 48 )
         goto LABEL_15;
     if ( Image_ValidateHeader(&fileHeader, filepath) )
     {
@@ -601,11 +743,12 @@ char __cdecl Image_LoadToBuffer(GfxImage *image, bool loadHighmip, unsigned __in
             image->noPicmip = 1;
         }
         Image_GetPicmip(image, &image->picmip);
+        Image_ApplyNxMaxDimensionCap(image, &fileHeader);
         if ( fileHeader.fileSizeForPicmip[0] == fileSize )
         {
             picmip = image->picmip.platform[!useFastFile->current.enabled];
             streamedMipLevels = picmip != 0;
-            if ( (unsigned __int8)(picmip != 0) >= 8u
+            if ( (unsigned __int8)(picmip) >= 8u
                 && !Assert_MyHandler(
                             "C:\\projects_pc\\cod\\codsrc\\src\\gfx_d3d\\r_image_load_obj.cpp",
                             1373,
@@ -616,7 +759,8 @@ char __cdecl Image_LoadToBuffer(GfxImage *image, bool loadHighmip, unsigned __in
             {
                 __debugbreak();
             }
-            readSize = fileHeader.fileSizeForPicmip[picmip > 0] - 48;
+            picmipIdx = (picmip >= 0 && picmip < 8) ? picmip : 0;
+            readSize = fileHeader.fileSizeForPicmip[picmipIdx] - 48;
             *bufferSize = readSize + 48;
             *imageBuffer = (unsigned __int8 *)Z_TryVirtualAlloc(*bufferSize, "Image_AllocTempMemory", 20);
             if ( !*imageBuffer )
@@ -627,11 +771,20 @@ LABEL_15:
                 return 0;
             }
             memcpy(*imageBuffer, &fileHeader, 0x30u);
-            v5 = FS_Read(*imageBuffer + 48, readSize, fileHandle);
+            if ( v6PrefixLen > 0 )
+            {
+                const int copyN = readSize < v6PrefixLen ? readSize : v6PrefixLen;
+                memcpy(*imageBuffer + 48, v6Prefix, copyN);
+                v5 = (readSize > copyN) ? (copyN + FS_Read(*imageBuffer + 48 + copyN, readSize - copyN, fileHandle)) : copyN;
+            }
+            else
+            {
+                v5 = FS_Read(*imageBuffer + 48, readSize, fileHandle);
+            }
             if ( v5 == readSize )
             {
                 FS_FCloseFile(fileHandle);
-                streamedMipLevels = Image_GetPcStreamedMips(&fileHeader);
+                streamedMipLevels = DB_IsImageIndexStreamable(image) ? Image_GetPcStreamedMips(&fileHeader) : 0;
                 image->streaming = streamedMipLevels != 0;
                 if ( !image->streaming || loadHighmip )
                 {
@@ -816,7 +969,7 @@ char __cdecl _Image_LoadFromFileWithReader(
                         if ( v4 == readSize )
                         {
                             FS_FCloseFile(fileHandle);
-                            streamedMipLevels = Image_GetPcStreamedMips(&fileHeader);
+                            streamedMipLevels = DB_IsImageIndexStreamable(image) ? Image_GetPcStreamedMips(&fileHeader) : 0;
                             image->streaming = streamedMipLevels != 0;
                             if ( !image->streaming || loadHighmip )
                             {
@@ -933,9 +1086,20 @@ static bool Image_Kbz_ReadFileWith(GfxImage *image, KbzImageFileData *out, NxIma
         return false;
     }
     if (!quiet)
-        iassert(fileSize >= sizeof(GfxImageFileHeader));
+        iassert(fileSize >= 28);
     GfxImageFileHeader &fileHeader = out->header;
-    if ( reader.read(&fileHeader, sizeof(fileHeader)) != sizeof(fileHeader) )
+    const int hdrToRead = fileSize < int(sizeof(fileHeader)) ? fileSize : int(sizeof(fileHeader));
+    if ( hdrToRead < 28 || reader.read(&fileHeader, hdrToRead) != hdrToRead )
+    {
+        if ( !quiet )
+            Image_PrintTruncatedFileError(filepath);
+        reader.close();
+        return false;
+    }
+    unsigned __int8 v6Prefix[20];
+    int v6PrefixLen = 0;
+    Image_UpgradeV6Header(&fileHeader, &fileSize, v6Prefix, &v6PrefixLen);
+    if ( !v6PrefixLen && hdrToRead < int(sizeof(fileHeader)) )
     {
         if ( !quiet )
             Image_PrintTruncatedFileError(filepath);
@@ -953,6 +1117,7 @@ static bool Image_Kbz_ReadFileWith(GfxImage *image, KbzImageFileData *out, NxIma
     if ( (fileHeader.flags & 3) != 0 || minDimension < 32 )
         image->noPicmip = 1;
     Image_GetPicmip(image, &image->picmip);
+    Image_ApplyNxMaxDimensionCap(image, &fileHeader);
     if ( fileHeader.fileSizeForPicmip[0] != fileSize )
     {
         if ( !quiet )
@@ -962,7 +1127,8 @@ static bool Image_Kbz_ReadFileWith(GfxImage *image, KbzImageFileData *out, NxIma
         return false;
     }
     int picmip = image->picmip.platform[!useFastFile->current.enabled];
-    const int bufferSize = fileHeader.fileSizeForPicmip[picmip > 0];
+    const int picmipIdx = (picmip >= 0 && picmip < 8) ? picmip : 0;
+    const int bufferSize = fileHeader.fileSizeForPicmip[picmipIdx];
     int readSize = bufferSize - static_cast<int>(sizeof(GfxImageFileHeader));
     unsigned __int8 *imageBuffer = (unsigned __int8 *)Z_TryVirtualAllocInternal(bufferSize);
     out->buffer = imageBuffer;
@@ -973,7 +1139,21 @@ static bool Image_Kbz_ReadFileWith(GfxImage *image, KbzImageFileData *out, NxIma
         imageData = imageBuffer + sizeof(GfxImageFileHeader);
     }
     out->data = imageData;
-    if ( !imageBuffer || reader.read(imageData, readSize) != readSize )
+    int gotBytes = 0;
+    if ( imageBuffer )
+    {
+        if ( v6PrefixLen > 0 )
+        {
+            const int copyN = readSize < v6PrefixLen ? readSize : v6PrefixLen;
+            memcpy(imageData, v6Prefix, copyN);
+            gotBytes = (readSize > copyN) ? (copyN + reader.read(imageData + copyN, readSize - copyN)) : copyN;
+        }
+        else
+        {
+            gotBytes = reader.read(imageData, readSize);
+        }
+    }
+    if ( !imageBuffer || gotBytes != readSize )
     {
         if ( imageBuffer && !quiet )
             Image_PrintTruncatedFileError(filepath);
@@ -985,7 +1165,8 @@ static bool Image_Kbz_ReadFileWith(GfxImage *image, KbzImageFileData *out, NxIma
     // Streamed images load cut down to 128 texels and wait for the streamer to
     // bring the high mips in. With r_stream 0 nothing streams, so load every mip
     // now and let picmip choose the quality, as the texture menu intends.
-    unsigned __int8 streamedMipLevels = r_stream->current.integer ? Image_GetPcStreamedMips(&fileHeader) : 0;
+    unsigned __int8 streamedMipLevels = (r_stream->current.integer && DB_IsImageIndexStreamable(image))
+                                      ? Image_GetPcStreamedMips(&fileHeader) : 0;
     image->streaming = streamedMipLevels != 0;
     if ( image->streaming )
     {

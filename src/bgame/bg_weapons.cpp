@@ -847,7 +847,15 @@ void __cdecl PM_UpdateAimDownSightLerp(pmove_t *pm, pml_t *pml)
                     //lerpRate = -weapVariantDef->fOOPosAnimLength[1];
                     lerpRate = -weapVariantDef->fOOPosAnimLength[1];
                 }
-#ifndef KISAK_SP
+#ifdef KISAK_SP
+                if ( BG_HasSPPerk(ps->perks, 17)
+                    && weapDef->playerAnimType != BG_GetPlayerAnimTypeIndex(1)
+                    && weapDef->playerAnimType != BG_GetPlayerAnimTypeIndex(2) )
+                {
+                    if ( perk_weapAdsMultiplier->current.value > 0.0f )
+                        lerpRate = lerpRate / perk_weapAdsMultiplier->current.value;
+                }
+#else
                 if ( (ps->perks[0] & 0x4000) != 0
                     && weapDef->playerAnimType != BG_GetPlayerAnimTypeIndex(1)
                     && weapDef->playerAnimType != BG_GetPlayerAnimTypeIndex(2) )
@@ -2991,6 +2999,30 @@ int __cdecl PM_Weapon_WeaponTimeAdjust(pmove_t *pm, pml_t *pml)
             msec = PM_WeaponMsec_SP(adjustedMsec);
         }
     }
+    else if (BG_CanFastSwitch(weapDef, *weaponState) && BG_HasSPPerk(ps->perks, 15))
+    {
+        msec = perk_weapSwitchMultiplier->current.value > 0.0f
+             ? PM_WeaponMsec_SP((float)pml->msec / perk_weapSwitchMultiplier->current.value)
+             : pml->msec;
+    }
+    else if ((*weaponState >= WEAPON_OFFHAND_INIT && *weaponState <= WEAPON_OFFHAND_END) && BG_HasSPPerk(ps->perks, 18))
+    {
+        msec = (perk_fastOffhandRate && perk_fastOffhandRate->current.value > 0.0f)
+             ? PM_WeaponMsec_SP((float)pml->msec / perk_fastOffhandRate->current.value)
+             : pml->msec;
+    }
+    else if (*weaponState == WEAPON_SPRINT_DROP && BG_HasSPPerk(ps->perks, 19))
+    {
+        msec = perk_sprintRecoveryMultiplier->current.value > 0.0f
+             ? PM_WeaponMsec_SP((float)pml->msec / perk_sprintRecoveryMultiplier->current.value)
+             : pml->msec;
+    }
+    else if ((*weaponState >= WEAPON_MELEE_INIT && *weaponState <= WEAPON_MELEE_END) && BG_HasSPPerk(ps->perks, 20))
+    {
+        msec = perk_weapMeleeMultiplier->current.value > 0.0f
+             ? PM_WeaponMsec_SP((float)pml->msec / perk_weapMeleeMultiplier->current.value)
+             : pml->msec;
+    }
     else
         msec = pml->msec;
 #else
@@ -5045,8 +5077,13 @@ void __cdecl Sprint_State_Drop(playerState_s *ps)
     weapDef = BG_GetWeaponDef(ps->weapon);
     ps->weaponstate = WEAPON_SPRINT_DROP;
     ps->weaponTime = weapDef->sprintOutTime;
+#ifdef KISAK_SP
+    if ( BG_HasSPPerk(ps->perks, 19) )
+        ps->weaponTime = (int)(float)((float)weapDef->sprintOutTime * perk_sprintRecoveryMultiplier->current.value);
+#else
     if ( (ps->perks[1] & 0x4000) != 0 )
         ps->weaponTime = (int)(float)((float)weapDef->sprintOutTime * perk_sprintRecoveryMultiplier->current.value);
+#endif
     ps->weaponDelay = 0;
     if ( PM_WeaponClipEmpty(ps) )
     {
@@ -5654,10 +5691,9 @@ void __cdecl BG_CalcVehicleTurretWeaponPosOffset(float positionFrac, const Weapo
 
 WeaponVariantDef *__cdecl BG_LoadWeaponVariantDef(const char *name)
 {
-    bool v2; // [esp+4h] [ebp-8h]
-
-    v2 = fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string;
-    if ( v2 || !useFastFile->current.enabled )
+    // Load from fastfiles whenever fastfiles are enabled, matching LinkerMod's
+    // game_mod behavior so mods load weapons from mod.ff/.kbz rather than LoadObj.
+    if ( !useFastFile->current.enabled )
         return BG_LoadWeaponVariantDef_LoadObj((char*)name);
     else
         return BG_LoadWeaponVariantDef_FastFile(name);

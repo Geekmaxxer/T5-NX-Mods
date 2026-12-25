@@ -2113,6 +2113,10 @@ void __cdecl Dvar_MakeLatchedValueCurrent(dvar_s *dvar)
     Dvar_SetVariant(dvar, dvar->latched, DVAR_SOURCE_INTERNAL);
 }
 
+// Plutonium's enableDvarChangedNotify: called on a dvar's change while scripts watch some
+// (t5/t5_pluto_api.cpp), with the new and old values as text.
+void (*g_t5DvarChanged)(const char *name, const char *newValue, const char *oldValue, int latched);
+
 void __cdecl Dvar_SetVariant(dvar_s *dvar, DvarValue value, DvarSetSource source)
 {
     const char *v3; // eax
@@ -2174,6 +2178,12 @@ void __cdecl Dvar_SetVariant(dvar_s *dvar, DvarValue value, DvarSetSource source
                 return;
             if ( (dvar->flags & 0x20) != 0 )
             {
+                if ( g_t5DvarChanged && !Dvar_ValuesEqual(dvar->type, dvar->latched, value) )
+                {
+                    char oldText[1024];
+                    I_strncpyz(oldText, Dvar_ValueToString(dvar, dvar->latched), sizeof(oldText));
+                    g_t5DvarChanged(dvar->name, Dvar_ValueToString(dvar, value), oldText, 1);
+                }
                 Dvar_SetLatchedValue(dvar, value);
                 if ( !Dvar_ValuesEqual(dvar->type, dvar->latched, dvar->current) )
                     Com_Printf(16, "%s will be changed upon restarting.\n", dvar->name);
@@ -2191,6 +2201,9 @@ void __cdecl Dvar_SetVariant(dvar_s *dvar, DvarValue value, DvarSetSource source
         }
         else
         {
+            char t5OldText[1024];
+            if ( g_t5DvarChanged )
+                I_strncpyz(t5OldText, Dvar_ValueToString(dvar, dvar->current), sizeof(t5OldText));
             dvar_modifiedFlags |= dvar->flags;
             switch ( dvar->type )
             {
@@ -2230,6 +2243,8 @@ void __cdecl Dvar_SetVariant(dvar_s *dvar, DvarValue value, DvarSetSource source
                     break;
             }
             dvar->modified = 1;
+            if ( g_t5DvarChanged )
+                g_t5DvarChanged(dvar->name, Dvar_ValueToString(dvar, dvar->current), t5OldText, 0);
         }
     }
 }

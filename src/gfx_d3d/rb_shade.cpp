@@ -10,6 +10,12 @@ void __cdecl RB_ClearPixelShader()
     if ( gfxCmdBufState.pixelShader )
         R_HW_SetPixelShader(gfxCmdBufState.prim.device, 0);
     gfxCmdBufState.pixelShader = 0;
+    gfxCmdBufState.material = 0;
+    gfxCmdBufState.origMaterial = 0;
+    gfxCmdBufState.technique = 0;
+    gfxCmdBufState.pass = 0;
+    gfxCmdBufState.pixMaterial = 0;
+    gfxCmdBufState.pixTechnique = 0;
 }
 
 void __cdecl R_HW_SetPixelShader(IDirect3DDevice9 *device, const MaterialPixelShader *mtlShader)

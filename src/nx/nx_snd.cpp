@@ -91,6 +91,7 @@ struct NxVoice {
     char *windows[2];          // what Snd_StreamAcquireWindow handed out, by buffer index
     bool windowDone[2];
     unsigned submitted;        // StreamVoice::bufferQueuedCount
+    bool streamEof;            // Snd_StreamAcquireWindow reported SND_STREAM_EOF
 
     // Decoded frames not yet consumed. WMA stages directly as float to skip
     // float -> int16 -> float round-tripping; mutually exclusive via stageIsFloat.
@@ -130,6 +131,8 @@ struct NxWma {
     bool draining;
     unsigned frameLeft;   // samples of d.frame not yet handed to the stage
     alignas(16) uint8_t scratch[NX_WMA_BLOCK_STEREO + AV_INPUT_BUFFER_PADDING_SIZE];
+    uint8_t streamBuf[NX_WMA_BLOCK_STEREO];
+    unsigned streamFill;
 };
 NxWma s_wma[SND_MAX_VOICES];
 
@@ -226,6 +229,43 @@ unsigned blockBytes(const NxVoice &v)
 // WMA: the next decoded frame into the stage, feeding packets as the decoder
 // asks. A looping sound restarts at packet 0 with the decoder flushed; a
 // one-shot drains the decoder and ends.
+void deliverWmaFrame(NxVoice &v, NxWma &d)
+{
+    unsigned n = d.frameLeft < NX_STAGE_FRAMES ? d.frameLeft : NX_STAGE_FRAMES;
+    const unsigned at = (unsigned)d.frame->nb_samples - d.frameLeft;
+    const bool planar = d.frame->format == AV_SAMPLE_FMT_FLTP;
+    if (v.channels == 1) {
+        const float *src = (const float *)d.frame->extended_data[0] + at;
+        memcpy(v.stageF, src, n * sizeof(float));
+    } else if (planar) {
+        const float *srcL = (const float *)d.frame->extended_data[0] + at;
+        const float *srcR = (const float *)d.frame->extended_data[1] + at;
+        float *dst = v.stageF;
+        unsigned i = 0;
+#if defined(__aarch64__) && !defined(_MSC_VER)
+        for (; i + 4 <= n; i += 4) {
+            float32x4x2_t pair;
+            pair.val[0] = vld1q_f32(srcL + i);
+            pair.val[1] = vld1q_f32(srcR + i);
+            vst2q_f32(dst + i * 2, pair);
+        }
+#endif
+        for (; i < n; ++i) {
+            dst[i * 2]     = srcL[i];
+            dst[i * 2 + 1] = srcR[i];
+        }
+    } else {
+        const float *src = (const float *)d.frame->extended_data[0] + at * 2;
+        memcpy(v.stageF, src, n * 2 * sizeof(float));
+    }
+    d.frameLeft -= n;
+    if (!d.frameLeft)
+        av_frame_unref(d.frame);
+    v.stageIsFloat = true;
+    v.stageFrames = n;
+    v.stagePos = 0;
+}
+
 bool refillWma(NxVoice &v)
 {
     NxWma &d = s_wma[&v - s_voice];
@@ -239,39 +279,7 @@ bool refillWma(NxVoice &v)
         // out a stage at a time. Keeping only the first 4096 samples of each
         // skipped the rest of the packet: sounds ran fast and short.
         if (d.frameLeft) {
-            unsigned n = d.frameLeft < NX_STAGE_FRAMES ? d.frameLeft : NX_STAGE_FRAMES;
-            const unsigned at = (unsigned)d.frame->nb_samples - d.frameLeft;
-            const bool planar = d.frame->format == AV_SAMPLE_FMT_FLTP;
-            if (v.channels == 1) {
-                const float *src = (const float *)d.frame->extended_data[0] + at;
-                memcpy(v.stageF, src, n * sizeof(float));
-            } else if (planar) {
-                const float *srcL = (const float *)d.frame->extended_data[0] + at;
-                const float *srcR = (const float *)d.frame->extended_data[1] + at;
-                float *dst = v.stageF;
-                unsigned i = 0;
-#if defined(__aarch64__) && !defined(_MSC_VER)
-                for (; i + 4 <= n; i += 4) {
-                    float32x4x2_t pair;
-                    pair.val[0] = vld1q_f32(srcL + i);
-                    pair.val[1] = vld1q_f32(srcR + i);
-                    vst2q_f32(dst + i * 2, pair);
-                }
-#endif
-                for (; i < n; ++i) {
-                    dst[i * 2]     = srcL[i];
-                    dst[i * 2 + 1] = srcR[i];
-                }
-            } else {
-                const float *src = (const float *)d.frame->extended_data[0] + at * 2;
-                memcpy(v.stageF, src, n * 2 * sizeof(float));
-            }
-            d.frameLeft -= n;
-            if (!d.frameLeft)
-                av_frame_unref(d.frame);
-            v.stageIsFloat = true;
-            v.stageFrames = n;
-            v.stagePos = 0;
+            deliverWmaFrame(v, d);
             return true;
         }
         int r = avcodec_receive_frame(d.ctx, d.frame);
@@ -367,6 +375,65 @@ bool refillStream(NxVoice &v)
     if (!v.looping && v.totalFrames && v.framesOut >= v.totalFrames) {
         while (v.queueCount)
             finishWindow(v);
+        return false;
+    }
+    if (v.format == SND_ASSET_FORMAT_WMA) {
+        NxWma &d = s_wma[&v - s_voice];
+        if (!d.ctx)
+            return false;
+        const unsigned blockAlign = v.channels > 1 ? NX_WMA_BLOCK_STEREO : NX_WMA_BLOCK_MONO;
+        for (int guard = 0; guard < 64; ++guard) {
+            if (d.frameLeft) {
+                deliverWmaFrame(v, d);
+                return true;
+            }
+            int r = avcodec_receive_frame(d.ctx, d.frame);
+            if (r == 0) {
+                d.frameLeft = d.frame->nb_samples > 0 ? (unsigned)d.frame->nb_samples : 0;
+                if (!d.frameLeft)
+                    av_frame_unref(d.frame);
+                continue;
+            }
+            if (r == AVERROR_EOF) {
+                if (v.looping && (v.queueCount || d.streamFill)) {
+                    avcodec_flush_buffers(d.ctx);
+                    d.draining = false;
+                    continue;
+                }
+                return false;
+            }
+            if (r != AVERROR(EAGAIN))
+                ++s_nWmaErrors;
+            while (d.streamFill < blockAlign && v.queueCount) {
+                NxVoice::Window &w = v.queue[v.queueHead];
+                unsigned take = w.size - w.offset;
+                if (take > blockAlign - d.streamFill)
+                    take = blockAlign - d.streamFill;
+                if (take) {
+                    memcpy(d.streamBuf + d.streamFill, w.data + w.offset, take);
+                    d.streamFill += take;
+                    w.offset += take;
+                }
+                if (w.offset >= w.size)
+                    finishWindow(v);
+            }
+            if (d.streamFill < blockAlign) {
+                if (v.streamEof && !v.queueCount) {
+                    if (d.draining)
+                        return false;
+                    d.draining = true;
+                    avcodec_send_packet(d.ctx, nullptr);
+                    continue;
+                }
+                return false;
+            }
+            memcpy(d.scratch, d.streamBuf, blockAlign);
+            memset(d.scratch + blockAlign, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+            d.streamFill = 0;
+            d.packet->data = d.scratch;
+            d.packet->size = (int)blockAlign;
+            avcodec_send_packet(d.ctx, d.packet);
+        }
         return false;
     }
     while (v.queueCount) {
@@ -833,6 +900,7 @@ bool openWma(int voiceIndex, const snd_asset *snd)
     if (!d.packet)
         d.packet = av_packet_alloc();
     d.draining = false;
+    d.streamFill = 0;
     if (d.frameLeft && d.frame)
         av_frame_unref(d.frame);   // what the slot's previous sound left undelivered
     d.frameLeft = 0;
@@ -844,7 +912,7 @@ bool openWma(int voiceIndex, const snd_asset *snd)
 bool createVoice(int voiceIndex, const snd_alias_t *alias, const snd_asset *snd, bool isLooping)
 {
     const bool stream = SND_IsStream(voiceIndex);
-    const bool wma = snd->format == SND_ASSET_FORMAT_WMA && !stream && snd->seek_table_count;
+    const bool wma = snd->format == SND_ASSET_FORMAT_WMA && (stream || snd->seek_table_count);
     bool ok = (snd->format == SND_ASSET_FORMAT_PCMS16 || snd->format == SND_ASSET_FORMAT_MSADPCM || wma)
            && (snd->channel_count == 1 || snd->channel_count == 2) && snd->frame_rate;
     Lock lock;
@@ -928,7 +996,7 @@ void updateStreamVoice(int voiceIndex)
             channelError(voiceIndex);
             return;
         }
-        unsigned lengthMS = (unsigned)(1000ull * header->frame_count / header->frame_rate);
+        unsigned lengthMS = header->frame_rate ? (unsigned)(1000ull * header->frame_count / header->frame_rate) : 0;
         SND_SetSoundFileVoiceInfo(voiceIndex, header->channel_count, header->frame_rate, lengthMS, 0, SFLS_LOADED);
         SND_UpdateVoice(&g_snd.voice[voiceIndex], 0.0f);
     }
@@ -955,7 +1023,8 @@ void updateStreamVoice(int voiceIndex)
         case SND_STREAM_STARVING:
             return;
         case SND_STREAM_EOF:
-            if (!v.queueCount)
+            v.streamEof = true;
+            if (!v.queueCount && v.stagePos >= v.stageFrames)
                 SND_StopVoice(voiceIndex);
             return;
         case SND_STREAM_ERROR:

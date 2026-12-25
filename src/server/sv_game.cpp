@@ -1,4 +1,5 @@
 #include "sv_game.h"
+#include <cmath>
 #include <bgame/bg_local.h>
 #include <server_mp/sv_main_mp.h>
 #include <client_mp/sv_client_mp.h>
@@ -263,6 +264,13 @@ bool __cdecl SV_EntityContact(const float *mins, const float *maxs, const gentit
     float center[2]; // [esp+68h] [ebp-8h]
 #endif
 
+    // a box or an entity with non-finite numbers (a vehicle whose physics blew up, like Vorkuta's
+    // motorcycle at the end) reached CM_TraceThroughBrush's NaN assert and stopped the game. Nothing can be
+    // touching it: say no contact.
+    for ( int k = 0; k < 3; ++k )
+        if ( !std::isfinite(mins[k]) || !std::isfinite(maxs[k]) || !std::isfinite(gEnt->r.currentOrigin[k])
+          || !std::isfinite(gEnt->r.currentAngles[k]) )
+            return false;
     if ( (gEnt->r.svFlags & 0x60) != 0 )
     {
 #ifdef KISAK_SP

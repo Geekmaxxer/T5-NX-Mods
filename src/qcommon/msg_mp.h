@@ -210,6 +210,8 @@ unsigned int __cdecl MSG_CompressWithZLib(
                 unsigned int inSizeBytes,
                 unsigned __int8 *to,
                 unsigned int outSizeBytes);
+int MSG_HuffmanCompressedSize(const unsigned __int8 *from, int fromSizeBytes);
+extern unsigned int huffBytesSeen[256];
 int __cdecl MSG_WriteBitsCompress(
                 bool trainHuffman,
                 unsigned __int8 *from,

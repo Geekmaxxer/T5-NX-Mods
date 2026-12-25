@@ -48,6 +48,7 @@
 #ifdef KISAK_NX
 #include <algorithm>
 #include <nx/nx_animated_camos.h>
+#include <nx/nx_mod_interop.h>
 #include "ui_keyboard.h"
 #endif
 #if defined(KISAK_SP) || defined(KISAK_NX)
@@ -3414,6 +3415,12 @@ void __cdecl UI_OpenMenu_f()
     const char *v0; // eax
     uiInfo_s *uiInfo; // [esp+8h] [ebp-4h]
 
+    const char *mapname = Dvar_GetString("sv_mapname");
+    if ( Dvar_GetBool("cl_ingame") && mapname && *mapname
+        && I_stricmp(mapname, "frontend") != 0 && !Com_IsMenuLevel(mapname) )
+    {
+        return;
+    }
     uiInfo = UI_GetInfo(0);
     v0 = Cmd_Argv(1);
     Menus_OpenByName(0, &uiInfo->uiDC, v0);
@@ -5245,6 +5252,7 @@ void    Menus_SetupOpenMenu(int localClientNum, UiContext *dc, menuDef_t *menu)
     if (!settingsPage && !settingsRoot)
         UI_NX_EnsureMenuFocus(localClientNum, dc, menu);
 #endif
+    Directory_PostOpenMenu(localClientNum, dc, menu);
 
     if (dc->isCursorVisible)
     {
@@ -5335,8 +5343,13 @@ static bool UI_NX_FocusServerBrowserColumns(int localClientNum, UiContext *dc, m
 
 static void UI_NX_FocusServerBrowserStart(int localClientNum, UiContext *dc, menuDef_t *menu)
 {
-    if (!UI_NX_FocusServerBrowserColumns(localClientNum, dc, menu)
-        && !UI_NX_FocusServerBrowserControl(localClientNum, dc, menu, ServerBrowserRegion::Servers))
+    if (UI_NX_FocusServerBrowserControl(localClientNum, dc, menu, ServerBrowserRegion::Servers))
+    {
+        if (itemDef_s *browser = Menu_FindItemByName(menu, "browser"))
+            UI_NX_SelectListBoxEdge(localClientNum, dc, browser, false);
+        return;
+    }
+    if (!UI_NX_FocusServerBrowserColumns(localClientNum, dc, menu))
         UI_NX_FocusServerBrowserControl(localClientNum, dc, menu, ServerBrowserRegion::Footer);
 }
 
@@ -5979,6 +5992,11 @@ static bool UI_NX_HandleServerBrowserKey(int localClientNum, UiContext *dc, menu
         const int count = list ? UI_FeederCount(localClientNum, context, list->special, list) : 0;
         if (region == ServerBrowserRegion::Servers)
         {
+            if (list && count > 0 && (list->cursorPos[context] < 0 || list->cursorPos[context] >= count))
+            {
+                list->cursorPos[context] = 0;
+                list->startPos[context] = 0;
+            }
             if (count > 0 && (up ? list->cursorPos[context] > 0 : list->cursorPos[context] < count - 1))
                 Item_ListBox_HandleKey(localClientNum, dc, browser, key, 1, 1);
             else if (up)
@@ -6014,8 +6032,13 @@ static bool UI_NX_HandleServerBrowserKey(int localClientNum, UiContext *dc, menu
         listBoxDef_s *list = Item_GetListBoxDef(current);
         if (!list)
             return true;
-        const int row = list->cursorPos[context];
         const int count = UI_FeederCount(localClientNum, context, list->special, list);
+        if (count > 0 && (list->cursorPos[context] < 0 || list->cursorPos[context] >= count))
+        {
+            list->cursorPos[context] = 0;
+            list->startPos[context] = 0;
+        }
+        const int row = list->cursorPos[context];
         if (row < 0 || row >= count)
             return true;
         UI_FeederSelection(localClientNum, context, list->special, row);
@@ -7822,16 +7845,20 @@ double __cdecl Item_ListBox_ThumbPosition(int localClientNum, int contextIndex, 
 
 void __cdecl Scroll_ListBox_AutoFunc(int localClientNum, UiContext *dc, void *p)
 {
-    if ( dc->realTime > *(unsigned int *)p )
+    // the decompiled code read the item at 32-bit word 6, i.e. byte 48 on 64-bit: past the struct,
+    // a NULL item and a crash when a list scrolled by itself (holding a scroll arrow, Create a Class)
+    scrollInfo_s *si = (scrollInfo_s *)p;
+    if ( dc->realTime > (unsigned int)si->nextScrollTime )
     {
-        Item_ListBox_HandleKey(0, dc, *((itemDef_s **)p + 6), *((unsigned int *)p + 3), 1, 0);
-        *(unsigned int *)p = *((unsigned int *)p + 2) + dc->realTime;
+        if ( si->item )
+            Item_ListBox_HandleKey(0, dc, si->item, si->scrollKey, 1, 0);
+        si->nextScrollTime = si->adjustValue + dc->realTime;
     }
-    if ( dc->realTime > *((unsigned int *)p + 1) )
+    if ( dc->realTime > (unsigned int)si->nextAdjustTime )
     {
-        *((unsigned int *)p + 1) = dc->realTime + 150;
-        if ( *((int *)p + 2) > 20 )
-            *((unsigned int *)p + 2) -= 40;
+        si->nextAdjustTime = dc->realTime + 150;
+        if ( si->adjustValue > 20 )
+            si->adjustValue -= 40;
     }
 }
 
@@ -7929,7 +7956,9 @@ void __cdecl Scroll_ListBox_ThumbFunc(int localClientNum, UiContext *dc, scrollI
 
 void __cdecl Scroll_Slider_ThumbFunc(int localClientNum, UiContext *dc, itemDef_s **p)
 {
-    Scroll_Slider_SetThumbPos(dc, p[6]);
+    // p is the scrollInfo_s; p[6] was its item at the x86 offset (24),
+    // on 64-bit it read past the struct and dragging a slider crashed
+    Scroll_Slider_SetThumbPos(dc, reinterpret_cast<scrollInfo_s *>(p)->item);
 }
 
 void __cdecl Scroll_Slider_SetThumbPos(UiContext *dc, itemDef_s *item)
@@ -13307,6 +13336,10 @@ bool UI_NX_IsHiddenAimAssistHighlight(int contextIndex, const itemDef_s *item)
         choice = "options_gamepad_nx_gyroaim";
     else if ( !I_stricmp(item->window.name, "options_gamepad_nx_joyconmouse_hl") )
         choice = "options_gamepad_nx_joyconmouse";
+    else if ( !I_stricmp(item->window.name, "options_game_fov_hl") )
+        choice = "options_game_fov";
+    else if ( !I_stricmp(item->window.name, "options_game_fov_scale_hl") )
+        choice = "options_game_fov_scale";
     else if (const auto *setting = std::find_if(std::begin(nxCamoSettings), std::end(nxCamoSettings), [&](const auto &row) {
                  return !I_stricmp(item->window.name, row.highlight);
              }); setting != std::end(nxCamoSettings))
@@ -13315,8 +13348,6 @@ bool UI_NX_IsHiddenAimAssistHighlight(int contextIndex, const itemDef_s *item)
         choice = "options_graphics_performance";
     else if ( !I_stricmp(item->window.name, "options_graphics_frame_limit_hl") )
         choice = "options_graphics_frame_limit";
-    else if ( !I_stricmp(item->window.name, "options_graphics_fov_scale_hl") )
-        choice = "options_graphics_fov_scale";
     else if ( !I_stricmp(item->window.name, "openblops_host_maxplayers_hl") )
         choice = "openblops_host_maxplayers";
     else
@@ -13756,81 +13787,210 @@ static void UI_NX_PlaceSpeakerConfigText(menuDef_t *menu)
     }
 }
 
-static void UI_NX_AddFovScaleOption(menuDef_t *menu)
+static bool UI_NX_IsAcVisualItem(const itemDef_s *item)
 {
-    if (I_stricmp(menu->window.name, "options_graphics") || UI_NX_FindItemByDvar(menu, "cg_fovScale"))
+    if (!item || !item->window.name)
+        return false;
+    if (!I_stricmp(item->window.name, "ac_visual_row"))
+        return true;
+    for (const auto &s : nxCamoSettings)
+    {
+        if (!I_stricmp(item->window.name, s.dvar) || !I_stricmp(item->window.name, s.highlight))
+            return true;
+    }
+    return false;
+}
+
+static void UI_NX_MoveFovOptionsToGame(UiContext *dc, menuDef_t *menu)
+{
+    if (!dc || !menu || !menu->window.name)
         return;
-    itemDef_s *source = UI_NX_FindItemByDvar(menu, "cg_fov_default");
+    const bool isGraphics = !I_stricmp(menu->window.name, "options_graphics");
+    const bool isGame = !I_stricmp(menu->window.name, "options_game");
+    if (!isGraphics && !isGame)
+        return;
+
+    menuDef_t *graphics = isGraphics ? menu : Menus_FindByName(dc, "options_graphics");
+    menuDef_t *game = isGame ? menu : Menus_FindByName(dc, "options_game");
+    if (!graphics || !game)
+        return;
+
+    itemDef_s *source = UI_NX_FindItemByDvar(graphics, "cg_fov_default");
     auto *originalEdit = source && source->type == 8 ? Item_GetEditFieldDef(source) : nullptr;
     if (!originalEdit)
         return;
-    originalEdit->minVal = 55.0f;
-    originalEdit->maxVal = 130.0f;
-    originalEdit->range = originalEdit->maxVal - originalEdit->minVal;
 
-    // The stock FOV row is four label/background layers followed by its slider.
-    const int slider = static_cast<int>(std::find(menu->items, menu->items + menu->itemCount, source) - menu->items);
-    if (slider < 4)
+    constexpr int kRowItems = 5;
+    const int slider = static_cast<int>(std::find(graphics->items, graphics->items + graphics->itemCount, source) - graphics->items);
+    if (slider < kRowItems - 1 || slider >= graphics->itemCount)
         return;
-    const rectDef_s &row = source->window.rectClient;
-    for (int i = slider - 4; i < slider; ++i)
+    const rectDef_s &srcRow = source->window.rectClient;
+    for (int i = slider - (kRowItems - 1); i < slider; ++i)
     {
-        const itemDef_s *layer = menu->items[i];
+        const itemDef_s *layer = graphics->items[i];
         const rectDef_s &bounds = layer->window.rectClient;
-        if (layer->type > 1 || bounds.x != row.x || bounds.y != row.y
-            || bounds.horzAlign != row.horzAlign || bounds.vertAlign != row.vertAlign)
+        if (layer->type > 1 || bounds.x != srcRow.x || bounds.y != srcRow.y
+            || bounds.horzAlign != srcRow.horzAlign || bounds.vertAlign != srcRow.vertAlign)
             return;
     }
 
-    itemDef_s *added[5] = {};
-    for (int i = 0; i < 5; ++i)
+    if (!UI_NX_FindItemByDvar(game, "cg_fov_default"))
     {
-        const itemDef_s *entry = menu->items[slider - 4 + i];
-        const bool control = entry == source;
-        const bool highlight = !control && entry->visibleExp.numRpn != source->visibleExp.numRpn;
-        const char *name = control ? "options_graphics_fov_scale"
-            : highlight ? "options_graphics_fov_scale_hl" : "options_graphics_fov_scale_row";
-        itemDef_s *copy = UI_NX_CloneItem(menu, entry, name, row.h + 2.0f, control);
-        if (!copy)
+        itemDef_s *hud = UI_NX_FindItemByDvar(game, "hud_enable");
+        if (!hud || hud->type != 10)
             return;
-        copy->visibleExp = {};
-        copy->showBits = 0;
-        copy->hideBits = ~0ULL;
-        copy->dvarFlags = 0;
-        copy->dvarTest = nullptr;
-        copy->enableDvar = nullptr;
-        if (Item_IsTextDefType(copy) && copy->typeData.textDef)
+        const int hudLast = static_cast<int>(std::find(game->items, game->items + game->itemCount, hud) - game->items);
+        if (hudLast >= game->itemCount)
+            return;
+
+        const GenericEventHandler *hudLeave = nullptr;
+        for (const GenericEventHandler *h = hud->onEvent; h; h = h->next)
         {
-            copy->typeData.textDef->textExpData = nullptr;
-            copy->typeData.textDef->text = control ? nullptr : "FOV Scale";
+            if (h->name && !I_stricmp(h->name, "leavefocus"))
+            {
+                hudLeave = h;
+                break;
+            }
         }
-        added[i] = copy;
+
+        const rectDef_s &hudRow = hud->window.rectClient;
+        const float dx = hudRow.x - srcRow.x;
+        const float rowStep = hudRow.h + 2.0f;
+
+        struct SliderSpec
+        {
+            const char *controlName;
+            const char *highlightName;
+            const char *rowName;
+            const char *labelText;
+            const char *dvar;
+            float       minVal;
+            float       maxVal;
+            float       defVal;
+            float       rowOffset;
+        };
+        static constexpr SliderSpec kSliders[2] = {
+            {"options_game_fov",       "options_game_fov_hl",       "options_game_fov_row",
+             nullptr,     "cg_fov_default", 55.0f, 130.0f, 65.0f, 1.0f},
+            {"options_game_fov_scale", "options_game_fov_scale_hl", "options_game_fov_scale_row",
+             "FOV Scale", "cg_fovScale",     0.8f,   2.0f,  1.0f, 2.0f},
+        };
+
+        itemDef_s *added[2 * kRowItems] = {};
+        int outIdx = 0;
+        for (const auto &spec : kSliders)
+        {
+            const float dy = (hudRow.y + spec.rowOffset * rowStep) - srcRow.y;
+            for (int i = 0; i < kRowItems; ++i)
+            {
+                const itemDef_s *entry = graphics->items[slider - (kRowItems - 1) + i];
+                const bool control = entry == source;
+                const bool highlight = !control && entry->visibleExp.numRpn != source->visibleExp.numRpn;
+                const char *name = control ? spec.controlName
+                    : highlight ? spec.highlightName : spec.rowName;
+                itemDef_s *copy = UI_NX_CloneItem(game, entry, name, dy, control);
+                if (!copy)
+                    return;
+
+                if (dx != 0.0f)
+                {
+                    copy->window.rect.x += dx;
+                    copy->window.rectClient.x += dx;
+                    if (Item_IsTextDefType(copy) && copy->typeData.textDef)
+                        copy->typeData.textDef->textRect[0].x += dx;
+                }
+                copy->window.rect.horzAlign = hudRow.horzAlign;
+                copy->window.rect.vertAlign = hudRow.vertAlign;
+                copy->window.rectClient.horzAlign = hudRow.horzAlign;
+                copy->window.rectClient.vertAlign = hudRow.vertAlign;
+
+                copy->visibleExp = {};
+                copy->showBits = 0;
+                copy->hideBits = ~0ULL;
+                copy->dvarFlags = 0;
+                copy->dvarTest = nullptr;
+                copy->enableDvar = nullptr;
+
+                if (Item_IsTextDefType(copy) && copy->typeData.textDef)
+                {
+                    copy->typeData.textDef->textExpData = nullptr;
+                    if (control)
+                        copy->typeData.textDef->text = nullptr;
+                    else if (spec.labelText)
+                        copy->typeData.textDef->text = spec.labelText;
+                    else
+                        copy->typeData.textDef->text = (entry->typeData.textDef && entry->typeData.textDef->text)
+                            ? entry->typeData.textDef->text : "@PLATFORM_FOV_CAPS";
+                }
+
+                if (control)
+                {
+                    auto *focus = static_cast<focusItemDef_s *>(UI_NX_MenuAlloc(game, sizeof(focusItemDef_s)));
+                    auto *edit = static_cast<editFieldDef_s *>(UI_NX_MenuAlloc(game, sizeof(editFieldDef_s)));
+                    if (!focus || !edit)
+                        return;
+                    *edit = *originalEdit;
+                    edit->minVal = spec.minVal;
+                    edit->maxVal = spec.maxVal;
+                    edit->defVal = spec.defVal;
+                    edit->range = edit->maxVal - edit->minVal;
+                    focus->focusTypeData.editField = edit;
+                    copy->typeData.textDef->textTypeData.focusItemDef = focus;
+                    copy->dvar = spec.dvar;
+
+                    if (hudLeave)
+                    {
+                        auto *leave = static_cast<GenericEventHandler *>(
+                            UI_NX_MenuAlloc(game, sizeof(GenericEventHandler)));
+                        if (leave)
+                        {
+                            *leave = *hudLeave;
+                            leave->next = nullptr;
+                            copy->onEvent = leave;
+                        }
+                    }
+                }
+                added[outIdx++] = copy;
+            }
+        }
+
+        const int newGameCount = game->itemCount + outIdx;
+        auto **gameItems = static_cast<itemDef_s **>(UI_NX_MenuAlloc(game, newGameCount * sizeof(itemDef_s *)));
+        if (!gameItems)
+            return;
+
+        if (UI_NX_FindItemByDvar(game, nxCamoSettings[0].dvar))
+        {
+            for (int i = 0; i < game->itemCount; ++i)
+                if (UI_NX_IsAcVisualItem(game->items[i]))
+                    UI_NX_MoveItem(game->items[i], 2.0f * rowStep);
+        }
+
+        std::copy_n(game->items, hudLast + 1, gameItems);
+        std::copy_n(added, outIdx, gameItems + hudLast + 1);
+        std::copy(game->items + hudLast + 1, game->items + game->itemCount, gameItems + hudLast + 1 + outIdx);
+        game->items = gameItems;
+        game->itemCount = newGameCount;
     }
-    auto *focus = static_cast<focusItemDef_s *>(UI_NX_MenuAlloc(menu, sizeof(focusItemDef_s)));
-    auto *edit = static_cast<editFieldDef_s *>(UI_NX_MenuAlloc(menu, sizeof(editFieldDef_s)));
-    const int count = menu->itemCount + static_cast<int>(ARRAY_COUNT(added));
-    itemDef_s **items = static_cast<itemDef_s **>(UI_NX_MenuAlloc(menu, count * sizeof(*items)));
-    if (!focus || !edit || !items)
-        return;
-    *edit = *originalEdit;
-    edit->minVal = 0.8f;
-    edit->maxVal = 2.0f;
-    edit->defVal = 1.0f;
-    edit->range = edit->maxVal - edit->minVal;
-    focus->focusTypeData.editField = edit;
-    itemDef_s *control = added[ARRAY_COUNT(added) - 1];
-    control->typeData.textDef->textTypeData.focusItemDef = focus;
-    control->dvar = "cg_fovScale";
-    std::copy_n(menu->items, slider + 1, items);
-    std::copy_n(added, ARRAY_COUNT(added), items + slider + 1);
-    std::copy(menu->items + slider + 1, menu->items + menu->itemCount, items + slider + 1 + ARRAY_COUNT(added));
-    menu->items = items;
-    menu->itemCount = count;
+
+    if (UI_NX_FindItemByDvar(game, "cg_fov_default"))
+    {
+        const int firstRemove = slider - (kRowItems - 1);
+        const int reducedCount = graphics->itemCount - kRowItems;
+        auto **reduced = static_cast<itemDef_s **>(UI_NX_MenuAlloc(graphics, reducedCount * sizeof(itemDef_s *)));
+        if (!reduced)
+            return;
+        std::copy_n(graphics->items, firstRemove, reduced);
+        std::copy(graphics->items + slider + 1, graphics->items + graphics->itemCount, reduced + firstRemove);
+        graphics->items = reduced;
+        graphics->itemCount = reducedCount;
+    }
 }
 
 static void UI_NX_AddCamoOptions(menuDef_t *menu)
 {
     if (I_stricmp(menu->window.name, "options_game") || !NX_HasCamoSettings()
+        || !NX_ModInterop_IsAnimatedCamosAllowed()
         || UI_NX_FindItemByDvar(menu, nxCamoSettings[0].dvar))
         return;
 
@@ -13852,6 +14012,18 @@ static void UI_NX_AddCamoOptions(menuDef_t *menu)
             return;
     }
 
+    int insertAfter = last;
+    float baseRowOffset = 1.0f;
+    if (itemDef_s *fovScale = UI_NX_FindItemByDvar(menu, "cg_fovScale"))
+    {
+        const int idx = static_cast<int>(std::find(menu->items, menu->items + menu->itemCount, fovScale) - menu->items);
+        if (idx < menu->itemCount)
+        {
+            insertAfter = idx;
+            baseRowOffset = 3.0f;
+        }
+    }
+
     static multiDef_s values = [] {
         multiDef_s choices{};
         choices.dvarList[0] = "Off";
@@ -13864,7 +14036,7 @@ static void UI_NX_AddCamoOptions(menuDef_t *menu)
     int count = 0;
     for (const auto &setting : nxCamoSettings)
     {
-        const float dy = (count / rowItems + 1) * (row.h + 2.0f);
+        const float dy = (baseRowOffset + (count / rowItems)) * (row.h + 2.0f);
         for (int i = last - rowItems + 1; i <= last; ++i)
         {
             const itemDef_s *src = menu->items[i];
@@ -13902,9 +14074,9 @@ static void UI_NX_AddCamoOptions(menuDef_t *menu)
     auto **items = static_cast<itemDef_s **>(UI_NX_MenuAlloc(menu, newCount * sizeof(*menu->items)));
     if (!items)
         return;
-    std::copy_n(menu->items, last + 1, items);
-    std::copy_n(added, count, items + last + 1);
-    std::copy(menu->items + last + 1, menu->items + menu->itemCount, items + last + 1 + count);
+    std::copy_n(menu->items, insertAfter + 1, items);
+    std::copy_n(added, count, items + insertAfter + 1);
+    std::copy(menu->items + insertAfter + 1, menu->items + menu->itemCount, items + insertAfter + 1 + count);
     menu->items = items;
     menu->itemCount = newCount;
 }
@@ -13928,7 +14100,7 @@ static void UI_NX_PrepareSettingsMenu(UiContext *dc, menuDef_t *menu)
     }
     UI_NX_AddFrameRateOption(menu);
     UI_NX_RemoveDisplayOptions(menu);
-    UI_NX_AddFovScaleOption(menu);
+    UI_NX_MoveFovOptionsToGame(dc, menu);
     UI_NX_AddCamoOptions(menu);
     UI_NX_AddControlsCategory(menu);
     UI_NX_PlaceSpeakerConfigText(menu);

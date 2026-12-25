@@ -5,6 +5,7 @@
 #include "live_storage.h"
 #include <client_mp/cl_main_mp.h>
 #include <qcommon/common.h>
+#include <qcommon/cmd.h>
 #include <qcommon/net_chan_mp.h>
 #include <server_mp/sv_main_mp.h>
 #include <universal/q_shared.h>
@@ -18,6 +19,9 @@
 namespace
 {
 customclasses::Sender sending[MAX_LOCAL_CLIENTS];
+// A host that turned our classes down: we join it again without offering them.
+bool skipClasses = false;
+netadr_t skipClassesHost;
 struct RemoteClasses
 {
     bool required = false, ready = false;
@@ -63,6 +67,11 @@ void CL_CustomClassSyncBegin(int localClientNum)
     Com_Printf(14, "Synchronizing custom-class loadouts with the connected host\n");
 }
 
+bool CL_CustomClassSyncOffer(netadr_t server)
+{
+    return !skipClasses || !NET_CompareAdr(server, skipClassesHost);
+}
+
 bool CL_CustomClassSyncPump(int localClientNum)
 {
     if (CL_GetLocalClientConnectionState(localClientNum) != CA_SENDINGSTATS
@@ -84,7 +93,18 @@ bool CL_CustomClassSyncAck(int localClientNum, netadr_t from, msg_t *msg)
     if (CL_GetLocalClientConnectionState(localClientNum) != CA_SENDINGSTATS
         || !NET_CompareAdr(from, connection->serverAddress) || !customclasses::Same(sender.header, h)) return true;
     if (h.index == customclasses::Rejected)
-        Com_Error(ERR_DROP, "The host rejected the custom classes (schema or transfer mismatch)");
+    {
+        // A host whose stats layout differs (other game files, a mod, another
+        // build) cannot take our classes. An OpenBLOPS host keeps waiting for them
+        // and never sends the map, so join again without offering them: the host
+        // then gives this player the default classes.
+        Com_Printf(14, "^3The host could not take your custom classes (stats layout mismatch): reconnecting with the default classes\n");
+        skipClasses = true;
+        skipClassesHost = connection->serverAddress;
+        sender.data.clear();
+        Cbuf_AddText(localClientNum, "reconnect\n");
+        return true;
+    }
     if (sender.Acknowledge(h))
     {
         connection->lastPacketTime = cls.realtime;
@@ -145,6 +165,11 @@ bool SV_CustomClassSyncPacket(netadr_t from, msg_t *msg)
             h.index = customclasses::Rejected;
             auto ack = customclasses::Encode(true, h);
             NET_OutOfBandData(NS_SERVER, from, ack.data(), int(ack.size()));
+            // Let this player in with the default classes instead of holding the
+            // gamestate forever: a client that stays connected after the rejection
+            // (older Android builds) otherwise waits on a black screen.
+            classes.required = false;
+            Com_Printf(15, "Custom classes from client %u do not match this host's stats layout: default classes\n", slot);
             return true;
         }
         auto &receiver = classes.receiver;
@@ -169,6 +194,8 @@ bool SV_CustomClassSyncPacket(netadr_t from, msg_t *msg)
             }
         }
         client.lastPacketTime = svs.time;
+        if (receiver.failed)
+            classes.required = false;   // a failed transfer falls back to the default classes too
         auto ack = customclasses::Encode(true, receiver.Ack());
         NET_OutOfBandData(NS_SERVER, from, ack.data(), int(ack.size()));
         return true;

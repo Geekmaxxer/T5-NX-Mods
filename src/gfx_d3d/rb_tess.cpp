@@ -267,7 +267,7 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
                 }
                 else
                 {
-                    args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)runStartPtr, args.triCount);
+                    args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)runStartPtr, args.triCount);
                 }
                 R_DrawIndexedPrimitive(&context.state->prim, &args);
             }
@@ -288,7 +288,7 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
                     if (packedTris && packedTris + tris > maxChunkTris)
                     {
                         args.triCount = packedTris;
-                        args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)s_compactCodeIndices, packedTris);
+                        args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)s_compactCodeIndices, packedTris);
                         R_DrawIndexedPrimitive(&context.state->prim, &args);
                         packedTris = 0;
                     }
@@ -305,7 +305,7 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
                         }
                         else
                         {
-                            args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)srcIdx, tris);
+                            args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)srcIdx, tris);
                         }
                         R_DrawIndexedPrimitive(&context.state->prim, &args);
                     }
@@ -318,7 +318,7 @@ unsigned int __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, Gfx
                 if (packedTris)
                 {
                     args.triCount = packedTris;
-                    args.baseIndex = R_SetIndexData(&context.state->prim, (const unsigned __int8 *)s_compactCodeIndices, packedTris);
+                    args.baseIndex = R_SetIndexData(&context.state->prim, (unsigned __int8 *)s_compactCodeIndices, packedTris);
                     R_DrawIndexedPrimitive(&context.state->prim, &args);
                 }
             }

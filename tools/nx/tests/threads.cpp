@@ -86,7 +86,8 @@ int main(int argc, char** argv) {
 
     NX_DxvkSetThreadName("dxvk-cs");
     assert(currentMask == 7 && currentPriority == 0x2b);
-    assert(currentCore == (failCoreInfo ? -1 : 1));
+    // Switch 1 keeps core 1 for the engine backend, so dxvk-cs starts on core 2.
+    assert(currentCore == (failCoreInfo ? -1 : 2));
     assert(affinityCalls == (failCoreInfo ? 0u : 2u));
 
     currentMask = 7;
@@ -103,12 +104,17 @@ int main(int argc, char** argv) {
         currentMask = 7;
         currentCore = -1;
         NX_DxvkSetThreadName(name);
-        const bool cs = !std::strcmp(name, "dxvk-cs");
-        if (cs && !failCoreInfo) ++calls;
-        assert(currentMask == 7 && currentCore == (cs && !failCoreInfo ? 1 : -1) && affinityCalls == calls);
-        const s32 expected = cs ? 0x2b : std::strstr(name, "shader") || std::strstr(name, "compiler")
-            || std::strstr(name, "dyasync") ? 0x2e
-            : std::strstr(name, "writer") || std::strstr(name, "cache") ? 0x3b : 0x2c;
+        // The command, submit and queue threads and the shader compilers share
+        // core 2 (core 1 is the engine backend); writers stay where they are.
+        const bool hotPipe = !std::strcmp(name, "dxvk-cs") || !std::strcmp(name, "dxvk-submit")
+            || !std::strcmp(name, "dxvk-queue");
+        const bool compiler = std::strstr(name, "shader") || std::strstr(name, "compiler")
+            || std::strstr(name, "dyasync");
+        const bool moved = (hotPipe || compiler) && !failCoreInfo;
+        if (moved) ++calls;
+        assert(currentMask == 7 && currentCore == (moved ? 2 : -1) && affinityCalls == calls);
+        const s32 expected = std::strstr(name, "writer") || std::strstr(name, "cache") ? 0x3b
+            : compiler ? 0x2e : hotPipe ? 0x2b : 0x2c;
         assert(currentPriority == expected);
     }
     assert(infoCalls == 2);

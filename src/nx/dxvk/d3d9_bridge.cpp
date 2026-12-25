@@ -167,7 +167,7 @@ void onPresent(HRESULT result, uint64_t start) {
     presentTicks += now-start;
     totalDraws += drawCalls; drawCalls=0;
     ++windowFrames;
-    if (++frames % 600 == 0 || (FAILED(result) && failedReports++ < 8)) {
+    if (++frames == 120 || frames % 600 == 0 || (FAILED(result) && failedReports++ < 8)) {
         const double tickMs=1000.0/armGetSystemTickFreq();
         std::printf("[nx-dxvk] present %llu: interval %.2f ms, present CPU %.2f ms, draws %.1f, hr=%08x, loading=%d\n",
             (unsigned long long)frames, (now-last)*tickMs/windowFrames, presentTicks*tickMs/windowFrames,
@@ -267,7 +267,7 @@ extern "C" void NX_DxvkConfigure(const char* executable) {
     if (stat(configPath, &configStat) != 0) {
         setenv("DXVK_CONFIG", "dxvk.numCompilerThreads=2;d3d9.maxFrameLatency=2"
             ";dxvk.numShaderCompilerThreads=1;dxvk.shaderCompilationMethod=async;d3d9.deviceLocalConstantBuffers=False"
-            ";d3d9.floatEmulation=False;d3d9.strictPow=False"
+            ";d3d9.floatEmulation=False;d3d9.strictPow=False;d3d9.evictManagedOnUnlock=True"
             , 0);
     } else if (configStat.st_size > 0 && configStat.st_size <= 512) {
         if (FILE *fp = std::fopen(configPath, "rb")) {
@@ -280,8 +280,11 @@ extern "C" void NX_DxvkConfigure(const char* executable) {
                 && !std::strstr(buf, "# user")) {
                 setenv("DXVK_CONFIG", "dxvk.numCompilerThreads=2;d3d9.maxFrameLatency=2"
                     ";dxvk.numShaderCompilerThreads=1;dxvk.shaderCompilationMethod=async;d3d9.deviceLocalConstantBuffers=False"
-                    ";d3d9.floatEmulation=False;d3d9.strictPow=False"
+                    ";d3d9.floatEmulation=False;d3d9.strictPow=False;d3d9.evictManagedOnUnlock=True"
                     , 0);
+            } else if (!std::strstr(buf, "d3d9.evictManagedOnUnlock")
+                && !std::strstr(buf, "# user")) {
+                setenv("DXVK_CONFIG", "d3d9.evictManagedOnUnlock=True", 0);
             }
         }
     }

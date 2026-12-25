@@ -31,10 +31,7 @@ Glasses *__cdecl GetGlasses_FastFile()
 
 Glasses *__cdecl GetGlasses()
 {
-    bool v1; // [esp+4h] [ebp-8h]
-
-    v1 = fs_gameDirVar && *(_BYTE *)fs_gameDirVar->current.string;
-    if ( v1 || !useFastFile->current.enabled )
+    if ( !useFastFile->current.enabled )
         // x86: cast a un puntatore a funzione con ritorno int. Su LP64
         // troncherebbe il puntatore a 32 bit. Gli argomenti in eccesso
         // erano gia' ignorati dal callee.

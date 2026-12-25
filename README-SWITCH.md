@@ -97,8 +97,9 @@ the wrong way on your controller, flip it with `+set nx_gyroInvertYaw 1` or
 Use devkitPro under its MSYS2 shell with devkitA64 and libnx for Switch or
 the Ounce toolchain for Switch 2. Run
 `python3 tools/nx/prepare-dxvk.py --console <switch|switch2> --mesa-zip <sdk.zip> --dxvk-source <dxvk-checkout>`
-with the target's Mesa 26.3.1 SDK ZIP and a clean DXVK checkout at `b1a1c99`
-with its submodules initialized. Then run `python3 tools/nx/prepare-sarek.py`.
+with the target's pinned Mesa 26.3.1 SDK ZIP and DXVK COM header checkout, then
+run `python3 tools/nx/prepare-sarek.py` to prepare DXVK Sarek 1.14.1 in
+`build-nx/deps/`.
 
 | Console | Builds SP and MP | Output |
 | --- | --- | --- |
@@ -114,9 +115,10 @@ to combine compatible source checkouts before building.
 ### Fastfile conversion
 
 The web installer runs [ffconv](tools/ffconv) as WebAssembly to convert x86
-PC fastfiles to the port's 64-bit KBZ format. The camo layout ZIPs already
-contain converted patches. For shell conversion, build the converter with
-`tools/ffconv/build.sh` before running this command from a UCRT64 shell.
+PC fastfiles (and Zombies mods) to the port's 64-bit KBZ format. The camo
+layout ZIPs already contain converted patches. For shell conversion, build the
+converter with `tools/ffconv/build.sh` before running this command from a UCRT64
+shell.
 
 ```sh
 ALL=1 GAME=/path/to/black-ops sh tools/nx/convert-zones.sh

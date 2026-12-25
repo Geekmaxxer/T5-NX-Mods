@@ -2,7 +2,7 @@
 
 OpenBLOPS-NX is a source reconstruction of **Black Ops** for Windows PC and Nintendo Switch. Campaign, Multiplayer, and Zombies are playable, including the base-game and DLC Zombies maps.
 
-The port was made primarily by [HDErick](https://github.com/HDErick) and [NaGaa95](https://github.com/NaGaa95/).
+The port was made primarily by [HDErick](https://github.com/HDErick) and [NaGaa95](https://github.com/NaGaa95/), then later improved by Voyd, [Bap](https://github.com/Geekmaxxer) and [Joolace](https://github.com/Joolace).
 
 - **Campaign** uses the single-player build and supports saving and resuming at checkpoints.
 - **Multiplayer** uses a separate build. Direct-connect builds include a community server browser, public and password-protected hosting, and offline matches with bots.
@@ -36,9 +36,9 @@ This fork brings Animated Camos to Nintendo Switch and Switch 2 through changes 
 ### Switch port changes
 
 - The updated converter handles mod fastfile asset references, menus, and external textures. The engine loads the converted per-map patches and selects stock or animated variants for the five texture switches.
-- Native FOV and FOV Scale sliders adjust the camera and preserve the selected FOV through scripted transitions.
-- The port restores water rendering, animates trap switch housings as well as levers, and raises the Zombies FX capacity for Call of the Dead.
-- Both console builds use DXVK Sarek 1.14.1 and the Mesa Switch 26.3.1 SDK for their target.
+- Native Field of View (55–130) and FOV Scale (0.8–2.0) sliders live in **Options > Game** alongside the five Animated Camos texture toggles (removing the original stock FOV entry from **Options > Graphics**) and preserve the selected FOV through scripted transitions.
+- Automatic **Mod Launcher (`MODS`) coexistence** on OpenBLOPS-NX 1.2.0: whenever a Zombies mod or custom map modifies textures, materials, weapons, or any of the 10 stock maps, Animated Camos automatically disables itself (falling back to stock patches and excluding `iw_animatedcamos.iwd`) and re-enables cleanly when switching back to Unmodded Black Ops.
+- The port restores water rendering, animates trap switch housings as well as levers, and uses OpenBLOPS-NX 1.2.0's expanded FX pool, Dead Ops Arcade support, and Mesa 26.3.1 / DXVK Sarek 1.14.1 renderer.
 
 ## Source and setup
 

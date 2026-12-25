@@ -24,6 +24,7 @@
 #include <cgame/cg_compass.h>
 #include <bgame/bg_misc.h>
 #include <ui_mp/ui_main_mp.h>
+#include <ui/ui_main.h>
 #include <qcommon/threads.h>
 #include <win32/win_main.h>
 #include <sound/snd_public_async.h>
@@ -892,6 +893,10 @@ LABEL_31:
             }
             if ( !refreshedUI && Key_IsCatcherActive(localClientNum, 16) )
                 UI_Refresh(localClientNum);
+#ifdef KISAK_SP
+            if ( (int)UI_GetActiveMenu(localClientNum) == UISP_PREGAME || UI_Sp_IsCinematicTransitionPending(localClientNum) )
+                UI_DrawActiveModWatermark(localClientNum, 1.0f);
+#endif
             if ( net_showprofile->current.integer )
                 Net_DisplayProfile(localClientNum);
             R_UI3D_SetupBackendData(&frontEndDataOut->rbUI3D);

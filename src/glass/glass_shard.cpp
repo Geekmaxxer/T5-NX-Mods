@@ -1133,7 +1133,7 @@ char __thiscall GlassShard::Outline::CloseOutline()
             --this->numVerts;
             dir = this->verts[v1].edge.dir;
             v5 = &this->verts[v1];
-            v6 = &this->verts[((signed int)-abs(v1 - (this->numVerts - 1)) >> 31) & (v1 + 1)];
+            v6 = &this->verts[(unsigned int)(v1 + 1) >= (unsigned int)this->numVerts ? 0 : v1 + 1]; // next vertex, wrapping
             *dir = v6->edge.origin[0] - v5->edge.origin[0];
             dir[1] = v6->edge.origin[1] - v5->edge.origin[1];
             v3 = Vec2Normalize(dir);
@@ -1145,7 +1145,10 @@ char __thiscall GlassShard::Outline::CloseOutline()
     this->area = 0.0f;
     for ( i = 0; i < this->numVerts; ++i )
     {
-        v11 = ((signed int)-fabs(i - (this->numVerts - 1)) >> 31) & (i + 1);
+        // next vertex, wrapping. The decompiled (int)-fabs(unsigned) is undefined for most values:
+        // built with clang it gave vertex 0, so the area of every shard made by a split came out 0
+        // (pieces that never fell) and the crack walks never ended (Summit froze)
+        v11 = (unsigned int)(i + 1) >= (unsigned int)this->numVerts ? 0 : i + 1;
         this->length = this->length + this->verts[i].edge.len;
         this->area = (float)((float)((float)(this->verts[i].edge.origin[0] * this->verts[v11].edge.origin[1])
                                                              - (float)(this->verts[i].edge.origin[1] * this->verts[v11].edge.origin[0]))
@@ -3540,8 +3543,17 @@ int GlassShard::Split(
             this->outline.verts[startEdge].edge.dir,
             this->outline.verts[startEdge].edge.len * startEdgeParam)->isOriginalEdge = 0;
         otherOutline.Add(newOutline.verts[1].edge.origin);
+        // every pass adds a vertex to the 64-vertex temp outlines; a crack that keeps finding far
+        // edges never met its end condition and the job worker spun forever (Summit froze when glass broke)
+        int crackSteps = 0;
         while ( 1 )
         {
+            if ( ++crackSteps > 56 || !(newEdgeDist == newEdgeDist) )
+            {
+                ++GlassShard::splitFailCount[1];
+                *timer.counter += tlPcGetTick().QuadPart - timer.start;
+                return 0;
+            }
             v35 = flrand(minEdgeLength, maxEdgeLength);
             if ( (float)(minEdgeLength * 0.5) > (float)(newEdgeDist - v35) )
                 break;
@@ -3587,20 +3599,37 @@ int GlassShard::Split(
         newOutline.Add(newDir, newEdgeDist)->isOriginalEdge = isOriginalEdge;
         v13 = this->outline.verts[newEdgeIdx].isOriginalEdge;
         otherOutline.Add(newOutline.verts[newOutline.numVerts - 1].edge.origin)->isOriginalEdge = v13;
-        for ( edgeIndex = ((signed int)-abs(newEdgeIdx - (this->outline.numVerts - 1)) >> 31) & (newEdgeIdx + 1);
-                    edgeIndex != startEdge;
-                    edgeIndex = ((signed int)-fabs(edgeIndex - (this->outline.numVerts - 1)) >> 31) & (edgeIndex + 1) )
+        // the decompiled wrap went through (int)-fabs(unsigned), undefined for most values;
+        // the plain "next edge, wrapping to 0", with a guard if startEdge is never met
+        if ( startEdge >= this->outline.numVerts || (unsigned int)newEdgeIdx >= this->outline.numVerts )
         {
+            *timer.counter += tlPcGetTick().QuadPart - timer.start;
+            return 0;
+        }
+        unsigned int edgeSteps = 0;
+        for ( edgeIndex = (unsigned int)newEdgeIdx + 1 >= this->outline.numVerts ? 0 : (unsigned int)newEdgeIdx + 1;
+                    edgeIndex != startEdge;
+                    edgeIndex = edgeIndex + 1 >= this->outline.numVerts ? 0 : edgeIndex + 1 )
+        {
+            if ( ++edgeSteps > this->outline.numVerts )
+            {
+                *timer.counter += tlPcGetTick().QuadPart - timer.start;
+                return 0;
+            }
             v12 = this->outline.verts[edgeIndex].isOriginalEdge;
             newOutline.Add(this->outline.verts[edgeIndex].edge.origin)->isOriginalEdge = v12;
         }
         if ( !newOutline.CloseOutline() )
             goto LABEL_36;
+        edgeSteps = 0;
         for ( edgeIndex = newEdgeIdx; edgeIndex != startEdge; edgeIndex = nextEdgeIndex )
         {
-            nextEdgeIndex = this->outline.numVerts
-                                        - 1
-                                        + (((signed int)-fabs(edgeIndex) >> 31) & (edgeIndex - this->outline.numVerts));
+            if ( ++edgeSteps > this->outline.numVerts )
+            {
+                *timer.counter += tlPcGetTick().QuadPart - timer.start;
+                return 0;
+            }
+            nextEdgeIndex = edgeIndex ? edgeIndex - 1 : this->outline.numVerts - 1;
             v11 = this->outline.verts[nextEdgeIndex].isOriginalEdge;
             otherOutline.Add(this->outline.verts[edgeIndex].edge.origin)->isOriginalEdge = v11;
         }
@@ -4143,7 +4172,7 @@ bool __thiscall GlassShard::IsOnBottomEdge()
     }
     if ( edgeIdx == -1 )
         return 0;
-    edgeIdx2 = ((signed int)-fabs(edgeIdx - (this->outline.numVerts - 1)) >> 31) & (edgeIdx + 1);
+    edgeIdx2 = edgeIdx + 1 >= (int)this->outline.numVerts ? 0 : edgeIdx + 1; // next edge, wrapping
     minEdge = FLT_MAX;
     minOthers = FLT_MAX;
     for ( j = 0; j < this->outline.numVerts; ++j )

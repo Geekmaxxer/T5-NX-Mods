@@ -178,9 +178,11 @@ bool BG_HasCollectible(int index);
 void BG_SetCollectible(int index);
 #endif
 #ifdef KISAK_SP
-#define BG_ITEM_WEAPON_STRIDE 128
+#define BG_ITEM_WEAPON_STRIDE 512
+#define BG_ITEMLIST_SIZE (BG_ITEM_WEAPON_STRIDE * 16)
 #else
 #define BG_ITEM_WEAPON_STRIDE 2048
+#define BG_ITEMLIST_SIZE 2048
 #endif
 
 char *__cdecl BG_GetEntityTypeName(int eType);

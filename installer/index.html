@@ -28,6 +28,14 @@
         <input id="source-files" class="visually-hidden" type="file" webkitdirectory multiple>
       </div>
       <div class="step">
+        <div><h2>Mod folder <span class="optional">(optional)</span></h2><p id="mod-label">A mod or custom map folder containing mod.ff. On its own, it is added to an existing install.</p></div>
+        <div class="buttons">
+          <button id="mod-clear" type="button" hidden>Remove</button>
+          <button id="mod" type="button">Choose mod folder</button>
+        </div>
+        <input id="mod-files" class="visually-hidden" type="file" webkitdirectory multiple>
+      </div>
+      <div class="step">
         <div><h2>Install location</h2><p id="destination-label">Choose your SD card or a staging folder (not needed for Save as ZIP).</p></div>
         <button id="destination" type="button">Choose destination</button>
       </div>

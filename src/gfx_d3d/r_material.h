@@ -427,7 +427,7 @@ struct MaterialMemory // sizeof=0x8
 struct MaterialList
 {
         unsigned int count;
-        MaterialMemory sorted[4096];
+        MaterialMemory sorted[8192];
 };
 
 struct PerMapMaterialTable // sizeof=0x8
@@ -474,6 +474,7 @@ void __cdecl Material_ReleasePassResources(MaterialPass *pass);
 void __cdecl Material_FreeAllTechniqueSets();
 void __cdecl Material_DirtySort();
 Material *__cdecl Material_Duplicate(Material *mtlCopy, char *name);
+Material *Material_RegisterModIwi(const char *imageName, const char *templateMtlName);
 void __cdecl Material_Add(Material *material, unsigned __int16 hashIndex);
 bool __cdecl Material_IsDefault(const Material *material);
 void __cdecl Material_GetHashIndex(const char *name, unsigned __int16 *hashIndex, bool *exists);

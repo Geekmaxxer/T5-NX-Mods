@@ -1494,7 +1494,12 @@ PhysObjUserData *__cdecl Phys_ObjCreateAxis(
     nanassertvec3(position);
     nanassertvec3(velocity);
     iassert(physInited);
-    iassert(physPreset);
+    if ( !physPreset || physPreset == (const PhysPreset *)(intptr_t)-1 )
+    {
+        Com_PrintWarning(20, "Phys_ObjCreateAxis: invalid physPreset (%p), ignoring object\n", physPreset);
+        destroy_gjk_geom(gjk_geom_list);
+        return NULL;
+    }
 
     AxisCopy(axis, state.rotation);
 

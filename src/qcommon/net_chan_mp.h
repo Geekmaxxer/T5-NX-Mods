@@ -89,9 +89,15 @@ struct loopmsg_t // sizeof=0x4F8
     int port;
 };
 
-struct loopback_t // sizeof=0x4F88
+// 128 packets instead of 16. After a checkpoint restore the server sends a full
+// snapshot; in a busy scene (Payback's helicopter section) it is split into more
+// than 16 fragments, the queue overwrote the oldest before the client read them,
+// and the snapshot only came together after many resends (the view froze for 5 to
+// 15 seconds). Must stay a power of two: send/get are masked with it.
+#define LOOPBACK_PACKETS 128
+struct loopback_t // sizeof=0x4F88 (16 packets in the original)
 {                                       // XREF: .data:loopbacks/r
-    loopmsg_t msgs[16];
+    loopmsg_t msgs[LOOPBACK_PACKETS];
     volatile unsigned int get;
     volatile unsigned int send;
 };
@@ -176,5 +182,7 @@ extern const dvar_t *msg_dumpEnts;
 extern const dvar_t *msg_zlibCompress;
 extern const dvar_t *msg_zlibCompressOutput;
 extern const dvar_t *msg_hudelemspew;
+extern const dvar_t *msg_huffmanTables;
+extern const dvar_t *msg_deltaSkipEqual;
 
 extern int g_qport;

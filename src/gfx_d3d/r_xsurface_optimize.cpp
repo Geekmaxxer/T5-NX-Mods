@@ -22,7 +22,7 @@ void __cdecl XModelOptimize(XModel *model)
     {
         __debugbreak();
     }
-    if ( Sys_IsRenderThread() )
+    if ( Sys_IsRenderThread() || Sys_CanCreateDeviceResourcesInline() )
     {
         _XModelOptimize(model);
     }
@@ -111,6 +111,8 @@ void __cdecl XSurfaceOptimizeRigid(XModel *model, XSurface *surface)
     }
     if ( !surface->vb0 )
     {
+        if ( !surface->vertCount || !surface->verts0 )
+            return;
         vertexBytes = 32 * surface->vertCount;
         hr = dx.device->CreateVertexBuffer(vertexBytes, 8u, 0, D3DPOOL_DEFAULT, &vb, 0);
         if ( hr >= 0 )
@@ -150,7 +152,7 @@ void __cdecl XModelUnoptimize(XModel *model)
     int lodCount; // [esp+Ch] [ebp-8h]
     XSurface *surfaces; // [esp+10h] [ebp-4h] BYREF
 
-    if ( Sys_IsRenderThread() )
+    if ( Sys_IsRenderThread() || Sys_CanCreateDeviceResourcesInline() )
     {
         if ( XModelBad(model)
             && !Assert_MyHandler(

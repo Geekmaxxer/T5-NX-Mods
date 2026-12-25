@@ -4789,6 +4789,12 @@ void __cdecl RB_BeginFrame(GfxBackEndData *data)
         }
         tess.indexCount = 0;
         tess.vertexCount = 0;
+        gfxCmdBufState.material = 0;
+        gfxCmdBufState.origMaterial = 0;
+        gfxCmdBufState.technique = 0;
+        gfxCmdBufState.pass = 0;
+        gfxCmdBufState.pixMaterial = 0;
+        gfxCmdBufState.pixTechnique = 0;
     }
 }
 

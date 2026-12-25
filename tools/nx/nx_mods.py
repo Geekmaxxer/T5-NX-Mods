@@ -9,7 +9,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "43835a31591db2c87bbf1666daef8bf951cdd862"
+BASE = "83a047a31f60b791347a449cac3f97b8636de97b"
 FEATURES = {
     "animated-camos": "src/nx/nx_animated_camos.h",
     "zmsaver": "src/game_mp/g_zmsaver_sp.cpp",

@@ -1,3 +1,4 @@
+#include <cmath>
 #include "bullet.h"
 #include <cgame/cg_world.h>
 #include <bgame/bg_misc.h>
@@ -220,6 +221,9 @@ void __cdecl Bullet_Endpos(int randSeed, float spread, float *end, float *dir, c
     Bullet_RandomDir(randSeed, &right, &up);
     right = right * aimOffset;
     up = up * aimOffset;
+    // a spread that is not a finite number (seen in Kino der Toten) sends the bullet straight
+    if ( !std::isfinite(right) || !std::isfinite(up) )
+        right = up = 0.0f;
     if ( (LODWORD(right) & 0x7F800000) == 0x7F800000
         && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\bullet.cpp", 125, 0, "%s", "!IS_NAN(right)") )
     {
@@ -375,6 +379,14 @@ void __cdecl Bullet_Fire(
         shotCount = 1;
         range = sv_bullet_range->current.value;
     }
+#ifdef KISAK_SP
+    if ( zombiemode && zombiemode->current.enabled && perk_weapRateEnhanced && perk_weapRateEnhanced->current.integer
+        && attacker && attacker->s.eType == 1 && attacker->client
+        && BG_HasSPPerk(attacker->client->ps.perks, 10) )
+    {
+        shotCount *= 2;
+    }
+#endif
 #ifdef KISAK_SP
     // Retail SP 0x004625C0: the shooter's own lean box is not solid to its shots.
     gentity_s *leanEntity = attacker->client ? attacker->client->leanEntity : nullptr;

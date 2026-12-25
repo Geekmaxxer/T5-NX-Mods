@@ -149,7 +149,6 @@ void __cdecl CG_UpdateVehicleWaterFX(int localClientNum, centity_s *cent)
 }
 
 
-#ifdef KISAK_SP
 static void CG_InitVehicleCache(vehicle_cache_t *cache)
 {
     new (cache) vehicle_cache_t;
@@ -164,7 +163,6 @@ static void CG_InitVehicleCache(vehicle_cache_t *cache)
         cache->lastAngles[2] = FLT_MAX;
     }
 }
-#endif
 
 // local variable allocation has failed, the output may be wrong!
 void    CG_Vehicle_PreControllers(
@@ -414,39 +412,10 @@ void    CG_Vehicle_PreControllers(
             __debugbreak();
         }
 
-#ifdef KISAK_SP
+        // MT_Alloc returns raw memory: construct the cache so proximity_data gets its
+        // vtable, in MP too. The MP path only called reset(), and the collision query
+        // then called visit() through a garbage vtable (Nuketown, RC-XD).
         CG_InitVehicleCache(cent->vehicle->vehicle_cache);
-#else
-        static colgeom_visitor_inlined_t<200> dummy;
-
-        //if ((_S1_2 & 1) == 0)
-        //{
-        //    _S1_2 |= 1u;
-        //    colgeom_visitor_t::colgeom_visitor_t(&dummy);
-        //    dummy.__vftable = (colgeom_visitor_inlined_t<200>_vtbl *) & colgeom_visitor_inlined_t<200>::`vftable';
-        //        colgeom_visitor_inlined_t<500>::reset(&dummy);
-        //    atexit(CG_Vehicle_PreControllers_::_19_::_dynamic_atexit_destructor_for__dummy__);
-        //}
-        //v175 = dummy.__vftable;
-        //p_proximity_data = &cent->vehicle->vehicle_cache->proximity_data;
-        //p_proximity_data->__vftable = dummy.__vftable;
-
-        //colgeom_visitor_inlined_t<500>::reset(&cent->vehicle->vehicle_cache->proximity_data);
-        cent->vehicle->vehicle_cache->proximity_data.reset();
-
-        for (i = 0; i < 6; ++i)
-        {
-            cent->vehicle->vehicle_cache->hit_indices[i] = -1;
-            v172 = cent->vehicle->vehicle_cache;
-            v172->lastOrigin[0] = FLT_MAX;
-            v172->lastOrigin[1] = FLT_MAX;
-            v172->lastOrigin[2] = FLT_MAX;
-            lastAngles = cent->vehicle->vehicle_cache->lastAngles;
-            *lastAngles = FLT_MAX;
-            lastAngles[1] = FLT_MAX;
-            lastAngles[2] = FLT_MAX;
-        }
-#endif
     }
     if ((ps->eFlags & 0x4000) != 0 && ps->viewlocked_entNum == cent->nextState.number)
     {

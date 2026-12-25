@@ -7,7 +7,9 @@
 
 struct XZone;
 
-int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone);
+// besideFirst: try "<ffFilename without .ff>.kbz" before kbz/<zoneName>.kbz (a
+// zone from a mod's or a user map's folder).
+int DB_TryLoadKbz(const char *zoneName, const char *ffFilename, XZone *zone, bool besideFirst = false);
 void DB_FreeKbz(XZone *zone);
 void DB_KbzStopReaders();
 void DB_KbzAbortImageBatch();

@@ -953,6 +953,8 @@ void __cdecl Scr_GetEntityField(unsigned int entnum, unsigned int offset)
             {
                 if (ent->actor)
                     G_SPGetActorName(ent);
+                else if (ent->client)   // a player's name, as Plutonium scripts read it (stock SP has playername)
+                    Scr_GetClientField(ent->client, offset & 0xFFFF3FFF);
                 break;
             }
 #endif

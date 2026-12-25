@@ -1246,6 +1246,10 @@ bool __cdecl KeyValueToField(
                 {
                     *(FxEffectDef **)&pStruct[pField->iOffset] = (FxEffectDef*)FX_Register(pszKeyValue);
                 }
+                // Not a fallthrough: the material case below replaced the effect with a
+                // material of the same name. Weapons read from text weapon files (a mod's
+                // rawfiles, zombie_kow) then crashed when their effects played.
+                return 1;
             case 0xB:
             case 0xC:
                 if (!IsDedicatedServer())

@@ -1143,6 +1143,10 @@ void __cdecl CL_ShutdownDemo()
 {
     clientConnection_t *clc; // [esp+0h] [ebp-8h]
 
+    // an error while the game starts (a missing mod zone) shuts down before the client
+    // connections are allocated
+    if ( !clientConnections )
+        return;
     clc = CL_GetLocalClientConnection(0);
     if ( clc->demofile )
     {
@@ -1962,6 +1966,11 @@ void __cdecl CL_Vid_Restart_f()
 {
     R_AbortRenderCommands();
     R_SyncRenderThread();
+    if ( DB_ModNeedsReload() )
+    {
+        Com_ReloadModSession();
+        return;
+    }
     R_CheckResizeWindow();
     memcpy(&cls.vidConfig, &vidConfig, sizeof(cls.vidConfig));
     CG_InitScreenDimensions(0);
@@ -2434,7 +2443,8 @@ void __cdecl CL_CheckForResend(int localClientNum)
 #ifdef OPENBLOPS_NO_STEAM_AUTH
                 Info_SetValueForKey(info, "openblops_direct", OPENBLOPS_DIRECT_PROTOCOL);
 #if defined(KISAK_MP) && defined(OPENBLOPS_NO_STEAM_AUTH) && !defined(KISAK_DEDICATED)
-                Info_SetValueForKey(info, "openblops_classes", "1");
+                if (CL_CustomClassSyncOffer(clc->serverAddress))
+                    Info_SetValueForKey(info, "openblops_classes", "1");
 #endif
 #else
                 Uid = LiveSteam_GetUid();

@@ -40,6 +40,9 @@ target_sources(KisakBlack PRIVATE
     "${SRC_DIR}/openblops_directory/directory_frontend.cpp"
     "${SRC_DIR}/openblops_directory/directory_zombies.cpp"
     "${SRC_DIR}/openblops_directory/directory_update.cpp"
+    # Loose GSC scripts and Plutonium's script functions (ported from T5Jool).
+    "${SRC_DIR}/t5/t5_pluto.cpp"
+    "${SRC_DIR}/t5/t5_pluto_api.cpp"
 )
 # Default bo1_directory endpoint compiled into the game (numeric IPv4:UDP-port).
 # Empty in the published source, so no address is committed. Set it in the

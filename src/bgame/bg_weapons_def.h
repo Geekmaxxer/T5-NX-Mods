@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bg_weapons_attachment.h"
+#include "bg_misc.h"
 
 #include <game/g_items.h>
 
@@ -53,7 +54,7 @@ void __cdecl BG_WeaponVariantPrecache(
                 const char *namePostfix);
 
 
-extern gitem_s bg_itemlist[2048];
+extern gitem_s bg_itemlist[BG_ITEMLIST_SIZE];
 
 extern unsigned int bg_lastParsedWeaponIndex;
 extern WeaponVariantDef *bg_weaponVariantDefs[2048];

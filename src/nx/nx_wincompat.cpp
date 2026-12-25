@@ -551,6 +551,14 @@ BOOL SetThreadPriority(HANDLE handle, int priority)
     return TRUE;
 }
 
+BOOL NX_SetThreadHorizonPriority(HANDLE handle, unsigned int prio)
+{
+    if (prio < 28u) prio = 28u;
+    if (prio > 59u) prio = 59u;
+    svcSetThreadPriority(nxThreadKernelHandle(handle), (u32)prio);
+    return TRUE;
+}
+
 int GetThreadPriority(HANDLE) { return THREAD_PRIORITY_NORMAL; }
 
 DWORD_PTR SetThreadAffinityMask(HANDLE handle, DWORD_PTR mask)
@@ -1218,7 +1226,7 @@ extern "C" int nx_wildcard_match(const char *pattern, const char *str)
     return *str == 0;
 }
 
-static void nxFillFindData(const char *dirPath, const char *name, LPWIN32_FIND_DATAA data)
+static void nxFillFindData(const char *dirPath, const char *name, unsigned char dType, LPWIN32_FIND_DATAA data)
 {
     memset(data, 0, sizeof(*data));
     strncpy(data->cFileName, name, sizeof(data->cFileName) - 1);
@@ -1235,7 +1243,7 @@ static void nxFillFindData(const char *dirPath, const char *name, LPWIN32_FIND_D
         data->ftLastAccessTime = data->ftLastWriteTime;
         data->ftCreationTime = data->ftLastWriteTime;
     } else {
-        data->dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
+        data->dwFileAttributes = (dType == DT_DIR) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
     }
 }
 
@@ -1287,7 +1295,7 @@ BOOL FindNextFileA(HANDLE handle, LPWIN32_FIND_DATAA data)
         if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
             continue;
         if (nx_wildcard_match(find->pattern, ent->d_name)) {
-            nxFillFindData(find->dirPath, ent->d_name, data);
+            nxFillFindData(find->dirPath, ent->d_name, ent->d_type, data);
             return TRUE;
         }
     }

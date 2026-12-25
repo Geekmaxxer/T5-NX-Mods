@@ -658,7 +658,9 @@ void __cdecl SV_Map_f()
     }
     else
     {
-        if (!DB_FileExists(mapname, FFD_DEFAULT) && !DB_FileExists(mapname, FFD_USER_MAP))
+        if (!DB_FileExists(mapname, FFD_DEFAULT) && !DB_FileExists(mapname, FFD_USER_MAP)
+            && !DB_ModMapExists(mapname)
+            )
         {
             Com_PrintError(1, "Can't find map \"%s\" in usermaps\\%s folder.\n", mapname, mapname);
             return;
@@ -683,6 +685,14 @@ void __cdecl SV_Map_f()
     // from Zombies to campaign/frontend deterministic, something retail gets for free by changing
     // executables.
     Com_SetSpMapMode(mapname);
+    if (!I_stricmp(mapname, "zombie_marduk"))
+    {
+        const dvar_s *discovered = Dvar_FindVar("zombiemarduk_discovered");
+        if (!discovered)
+            _Dvar_RegisterInt("zombiemarduk_discovered", 1, 0, 1, 0x4000u, "Low Earth Orbit unlocked");
+        else if (!discovered->current.integer)
+            Dvar_SetInt(const_cast<dvar_s *>(discovered), 1);
+    }
 #endif
 
     cmd = SV_Cmd_Argv(0);

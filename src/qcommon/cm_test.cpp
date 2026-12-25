@@ -108,6 +108,83 @@ int __cdecl CM_BoxLeafnums(const float *mins, const float *maxs, unsigned __int1
     return ll.count;
 }
 
+// CM_BoxLeafnums' list without the rest of the box's walk: the same order
+// (children[0] first where the box spans the plane), stopped once the list is
+// full. CM_BoxLeafnums walks every leaf of a large box only for lastLeaf.
+static bool CM_BoxLeafnumsFirst_r(leafList_s *ll, int nodenum)
+{
+    while (nodenum >= 0)
+    {
+        const cNode_t *node = &cm.nodes[nodenum];
+        const int s = BoxOnPlaneSide(ll->bounds[0], ll->bounds[1], node->plane);
+        if (s == 1)
+            nodenum = node->children[0];
+        else
+        {
+            if (s != 2 && CM_BoxLeafnumsFirst_r(ll, node->children[0]))
+                return true;
+            nodenum = node->children[1];
+        }
+    }
+    ll->list[ll->count++] = (unsigned __int16)(-1 - nodenum);
+    return ll->count >= ll->maxcount;
+}
+
+int CM_BoxLeafnumsFirst(const float *mins, const float *maxs, unsigned __int16 *list, int listsize)
+{
+    leafList_s ll;
+    for (int i = 0; i < 3; ++i)
+    {
+        ll.bounds[0][i] = mins[i];
+        ll.bounds[1][i] = maxs[i];
+    }
+    ll.count = 0;
+    ll.maxcount = listsize;
+    ll.list = list;
+    ll.lastLeaf = 0;
+    ll.overflowed = 0;
+    if (listsize > 0)
+        CM_BoxLeafnumsFirst_r(&ll, 0);
+    return ll.count;
+}
+
+// CM_BoxLeafnums' lastLeaf, the box's last leaf with a cluster in its order:
+// the first one of the reversed walk (children[1] first where the box spans
+// the plane); -1 when there is none.
+static int CM_BoxLastLeaf_r(const float (*bounds)[3], int nodenum)
+{
+    while (nodenum >= 0)
+    {
+        const cNode_t *node = &cm.nodes[nodenum];
+        const int s = BoxOnPlaneSide(bounds[0], bounds[1], node->plane);
+        if (s == 1)
+            nodenum = node->children[0];
+        else if (s == 2)
+            nodenum = node->children[1];
+        else
+        {
+            const int found = CM_BoxLastLeaf_r(bounds, node->children[1]);
+            if (found >= 0)
+                return found;
+            nodenum = node->children[0];
+        }
+    }
+    const int leafNum = -1 - nodenum;
+    return *(unsigned int *)&cm.leafs[leafNum].cluster != -1 ? leafNum : -1;
+}
+
+int CM_BoxLastLeaf(const float *mins, const float *maxs)
+{
+    float bounds[2][3];
+    for (int i = 0; i < 3; ++i)
+    {
+        bounds[0][i] = mins[i];
+        bounds[1][i] = maxs[i];
+    }
+    const int found = CM_BoxLastLeaf_r(bounds, 0);
+    return found >= 0 ? found : 0; // (CM_BoxLeafnums' lastLeaf starts at 0)
+}
+
 int __cdecl CM_PointContents(const float *p, unsigned int model)
 {
     cLeaf_s *leaf; // [esp+4h] [ebp-10h]

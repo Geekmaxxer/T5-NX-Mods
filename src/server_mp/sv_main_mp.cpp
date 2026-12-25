@@ -1233,7 +1233,16 @@ void __cdecl SV_UpdateBots()
     {
         if ( bot->header.state != CS_FREE && bot->header.state != CS_RECONNECTING && bot->bIsTestClient && !bot->bIsDemoClient )
         {
+#ifdef KISAK_SP
+            // The campaign and Zombies have no multiplayer bot AI or its data: a
+            // bot a script adds (addTestClient) stands still, with no buttons.
+            memcpy(&botcmd, &bot->lastUsercmd, sizeof(botcmd));
+            botcmd.button_bits.array[0] = botcmd.button_bits.array[1] = 0;
+            botcmd.forwardmove = botcmd.rightmove = 0;
+            botcmd.serverTime = svs.time;
+#else
             SV_BotThink(bot, &botcmd);
+#endif
             SV_ClientThink(bot, &botcmd);
         }
         ++i;
@@ -1617,6 +1626,14 @@ void __cdecl SV_FrameInternal(int controllerIndex, int msec)
             && !sv.threadWaitActive_SP && !sv.threadWaitRequest_SP)
         {
             Sys_WakeServer();
+#ifdef KISAK_NX
+            // sv_lagWaitSleep: the main thread waits here while the server is
+            // over 150 ms behind. Spinning on the wake and the clock takes a
+            // whole core the server and the job threads could use; a 1 ms
+            // sleep between checks ends the wait on the same condition.
+            if (sv_lagWaitSleep && sv_lagWaitSleep->current.enabled)
+                Sleep(1);
+#endif
             elapsed = static_cast<int>(Sys_Milliseconds() - start);
         }
     }

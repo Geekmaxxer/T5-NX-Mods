@@ -83,7 +83,7 @@ void CL_Connect(serverInfo_t *server){++legacyCalls;lastIndex=int(server-backing
 code+=body('src/ui/ui_main.cpp','void __cdecl UI_UpdateDisplayServers(')
 code+=body('src/ui/ui_main_pc.cpp','void __cdecl UI_NetSource_UpdateDisplayList(')
 code+=body('src/openblops_directory/directory_engine.cpp','const char *Directory_BrowserMenu(')
-code+=body('src/openblops_directory/directory_engine.cpp','bool TryOpenBrowser(')
+code+=body('src/openblops_directory/directory_engine.cpp','bool TryOpenBrowser()\n{') # (the definition, not its forward declaration)
 code+=body('src/openblops_directory/directory_engine.cpp','bool Directory_PopulateServers(')
 code+=body('src/ui/ui_feeders.cpp','void __cdecl UI_FeederSelection_Servers(')
 code+=body('src/client_mp/cl_ui_pc_mp.cpp','void __cdecl LAN_GetServerAddressString(')
@@ -115,15 +115,15 @@ int main(){
  assert(LAN_CompareServers(0,8,0,0,1)>0);assert(LAN_CompareServers(0,8,1,0,1)>0);
  assert(LAN_CompareServers(0,8,0,1,0)<0);assert(LAN_CompareServers(0,8,1,1,0)<0);
  assert(LAN_CompareServers(0,8,0,-1,0)==0);
+ // Every build, Switch MP too since a10bb835, sends the legacy lists to the
+ // community directory's Unranked browser.
  for(const char *tab:{"server_browser_ranked","server_browser_wager","server_browser_friends","server_browser_favorites","server_browser_history"})
-#if defined(KISAK_NX) && defined(KISAK_MP)
-  assert(std::string(Directory_BrowserMenu(tab))==tab);
- UI_NetSource_UpdateDisplayList(3);assert(sourceDvar.current.integer==3&&refreshStops==1);
- UI_NetSource_UpdateDisplayList(3);assert(refreshStops==1);
- UI_NetSource_UpdateDisplayList(0);assert(sourceDvar.current.integer==0&&refreshStops==2);
-#else
   assert(std::string(Directory_BrowserMenu(tab))=="server_browser_unranked");
  UI_NetSource_UpdateDisplayList(3);assert(sourceDvar.current.integer==0&&refreshStops==0);
+#if defined(KISAK_NX) && defined(KISAK_MP)
+ // Switch MP stops a legacy refresh when the source moves back to the directory.
+ sourceDvar.current.integer=1;UI_NetSource_UpdateDisplayList(3);assert(sourceDvar.current.integer==0&&refreshStops==1);
+ sourceDvar.current.integer=0;
 #endif
  assert(std::string(Directory_BrowserMenu("main_text"))=="main_text");
  assert(Directory_BrowserMenu(nullptr)==nullptr);
@@ -131,11 +131,7 @@ int main(){
  running.current.enabled=false;menuLevel=false;sourceDvar.current.integer=1;
  populateOnOpen=true;fakeClient.refreshing=false;
  assert(Directory_PopulateServers(0,0));
-#if defined(KISAK_NX) && defined(KISAK_MP)
- assert(browserRequests==0);
-#else
  assert(browserRequests==1);
-#endif
  assert(TryOpenBrowser());assert(sourceDvar.current.integer==0&&refreshCalls==1&&browserOpens==1);
  assert(menuChecks==0); // Never require a nonexistent PC menu map.
  running.current.enabled=true;menuLevel=false;assert(!TryOpenBrowser());

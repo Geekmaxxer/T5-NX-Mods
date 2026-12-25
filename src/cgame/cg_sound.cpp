@@ -142,9 +142,10 @@ void __cdecl CG_PlaySound(
     {
         cent = CG_GetEntity(localClientNum, entitynum);
         origin = tmpOrigin;
-        if (cent->nextState.solid == 0xFFFFFF)
+        // A brush model the map lacks plays from the entity origin.
+        if (cent->nextState.solid == 0xFFFFFF
+            && (bmodel = (float *)R_GetBrushModelIfValid(cent->nextState.index.brushmodel)) != nullptr)
         {
-            bmodel = (float *)R_GetBrushModel(cent->nextState.index.brushmodel);
             midpoint_4 = (float)(bmodel[8] + bmodel[11]) * 0.5;
             midpoint_8 = (float)(bmodel[9] + bmodel[12]) * 0.5;
             tmpOrigin[0] = cent->pose.origin[0] + (float)((float)(bmodel[7] + bmodel[10]) * 0.5);
@@ -208,9 +209,10 @@ int __cdecl CG_PlaySoundWithHandle(
     {
         cent = CG_GetEntity(localClientNum, entitynum);
         origin = tmpOrigin;
-        if (cent->nextState.solid == 0xFFFFFF)
+        // A brush model the map lacks plays from the entity origin.
+        if (cent->nextState.solid == 0xFFFFFF
+            && (bmodel = (float *)R_GetBrushModelIfValid(cent->nextState.index.brushmodel)) != nullptr)
         {
-            bmodel = (float *)R_GetBrushModel(cent->nextState.index.brushmodel);
             midpoint_4 = (float)(bmodel[8] + bmodel[11]) * 0.5;
             midpoint_8 = (float)(bmodel[9] + bmodel[12]) * 0.5;
             tmpOrigin[0] = cent->pose.origin[0] + (float)((float)(bmodel[7] + bmodel[10]) * 0.5);

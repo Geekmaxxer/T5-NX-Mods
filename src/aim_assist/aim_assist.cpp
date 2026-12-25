@@ -27,6 +27,8 @@
 #include <cmath>
 #include <xanim/xanim.h>
 #include <client_mp/cl_cgame_mp.h>
+#include <bgame/bg_misc.h>
+#include <cfloat>
 
 AimAssistGlobals aaGlobArray[MAX_LOCAL_CLIENTS];
 GraphFloat aaInputGraph[4];
@@ -2403,3 +2405,158 @@ void __cdecl AimAssist_DrawTargets(int localClientNum, const playerState_s *ps, 
     }
 }
 
+
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+// ---------------------------------------------------------------------------------------------------------------
+// Dead Ops Arcade's top-down aiming (retail SP, M:\claudeprojects\DEADOPSARCADE src/aim_assist_topdown.cpp).
+// In top-down camera modes CL_GamepadMove / CL_MouseMove call these instead of AimAssist_UpdateGamePadInput /
+// AimAssist_UpdateMouseInput: the view yaw turns to face the aim stick (or the move stick), the pitch looks slightly
+// down or straight at the best target in that direction.
+// ---------------------------------------------------------------------------------------------------------------
+namespace
+{
+// while the mouse aims, the aim state is backed up; the next gamepad frame restores it (retail 0x00BA7750..)
+bool s_topDownMouseAimed;
+AimAssistGlobals s_topDownAimBackup;
+float s_topDownMousePitch, s_topDownMouseYaw;
+
+const float TOPDOWN_STICK_DEADZONE = 0.3f;
+const float TOPDOWN_DEFAULT_PITCH = 3.0f;
+const float TOPDOWN_TARGET_MAX_ANGLE = 30.0f;
+const float TOPDOWN_TARGET_MAX_SIDE = 10.0f;
+
+// retail 0x0041D550: targets within 30 degrees of the aim yaw; of those within 10 units of the aim line the nearest,
+// otherwise the one at the smallest angle
+const AimScreenTarget *AimAssist_GetBestTopDownTarget(const AimInput *input, float aimYaw)
+{
+    const AimAssistGlobals *aaGlob = &aaGlobArray[input->localClientNum];
+    const AimAssistGlobals *targets = &aaGlobArray[0]; // retail walks client 0's list (SP has one local client)
+    const AimScreenTarget *best = nullptr;
+    float bestDistSq = FLT_MAX;
+    float bestAngle = FLT_MAX;
+    float forward[3], right[3];
+
+    YawVectors(aimYaw, forward, right);
+    for (int i = 0; i < targets->screenTargetCount; ++i)
+    {
+        const AimScreenTarget *target = &targets->screenTargets[i];
+        const float flat[3] = { target->aimPos[0] - aaGlob->ps.origin[0], target->aimPos[1] - aaGlob->ps.origin[1], 0.0f };
+        const float angle = fabsf((float)AngleDelta(aimYaw, vectoyaw(flat)));
+        if (angle < TOPDOWN_TARGET_MAX_ANGLE)
+        {
+            const float d[3] = { target->aimPos[0] - aaGlob->ps.origin[0], target->aimPos[1] - aaGlob->ps.origin[1],
+                                 target->aimPos[2] - aaGlob->ps.origin[2] };
+            const float side = right[0] * d[0] + right[1] * d[1] + right[2] * d[2];
+            const float distSq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            if (fabsf(side) < TOPDOWN_TARGET_MAX_SIDE && distSq < bestDistSq && distSq > 0.0f)
+            {
+                best = target;
+                bestDistSq = distSq;
+            }
+        }
+        if (bestDistSq == FLT_MAX && angle < TOPDOWN_TARGET_MAX_ANGLE && angle < bestAngle)
+        {
+            best = target;
+            bestAngle = angle;
+        }
+    }
+    return best;
+}
+
+// retail 0x004EDC60: stick = the aim vector; inside the dead zone the move stick is used, if that is idle too the
+// current yaw is kept
+void AimAssist_ApplyTopDownAim(const float *stick, const AimInput *input, AimOutput *output)
+{
+    AimAssistGlobals *aaGlob = &aaGlobArray[input->localClientNum];
+    float dir[3] = { stick[0], stick[1], 0.0f };
+    float mag = sqrtf(dir[0] * dir[0] + dir[1] * dir[1]);
+    bool haveDir = true;
+    if (mag > 1.0f)
+        mag = 1.0f;
+    if (mag <= TOPDOWN_STICK_DEADZONE)
+    {
+        dir[0] = -input->forwardAxis;
+        dir[1] = input->rightAxis;
+        mag = sqrtf(dir[0] * dir[0] + dir[1] * dir[1]);
+        if (mag > 1.0f)
+            mag = 1.0f;
+        if (mag <= TOPDOWN_STICK_DEADZONE)
+            haveDir = false;
+    }
+    if (haveDir)
+        aaGlob->autoAimYawTarget = AngleNormalize180(vectoyaw(dir) + player_topDownCamAngles->current.vector[1] + 180.0f);
+    else
+        aaGlob->autoAimYawTarget = aaGlob->ps.viewangles[1];
+
+    aaGlob->autoAimPitchTarget = TOPDOWN_DEFAULT_PITCH;
+    if (const AimScreenTarget *target = AimAssist_GetBestTopDownTarget(input, aaGlob->autoAimYawTarget))
+    {
+        float d[3] = { target->aimPos[0] - aaGlob->ps.origin[0], target->aimPos[1] - aaGlob->ps.origin[1],
+                       target->aimPos[2] - (aaGlob->ps.origin[2] + aaGlob->ps.viewHeightCurrent) };
+        float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (len <= 0.0f)
+            len = 1.0f;
+        d[0] /= len;
+        d[1] /= len;
+        d[2] /= len;
+        aaGlob->autoAimPitchTarget = vectopitch(d);
+    }
+
+    aaGlob->autoAimPitch = (float)DiffTrackAngle(aaGlob->autoAimPitchTarget, aaGlob->autoAimPitch,
+                                                 aim_autoaim_lerp->current.value, input->deltaTime);
+    const float yawRate = aaGlob->overrideSnapWidthAndLerp ? aaGlob->overrideAutoaimLerpValue
+                                                           : aim_autoaim_lerp->current.value;
+    aaGlob->autoAimYaw = (float)DiffTrackAngle(aaGlob->autoAimYawTarget, aaGlob->autoAimYaw, yawRate, input->deltaTime);
+
+    output->pitch += AngleNormalize180(aaGlob->autoAimPitch - aaGlob->ps.viewangles[0]);
+    output->yaw += AngleNormalize180(aaGlob->autoAimYaw - aaGlob->ps.viewangles[1]);
+}
+} // namespace
+
+// retail 0x00486C70: the right stick (pitchAxis, -yawAxis) is the aim vector
+void __cdecl AimAssist_UpdateGamePadInput_TopDown(const AimInput *input, AimOutput *output)
+{
+    output->pitch = input->pitch;
+    output->yaw = input->yaw;
+    if (input->pitchAxis != 0.0f || input->yawAxis != 0.0f || input->forwardAxis != 0.0f || input->rightAxis != 0.0f)
+    {
+        if (s_topDownMouseAimed) // the mouse aimed last: restore the state it backed up
+        {
+            aaGlobArray[input->localClientNum] = s_topDownAimBackup;
+            output->pitch = s_topDownMousePitch;
+            output->yaw = s_topDownMouseYaw;
+            s_topDownMouseAimed = false;
+        }
+        const float stick[2] = { input->pitchAxis, -input->yawAxis };
+        AimAssist_ApplyTopDownAim(stick, input, output);
+    }
+}
+
+// retail 0x005C2180: mouse movement steers the cursor direction in player_topDownCursorPos (a unit vector times
+// player_topDownCursorDist)
+void __cdecl AimAssist_UpdateMouseInput_TopDown(const AimInput *input, AimOutput *output)
+{
+    s_topDownAimBackup = aaGlobArray[input->localClientNum];
+    s_topDownMousePitch = input->pitch;
+    s_topDownMouseYaw = input->yaw;
+    s_topDownMouseAimed = true;
+
+    output->pitch = input->pitch;
+    output->yaw = input->yaw;
+    if (input->pitchAxis != 0.0f || input->yawAxis != 0.0f)
+    {
+        const float *cursor = player_topDownCursorPos->current.vector;
+        float x = input->yawAxis + cursor[0];
+        float y = input->pitchAxis + cursor[1];
+        float len = sqrtf(x * x + y * y);
+        if (len <= 0.0f)
+            len = 1.0f;
+        x /= len;
+        y /= len;
+        const float dist = player_topDownCursorDist->current.value;
+        Dvar_SetVec2(const_cast<dvar_s *>(player_topDownCursorPos), x * dist, y * dist);
+        const float stick[2] = { y, x };
+        AimAssist_ApplyTopDownAim(stick, input, output);
+    }
+}
+#endif

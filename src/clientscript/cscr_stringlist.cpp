@@ -108,7 +108,7 @@ int __cdecl SL_GetStringLen(scriptInstance_t inst, unsigned int stringValue)
 
 int SL_GetRefStringLen(RefString *refString)
 {
-    int len = refString->byteLen - 1;
+    int len = (unsigned __int8)(refString->byteLen - 1);
 
     while (refString->str[len])
         len += 256;

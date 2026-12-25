@@ -21,6 +21,7 @@
 #include "cg_predict_mp.h"
 #include <gfx_d3d/r_dpvs.h>
 #include <client_mp/cl_scrn_mp.h>
+#include <client_mp/cl_view_angles.h>
 #include <bgame/bg_weapons_view.h>
 #include <demo/demo_playback.h>
 #include <gfx_d3d/r_adszscale.h>
@@ -2405,6 +2406,126 @@ static void CG_ApplyScriptedBlurToRefdef_SP(int localClientNum, cg_s *cgameGlob)
     cgameGlob->refdef.blurRadius = I_sqrt(squaredRadius);
 }
 #endif
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+// Dead Ops Arcade's top-down camera (retail SP CG_CalcTopDownCamera 0x00413B50, called from the camera switch at
+// 0x00793FB0 for CAM_TOP_DOWN). From M:\claudeprojects\DEADOPSARCADE src/cg_topdown_camera.cpp.
+// player_topDownCamMode: 1 pitch from the dvar, yaw follows the player, origin = player + offset; 2 fixed angles,
+// origin = player + offset; 3 the arcade camera: every valid player 0..3 framed around player_topDownCamCenterPos,
+// zooming out with their spread and easing over time; 4 fixed angles, origin = the centre + offset.
+static void CG_CalcTopDownCamera(int localClientNum)
+{
+    static const float TOPDOWN_SMOOTH_RATE = 5.0f;        // .rdata 0x00B71468..0x00B71480
+    static const float TOPDOWN_PULLBACK = 350.0f;
+    static const float TOPDOWN_SPREAD_X_MAX = 600.0f;
+    static const float TOPDOWN_SPREAD_X_MIN = 50.0f;
+    static const float TOPDOWN_SPREAD_Y_MAX = 1800.0f;
+    static const float TOPDOWN_SPREAD_Y_MIN = 200.0f;
+    static const float TOPDOWN_SOLO_CENTER_SCALE = 1.4f;
+
+    cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    const int mode = player_topDownCamMode->current.integer;
+    const float *camAngles = player_topDownCamAngles->current.vector;
+    const float *camOffset = player_topDownCamOffset->current.vector;
+    const float *centerPos = player_topDownCamCenterPos->current.vector;
+    float (*axis)[3] = cgameGlob->refdef.viewaxis;
+    float pos[3];
+
+    cgameGlob->refdefViewAngles[0] = camAngles[0];
+    if (mode == 1)
+    {
+        cgameGlob->refdefViewAngles[1] = cgameGlob->predictedPlayerState.viewangles[1];
+        cgameGlob->refdefViewAngles[2] = 0.0f;
+    }
+    else
+    {
+        cgameGlob->refdefViewAngles[1] = camAngles[1];
+        cgameGlob->refdefViewAngles[2] = camAngles[2];
+    }
+    AnglesToAxis(cgameGlob->refdefViewAngles, axis);
+
+    if (mode == 3)
+    {
+        float mins[3], maxs[3], org[3];
+        int numPlayers = 0;
+        ClearBounds(mins, maxs);
+        for (int clientNum = 0; clientNum < 4; ++clientNum)
+        {
+            centity_s *cent = CG_GetEntity(localClientNum, clientNum);
+            if (cent->nextValid)
+            {
+                CG_GetPoseOrigin(&cent->pose, org);
+                AddPointToBounds(org, mins, maxs);
+                ++numPlayers;
+            }
+        }
+        // the players' spread alone, before the arena centre is added
+        const float spreadX = maxs[0] - mins[0];
+        const float spreadY = maxs[1] - mins[1];
+
+        AddPointToBounds(centerPos, mins, maxs);
+        for (int i = 0; i < 3; ++i)
+            pos[i] = (mins[i] + maxs[i]) * 0.5f;
+        if (numPlayers < 2) // one player: the framing point further from the arena centre
+            for (int i = 0; i < 3; ++i)
+                pos[i] = (pos[i] - centerPos[i]) * TOPDOWN_SOLO_CENTER_SCALE + centerPos[i];
+
+        // offset in view space: x right, y up, z back along forward
+        for (int i = 0; i < 3; ++i)
+            pos[i] += axis[1][i] * camOffset[0] + axis[2][i] * camOffset[1] - axis[0][i] * camOffset[2];
+
+        float zoomY = 0.0f;
+        if (fabsf(spreadY) > TOPDOWN_SPREAD_Y_MIN)
+        {
+            zoomY = (fabsf(spreadY) - TOPDOWN_SPREAD_Y_MIN) / (TOPDOWN_SPREAD_Y_MAX - TOPDOWN_SPREAD_Y_MIN);
+            if (CG_GetLocalClientStaticGlobals(localClientNum)->viewAspect == 1.333333f) // retail: exactly 4:3
+                zoomY *= 2.0f;
+        }
+        float zoomX = 0.0f;
+        if (fabsf(spreadX) > TOPDOWN_SPREAD_X_MIN)
+        {
+            zoomX = (fabsf(spreadX) - TOPDOWN_SPREAD_X_MIN) / (TOPDOWN_SPREAD_X_MAX - TOPDOWN_SPREAD_X_MIN);
+            float t = zoomX;
+            if (t > 1.0f)
+                t = 1.0f;
+            if (t <= 0.0f)
+                t = 0.0f;
+            pos[1] += (centerPos[1] - pos[1]) * t; // wide spread: back toward the centre's y
+        }
+        const float zoom = zoomY >= zoomX ? zoomY : zoomX;
+
+        float pullback = TOPDOWN_PULLBACK;
+        if (numPlayers > 1)
+        {
+            const float extra = zoom > 1.0f ? zoom * 200.0f : 200.0f;
+            pullback = TOPDOWN_PULLBACK - 200.0f;
+            for (int i = 0; i < 3; ++i)
+                pos[i] -= axis[0][i] * extra;
+        }
+        for (int i = 0; i < 3; ++i)
+            pos[i] -= axis[0][i] * (pullback * zoom);
+
+        // ease toward the target unless it jumped over 1000 units or a camera tween still runs
+        const float *last = cgameGlob->cameraData.lastViewOrg;
+        const float d[3] = { pos[0] - last[0], pos[1] - last[1], pos[2] - last[2] };
+        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 1000000.0f
+            && cgameGlob->cameraData.tweenDuration
+                   <= (float)(cgameGlob->time - cgameGlob->cameraData.tweenStartTime) * 0.001f)
+        {
+            const float lerp = (float)cgameGlob->frametime * 0.001f * TOPDOWN_SMOOTH_RATE;
+            for (int i = 0; i < 3; ++i)
+                pos[i] = last[i] + d[i] * lerp;
+        }
+        for (int i = 0; i < 3; ++i)
+            cgameGlob->refdef.vieworg[i] = pos[i];
+        return;
+    }
+
+    const float *base = mode == 4 ? centerPos : cgameGlob->predictedPlayerState.origin;
+    for (int i = 0; i < 3; ++i)
+        cgameGlob->refdef.vieworg[i] = base[i] + camOffset[i];
+}
+#endif
+
 void __cdecl CG_CalcViewValues(int localClientNum)
 {
     float v1; // [esp+4h] [ebp-8Ch]
@@ -2596,6 +2717,12 @@ void __cdecl CG_CalcViewValues(int localClientNum)
                     {
                         CG_RadiantCamCalcView(localClientNum);
                     }
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+                    else if (camMode == CAM_TOP_DOWN) // Dead Ops (retail 0x00793FB0 case 10)
+                    {
+                        CG_CalcTopDownCamera(localClientNum);
+                    }
+#endif
                     else if (cgameGlob->renderingThirdPerson != TP_FOR_MODEL)
                     {
 #ifdef KISAK_SP
@@ -2621,7 +2748,13 @@ void __cdecl CG_CalcViewValues(int localClientNum)
             }
             AnglesToAxis(cgameGlob->refdefViewAngles, cgameGlob->refdef.viewaxis);
             CG_ApplyViewAnimation(localClientNum);
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+            // (retail 0x00793FB0: the third-person offset is the else of CAM_TOP_DOWN - the top-down camera's view stays)
+            if (cgameGlob->renderingThirdPerson == TP_FOR_MODEL && CG_ShouldRenderThirdPerson(camMode)
+                && camMode != CAM_TOP_DOWN)
+#else
             if (cgameGlob->renderingThirdPerson == TP_FOR_MODEL && CG_ShouldRenderThirdPerson(camMode))
+#endif
             {
                 CG_OffsetThirdPersonView(localClientNum);
             }
@@ -4965,6 +5098,8 @@ int CG_DrawActiveFrame(
     }
     else
     {
+        for ( int axis = 0; axis < 3; ++axis )
+            CL_RepairKick(&cgameGlob->kickAngles[axis], &cgameGlob->kickAVel[axis]);
         CG_KickAngles(cgameGlob);
     }
     CL_SyncGpu();
@@ -5011,6 +5146,12 @@ int CG_DrawActiveFrame(
 
                 //XAnimClientNotifyList::XAnimClientNotifyList(&veryLargeNameOfNotifyListToMinimizeContact);
                 DObjSetClientNotifies(&veryLargeNameOfNotifyListToMinimizeContact);
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+                // Dead Ops (retail CG_UpdatePredictedPlayerEntity 0x00410BD0): the cached skeleton dropped (retail does
+                // this in normal Zombies too; only Dead Ops here, where the player is always drawn from above)
+                if (zombietron->current.enabled)
+                    DObjClearSkel(obj);
+#endif
                 CG_DObjUpdateInfo(cgameGlob, obj, 2);
                 if ((cgameGlob->nextSnap->ps.otherFlags & 2) != 0)
                     CG_ProcessFakeEntClientNoteTracks(localClientNum, cgameGlob->nextSnap->ps.clientNum);
@@ -5032,6 +5173,22 @@ int CG_DrawActiveFrame(
                 }
             }
             CG_ProcessEntity(localClientNum, &cgameGlob->predictedPlayerEntity);
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+            if (zombietron->current.enabled)
+            {
+                // Dead Ops (retail 0x00410BD0): the player's real entity gets the predicted position, the player box
+                // (packed solid 0x0068010F: +-15 x/y, -1..72 z) and is relinked - it collides and is targeted where the
+                // player is drawn
+                centity_s *cent = CG_GetEntity(localClientNum, cgameGlob->predictedPlayerState.clientNum);
+                for (int i = 0; i < 3; ++i)
+                {
+                    cent->pose.origin[i] = cgameGlob->predictedPlayerEntity.pose.origin[i];
+                    cent->pose.angles[i] = cgameGlob->predictedPlayerEntity.pose.angles[i];
+                }
+                cent->nextState.solid = 0x0068010F;
+                CG_LinkEntity(localClientNum, cent->nextState.number);
+            }
+#endif
         }
         if (delayedEnt != 1023)
         {
@@ -5124,6 +5281,25 @@ int CG_DrawActiveFrame(
         }
         FX_SetNextUpdateCamera(localClientNum, &fxcam);
         R_UpdateSpotLightEffect(&fxUpdateCmd);
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+        if (zombietron->current.enabled)
+        {
+            // Dead Ops (retail CG_UpdateSoundListener 0x004E9D20): the listener at the camera's x/y but the player's
+            // height, its axes turned so forward is up the screen (the camera looks down)
+            float origin[3] = { cgameGlob->refdef.vieworg[0], cgameGlob->refdef.vieworg[1],
+                                cgameGlob->nextSnap->ps.origin[2] };
+            float axis[3][3];
+            for (int i = 0; i < 3; ++i)
+            {
+                axis[0][i] = cgameGlob->refdef.viewaxis[2][i];
+                axis[1][i] = cgameGlob->refdef.viewaxis[1][i];
+                axis[2][i] = cgameGlob->refdef.viewaxis[0][i];
+            }
+            SND_SetListener(localClientNum, cgameGlob->nextSnap->ps.clientNum,
+                            cgameGlob->bgs.clientinfo[cgameGlob->clientNum].team, origin, axis);
+        }
+        else
+#endif
         SND_SetListener(
             localClientNum,
             cgameGlob->nextSnap->ps.clientNum,

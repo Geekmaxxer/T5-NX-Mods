@@ -129,6 +129,14 @@ const dvar_t *sv_loadMyChanges;
 const dvar_t *sv_debugPlayerstate;
 const dvar_t *sv_debugPacketContentsQuick;
 const dvar_t *sv_printMessageSize;
+const dvar_t *sv_loopbackUncompressed;
+const dvar_t *sv_linkLeafStop;
+#ifdef KISAK_SP
+const dvar_t *sv_alwaysArchive;
+#endif
+#ifdef KISAK_NX
+const dvar_t *sv_lagWaitSleep;
+#endif
 const dvar_t *sv_mapRotation;
 const dvar_t *sv_mapRotationCurrent;
 const dvar_t *sv_debugRate;
@@ -571,6 +579,12 @@ void __cdecl    SV_SpawnServer(int controllerIndex, char *server, int mapIsPrelo
     int i; // [esp+80h] [ebp-4h]
 
     Com_SyncThreads();
+    // Internet players get snapshots only up to sv_maxRate bytes a second.
+    // The old 5000 default, still saved in many config.cfg files, sends a few
+    // of the 20 snapshots a second, so other players and the AI jump; it
+    // becomes the new 25000 default. A value set on purpose is kept.
+    if ( sv_maxRate->current.integer == 5000 )
+        Dvar_SetInt((dvar_s *)sv_maxRate, 25000);
 #ifdef KISAK_EXPERIMENTAL_SPLITSCREEN
     // Retire P2 while its old connection/server slot are still available,
     // before allocation or hunk teardown can erase that identity.
@@ -1052,30 +1066,32 @@ char *__cdecl SV_AllocateClientMemory_SizeRequired(int maxLocalClients, int maxC
 
 void __cdecl SV_AllocateClientMemory(HunkUser *hunk, int maxLocalClients, int maxClients)
 {
+    // 16-byte alignment (the decompile asked for 4). A 64-bit x86 build copies
+    // these with aligned SSE moves (SV_BuildClientSnapshot crashed on Kino in
+    // a 64-bit Linux build); on ARM64 it keeps their 8-byte members aligned too.
     int v3; // [esp+0h] [ebp-8h]
     int v4; // [esp+4h] [ebp-4h]
 
-    svs.clients = (client_t *)Hunk_UserAlloc(hunk, sizeof(client_t) * maxClients, 4, "svs.clients");
+    svs.clients = (client_t *)Hunk_UserAlloc(hunk, sizeof(client_t) * maxClients, 16, "svs.clients");
     memset(svs.clients, 0, sizeof(client_t) * maxClients);
 #if defined(KISAK_DEDICATED) && defined(OPENBLOPS_NO_STEAM_AUTH)
     SV_OfflineStatsResetAll();
 #endif
     svs.numSnapshotMatchStates = 32 * maxClients;
-    svs.snapshotMatchStates = (MatchState *)Hunk_UserAlloc(hunk, sizeof(MatchState) * svs.numSnapshotMatchStates, 4, "svs.snapshotMatchStates");
+    svs.snapshotMatchStates = (MatchState *)Hunk_UserAlloc(hunk, sizeof(MatchState) * svs.numSnapshotMatchStates, 16, "svs.snapshotMatchStates");
     memset(svs.snapshotMatchStates, 0, sizeof(MatchState) * svs.numSnapshotMatchStates);
     svs.numSnapshotEntities = 2688 * maxClients;
-    svs.snapshotEntities = (entityState_s *)Hunk_UserAlloc(hunk, sizeof(entityState_s) * svs.numSnapshotEntities, 4, "svs.snapshotEntities");
+    svs.snapshotEntities = (entityState_s *)Hunk_UserAlloc(hunk, sizeof(entityState_s) * svs.numSnapshotEntities, 16, "svs.snapshotEntities");
     memset(svs.snapshotEntities, 0, sizeof(entityState_s) * svs.numSnapshotEntities);
     svs.numSnapshotClients = 32 * maxClients * maxClients;
-    svs.snapshotClients = (clientState_s *)Hunk_UserAlloc(hunk, sizeof(clientState_s) * svs.numSnapshotClients, 4, "svs.snapshotClients");
+    svs.snapshotClients = (clientState_s *)Hunk_UserAlloc(hunk, sizeof(clientState_s) * svs.numSnapshotClients, 16, "svs.snapshotClients");
     memset(svs.snapshotClients, 0, sizeof(clientState_s) * svs.numSnapshotClients);
     svs.cachedSnapshotFrames = (cachedSnapshot_t *)Hunk_UserAlloc(hunk, 512 * sizeof(cachedSnapshot_t), 128, "svs.cachedSnapshotFrames");
     memset(svs.cachedSnapshotFrames, 0, 512 * sizeof(cachedSnapshot_t));
     svs.numCachedSnapshotMatchStates = maxClients;
     svs.cachedSnapshotMatchStates = (MatchState *)Hunk_UserAlloc(
                                                                                                     hunk,
-                                                                                                    sizeof(MatchState) * maxClients,
-                                                                                                    4,
+                                                                                                    sizeof(MatchState) * maxClients, 16,
                                                                                                     "svs.cachedSnapshotMatchStates");
     memset(svs.cachedSnapshotMatchStates, 0, sizeof(MatchState) * svs.numCachedSnapshotMatchStates);
 #ifdef KISAK_SP
@@ -1098,14 +1114,14 @@ void __cdecl SV_AllocateClientMemory(HunkUser *hunk, int maxLocalClients, int ma
     else
         v3 = 2;
     svs.numCachedSnapshotClients = v3 * v4;
-    svs.cachedSnapshotClients = (cachedClient_s *)Hunk_UserAlloc(hunk, sizeof(cachedClient_s) * v3 * v4, 4, "svs.cachedSnapshotClients");
+    svs.cachedSnapshotClients = (cachedClient_s *)Hunk_UserAlloc(hunk, sizeof(cachedClient_s) * v3 * v4, 16, "svs.cachedSnapshotClients");
     memset(svs.cachedSnapshotClients, 0, sizeof(cachedClient_s) * svs.numCachedSnapshotClients);
 #ifdef KISAK_SP
     SV_AllocateCachedAnimCommandSnapshotMemory_SP(hunk, maxClients);
 #endif
-    svs.archivedSnapshotFrames = (archivedSnapshot_s *)Hunk_UserAlloc(hunk, 1200 * sizeof(archivedSnapshot_s), 4, "svs.archivedSnapshotFrames");
+    svs.archivedSnapshotFrames = (archivedSnapshot_s *)Hunk_UserAlloc(hunk, 1200 * sizeof(archivedSnapshot_s), 16, "svs.archivedSnapshotFrames");
     memset(svs.archivedSnapshotFrames, 0, 1200 * sizeof(archivedSnapshot_s));   // nx-port: sizes above were x86 literals
-    svs.archivedSnapshotBuffer = (unsigned __int8 *)Hunk_UserAlloc(hunk, 0x1000000, 4, "svs.archivedSnapshotBuffer");
+    svs.archivedSnapshotBuffer = (unsigned __int8 *)Hunk_UserAlloc(hunk, 0x1000000, 16, "svs.archivedSnapshotBuffer");
     memset(svs.archivedSnapshotBuffer, 0, 0x1000000);
 #ifdef KISAK_SP
     SV_AllocateAnimCommandSnapshotMemory_SP(hunk, maxClients);
@@ -1309,7 +1325,7 @@ void __cdecl SV_Init()
                                         5u,
                                         "The maximum number of clients that can connect to a server");
 #endif
-    sv_maxRate = _Dvar_RegisterInt("sv_maxRate", 5000, 0, 25000, 5u, "Maximum bit rate");
+    sv_maxRate = _Dvar_RegisterInt("sv_maxRate", 25000, 0, 25000, 5u, "Maximum bit rate");
     sv_minPing = _Dvar_RegisterInt("sv_minPing", 0, 0, 999, 5u, "Minimum ping allowed on the server");
     sv_maxPing = _Dvar_RegisterInt("sv_maxPing", 0, 0, 999, 5u, "Maximum ping allowed on the server");
     sv_timeout = _Dvar_RegisterInt("sv_timeout", 240, 0, 1800, 0, "seconds without any message");
@@ -1446,6 +1462,22 @@ void __cdecl SV_Init()
                                                                     0,
                                                                     "print out snapshot entity changed fields");
     sv_printMessageSize = _Dvar_RegisterBool("sv_printMessageSize", 0, 0, "print out size of client messages");
+    sv_loopbackUncompressed = _Dvar_RegisterBool("sv_loopbackUncompressed", 1, 0,
+        "Send the local players' snapshots uncompressed when that takes no more netchan fragments");
+    sv_linkLeafStop = _Dvar_RegisterBool("sv_linkLeafStop", 1, 0,
+        "Linking an entity stops its BSP leaf walk once the leaf list is full (the same clusters)");
+#ifdef KISAK_SP
+    sv_alwaysArchive = _Dvar_RegisterBool("sv_alwaysArchive", 0, 0,
+        "Archive every snapshot, even when no client is watching past snapshots");
+#endif
+#ifdef KISAK_NX
+    sv_lagWaitSleep = _Dvar_RegisterBool("sv_lagWaitSleep", 1, 0,
+        "The main thread sleeps between checks while it waits for a lagging server, instead of spinning");
+#endif
+    cm_staticModelArrays = _Dvar_RegisterBool("cm_staticModelArrays", 1, 0,
+        "Static model traces read contents and bounds from compact arrays made at map load (the same results)");
+    cm_staticModelClip = _Dvar_RegisterBool("cm_staticModelClip", 1, 0,
+        "Static model traces stop walking world sectors past their current hit (the same results)");
     sv_mapRotation = _Dvar_RegisterString(
                                          "sv_mapRotation",
                                          (char *)"",

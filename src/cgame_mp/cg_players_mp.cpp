@@ -1,3 +1,4 @@
+#include <qcommon/common.h>
 #include "cg_players_mp.h"
 #include "cg_local_mp.h"
 #include <client_mp/cl_cgame_mp.h>
@@ -916,6 +917,12 @@ void __cdecl CG_Player(int localClientNum, centity_s *cent)
                             CG_HighlightPlayer(localClientNum, cent, &extraCamConstSet, 1);
                             extraCamConstSetPtr = &extraCamConstSet;
                         }
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+                        // Dead Ops (retail CG_Player 0x0067F4F0): a player riding a vehicle (the chopper / tank
+                        // pickups, eFlags 0x4000) is not drawn, nor their weapon
+                        if ( !(zombietron->current.enabled && (p_nextState->lerp.eFlags & 0x4000) != 0) )
+                        {
+#endif
                         R_AddDObjToScene(
                             obj,
                             &cent->pose,
@@ -949,6 +956,9 @@ void __cdecl CG_Player(int localClientNum, centity_s *cent)
                             placement.scale = 1.0f;
                             CG_AddPlayerWeapon(localClientNum, &placement, 0, cent, 1);
                         }
+#ifdef KISAK_SP // Dead Ops Arcade (zombietron)
+                        }
+#endif
                         CG_DrawWaterTrail(localClientNum, cent);
                     }
                 }

@@ -546,7 +546,9 @@ void CG_UpdateBModelWorldBounds(
     float modelMins[3], modelMaxs[3];
     const float *origin;
 
-    model = R_GetBrushModel((unsigned short)cent->nextState.index.brushmodel);
+    model = R_GetBrushModelIfValid((unsigned short)cent->nextState.index.brushmodel);
+    if (!model)
+        return;   // the map has no such brush model (R_GetBrushModelIfValid)
 
     // local-space bounds
     modelMins[0] = model->bounds[0][0];
@@ -1832,7 +1834,8 @@ static bool CG_AddPacketEntities_SP(int localClientNum)
             {
                 const int entityNum = cg->nextSnap->entities[i].number;
                 centity_s *cent = CG_GetEntity(localClientNum, entityNum);
-                if (cent->nextState.eType == ET_MG42)
+                // (retail SP eType 0x0D is the vehicle = the port's ET_VEHICLE, as flame_system.cpp maps it; was ET_MG42)
+                if (cent->nextState.eType == ET_VEHICLE)
                 {
                     CG_AddPacketEntity(localClientNum, entityNum);
                     CG_CheckEntEvents(localClientNum, cent);
@@ -2416,8 +2419,9 @@ void __cdecl CG_ScriptMover(int localClientNum, centity_s *cent)
     else if (cent->nextState.solid == 0xFFFFFF)
     {
         lightingOriginToleranceSq = s1->number;
-        BrushModel = R_GetBrushModel(cent->nextState.index.brushmodel);
-        R_AddBrushModelToSceneFromAngles(BrushModel, cent->pose.origin, cent->pose.angles, lightingOriginToleranceSq, 0);
+        BrushModel = R_GetBrushModelIfValid(cent->nextState.index.brushmodel);
+        if (BrushModel)
+            R_AddBrushModelToSceneFromAngles(BrushModel, cent->pose.origin, cent->pose.angles, lightingOriginToleranceSq, 0);
     }
     else
     {
@@ -4990,7 +4994,7 @@ void __cdecl CG_Item(int localClientNum, centity_s *cent)
     const playerState_s *ps; // [esp+6Ch] [ebp-4h]
 
     ps = CG_GetPredictedPlayerState(localClientNum);
-    if ( cent->nextState.un3.item >= 2048 )
+    if ( cent->nextState.un3.item >= BG_ITEMLIST_SIZE )
         Com_Error(ERR_DROP, "Bad item index %i on entity", cent->nextState.un3.item);
     if ( (cent->nextState.lerp.eFlags & 0x20) == 0
         && (((unsigned int)0x800000 & cent->nextState.lerp.eFlags2) == 0 || (ps->perks[1] & 0x200) != 0) )

@@ -1,4 +1,5 @@
 #include "cscr_main.h"
+#include <t5/t5_pluto.h>
 #ifdef KISAK_SP
 #include "cscr_checkpoint_identity.h"
 #endif
@@ -456,7 +457,11 @@ unsigned int __cdecl Scr_LoadScriptInternal(
             v8 = GetVariable(inst, gScrCompilePub[inst].scriptsCount, name);
             fileCountId = GetObject(inst, v8);
             ProfLoad_Begin("ScriptCompile");
+            extern const char *g_scrCompilingFile;
+            const char *outerCompilingFile = g_scrCompilingFile;
+            g_scrCompilingFile = filename;   // names the file in a link error (cscr_compiler.cpp)
             ScriptCompile(inst, parseData, filePosId, fileCountId, scriptId, entries, entriesCount);
+            g_scrCompilingFile = outerCompilingFile;
             ProfLoad_End();
             if (scrShowStrUsage->current.enabled)
             {
@@ -549,6 +554,7 @@ void __cdecl Scr_EndLoadScripts(scriptInstance_t inst)
             gScriptHighRefMark,
             gScriptHighIndentMark);
     Scr_EndLoadEvaluate(inst);
+    T5_Pluto_SnapshotCanonicals(inst);   // field names for structGet & co, before the strings go
     //BG_EvalVehicleName();
     SL_ShutdownSystem(inst, 2u);
     if (com_sv_running->current.enabled)
